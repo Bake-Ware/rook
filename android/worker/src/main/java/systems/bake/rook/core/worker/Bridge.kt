@@ -106,6 +106,22 @@ object Bridge {
         return missing.firstOrNull { !granted(it) }?.let { refused(it, cap) }
     }
 
+    /**
+     * For access.ask (brief AP9, [Access]): Android's own prompt for `key` (runtime permissions, comma-joined, or
+     * a special access, which is a settings page), or with `page` its settings page whatever it is now; a runtime
+     * permission Android no longer prompts for opens its settings page too. Shown as any ask is, and waits for the
+     * person: null once they are back, else why it could not be shown.
+     */
+    internal fun show(key: String, cap: String, page: Boolean): String? {
+        val what = label(key.substringBefore(','))
+        val asked = request(key, Intent(app, AskActivity::class.java).putExtra(AskActivity.PERMISSION, key)
+            .putExtra(AskActivity.PAGE, page).putExtra(AskActivity.OR_PAGE, true),
+            "Rook asks about $what", "For $cap. Tap to open it.", app) ?: return notShown(what, cap)
+        asked.await()
+        if (key.split(',').any { granted(it) }) WorkerService.permitted()      // the service may take a type it now can
+        return null
+    }
+
     /** Open an activity for `cap`; first, where Android would not show it, ask to display over other apps. */
     @JvmStatic fun start(intent: Intent, cap: String): String? {
         if (!mayOpen()) ask(Manifest.permission.SYSTEM_ALERT_WINDOW, cap)?.let { return it }
@@ -166,7 +182,7 @@ object Bridge {
      * an app installed from a file (a download, or a file manager), which is how this app is installed. True
      * when Android says the app came from a file, false when from elsewhere, null when it does not say.
      */
-    private fun fromAFile(): Boolean? {
+    internal fun fromAFile(): Boolean? {
         if (Build.VERSION.SDK_INT < 33) return false
         return try {
             when (app.packageManager.getInstallSourceInfo(app.packageName).packageSource) {
@@ -305,6 +321,12 @@ object Bridge {
         Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.ACCESS_COARSE_LOCATION -> "location"
         Manifest.permission.ACCESS_BACKGROUND_LOCATION -> "location all the time"
         ACCESSIBILITY -> "its accessibility service turned on"
+        Access.RESTRICTED -> "restricted settings allowed"
+        Manifest.permission.READ_SMS, Manifest.permission.SEND_SMS -> "texts"
+        Manifest.permission.READ_CALL_LOG -> "the call log"
+        Manifest.permission.CALL_PHONE -> "phone calls"
+        Manifest.permission.READ_CONTACTS -> "contacts"
+        Manifest.permission.READ_CALENDAR, Manifest.permission.WRITE_CALENDAR -> "the calendar"
         else -> permission.substringAfterLast('.')
     }
 

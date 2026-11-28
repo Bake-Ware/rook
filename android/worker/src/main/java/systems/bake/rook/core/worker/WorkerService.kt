@@ -124,7 +124,7 @@ class WorkerService : Service() {
     private fun told(kind: String, text: String) {
         val state = when (kind) {
             "linked" -> WorkerState.Linked(text)
-            "joining" -> WorkerState.Joining
+            "joining" -> WorkerState.Joining(text)
             "failed" -> WorkerState.Failed(text)
             else -> WorkerState.Stopped
         }
@@ -136,7 +136,7 @@ class WorkerService : Service() {
         shown = when (state) {
             is WorkerState.Linked -> "Linked as ${state.moniker}"
             is WorkerState.Failed -> "Stopped: ${state.message}"
-            WorkerState.Joining -> text.replaceFirstChar { it.uppercase() }
+            is WorkerState.Joining -> text.replaceFirstChar { it.uppercase() }
             WorkerState.Stopped -> "Stopped"
         }
         if (!stopping) getSystemService(NotificationManager::class.java).notify(NOTIFICATION, notification(shown))

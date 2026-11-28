@@ -55,6 +55,8 @@ android {
 
 dependencies {
     implementation project(":worker")
+    // The hub's own pages told that they are in the app, and which worker this phone is (brief AP9, PageBridge).
+    implementation "androidx.webkit:webkit:1.12.1"
     // The address screen's QR scanner (a build carrying no hub address): ZXing, Apache 2.0.
     implementation "com.journeyapps:zxing-android-embedded:4.3.0"
     testImplementation "junit:junit:4.13.2"
