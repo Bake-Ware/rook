@@ -124,11 +124,36 @@ def read_manifest(folder):
             where.read_text("utf-8")
         except UnicodeDecodeError:
             raise HubError("bad_manifest", f"{path}: worker.{PUSHED}.module {module!r} is not UTF-8 text.", fix) from None
+    worker_config(manifest, path, fix)
     skill = manifest.get("skill")
     if skill is not None and (not isinstance(skill, str) or not (folder / skill).is_file()):
         raise HubError("bad_manifest", f"{path}: skill must name a file in the folder; it is {skill!r}.", fix)
     read_site(folder, manifest, path, fix)
     return manifest
+
+
+def worker_config(manifest, path=None, fix=None):
+    """The settings a plugin's worker part takes from its section of a worker's config, as its manifest
+    declares them (`worker_config`; brief AP9, part 3): {name: {"line": what it is, in a line, "secret":
+    whether it is best kept in the vault}}. In the manifest each is that line, or {"line", "secret"}. The
+    site's Workers page offers them by name on a worker's card. With `path`, a declaration that is not one
+    of those is HubError; without, what a stored manifest declares, as it is."""
+    declared = manifest.get("worker_config", {})
+    if not isinstance(declared, dict):
+        declared = None
+    out = {}
+    for name, spec in (declared or {}).items():
+        if isinstance(spec, str):
+            spec = {"line": spec}
+        if (not isinstance(spec, dict) or not isinstance(spec.get("line"), str) or set(spec) - {"line", "secret"}
+                or not isinstance(spec.get("secret", False), bool) or not name):
+            declared = None
+            break
+        out[name] = {"line": spec["line"], "secret": spec.get("secret", False)}
+    if declared is None and path is not None:
+        raise HubError("bad_manifest", f"{path}: worker_config must be an object whose values are each a line saying "
+                                      "what the setting is, or {\"line\": ..., \"secret\": true}.", fix)
+    return out if declared is not None else {}
 
 
 class Plugins:
@@ -346,7 +371,7 @@ class Plugins:
                 "record_types": types,
                 "drivers": sorted(d for d, entry in self.drivers.items() if entry[0] == row["name"]),
                 "worker": "worker" in manifest, "site": "site" in manifest, "skill": "skill" in manifest,
-                "loaded_on": loaded, "failed_on": failed}
+                "worker_config": worker_config(manifest), "loaded_on": loaded, "failed_on": failed}
 
     def list(self):
         with self.hub._lock:
@@ -676,7 +701,8 @@ CAPS = {
     }),
     "plugin.list": (list_plugins, {
         "description": "List the installed plugins: version, the caps and record types each added, whether "
-                       "it has a worker section, a site section and a skill, and which workers loaded its worker "
+                       "it has a worker section, a site section and a skill, the settings its worker part reads from a "
+                       "worker's config (worker_config: name -> {line, secret}), and which workers loaded its worker "
                        "part or failed to.",
         "schema": {"type": "object", "additionalProperties": False, "properties": {}},
     }),
