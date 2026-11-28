@@ -276,7 +276,7 @@ def test_install_again_and_uninstall(box, hub):
     text = unit.read_text()
     assert text.splitlines()[0] == MARK.format(folder)
     assert f"ExecStart={folder}/venv/bin/python -m rook_worker {hub.url} --state {folder}/worker\n" in text
-    assert f"WorkingDirectory={box.home}\n" in text and "Restart=always" in text and "WantedBy=default.target" in text
+    assert f"WorkingDirectory={box.home}\n" in text and f"Environment=HOME={box.home}\n" in text and "Restart=always" in text and "WantedBy=default.target" in text
     assert hub.codes[0] not in text and "--code" not in text                   # the code is in no file
     facts = json.loads((folder / "install.json").read_text())
     assert facts["hub"] == hub.url and facts["mode"] == "user" and facts["unit"] == "rc-test" and facts["machine"] == machine

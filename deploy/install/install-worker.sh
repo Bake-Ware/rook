@@ -38,7 +38,13 @@ while [ $# -gt 0 ]; do
         --dir) ROOT=${2-}; shift 2 ;;
         --name) NAME=${2-}; shift 2 ;;
         --uninstall) UNINSTALL=1; shift ;;
-        -h|--help) sed -n '2,25p' "${BASH_SOURCE[0]:-$0}" 2>/dev/null || true; exit 0 ;;
+        -h|--help)   # the comment at the top; under curl | bash there is no file to read it from
+            sed -n '2,25p' "${BASH_SOURCE[0]:-$0}" 2>/dev/null ||
+                printf '%s\n' "install-worker.sh HUB_URL [--code CODE] [--ref REF] [--dir DIR] [--name NAME]" \
+                    "install-worker.sh [--ref REF] [--dir DIR] [--name NAME]      (again: an update, same identity)" \
+                    "install-worker.sh --uninstall [--dir DIR] [--name NAME]" \
+                    "More: the top of deploy/install/install-worker.sh and docs/upgrade-from-0.5.md in Bake-Ware/rook."
+            exit 0 ;;
         -*) printf 'install-worker.sh: unknown option %s\n' "$1" >&2; exit 2 ;;
         *) [ -z "$HUB" ] || { printf 'install-worker.sh: one hub address only (got %s and %s)\n' "$HUB" "$1" >&2; exit 2; }
            HUB=$1; shift ;;
@@ -264,6 +270,7 @@ After=network-online.target
 
 [Service]
 WorkingDirectory=$HOME
+Environment=HOME=$HOME
 Environment=PYTHONPATH=$WPATH
 Environment=$WPATH_ENV
 ExecStart=${RUN[*]}
