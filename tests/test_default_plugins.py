@@ -119,7 +119,7 @@ def test_a_plugin_a_person_installed_in_a_defaults_place_is_kept(tmp_path):
     hub.plugins.install(replacement, {"user": hub.auth.create_user("Alice", "a password")["guid"], "token": None})
     hub.close()
     again = Hub(tmp_path / "hub")
-    assert {p["name"]: p["version"] for p in again.plugins.list()} == {"access-android": "0.1.0", "agents": "0.6.2", "agents-claude-code": "0.2.2",
+    assert {p["name"]: p["version"] for p in again.plugins.list()} == {"access-android": "0.1.0", "agents": "0.6.2", "agents-claude-code": "0.3.0",
                                                                      "app-android": "0.2.1", "battery": "0.2.0",
                                                                      "calendar": "0.1.1", "call": "0.1.1",
                                                                      "clipboard-android": "0.1.0", "clock": "0.1.0",
@@ -472,7 +472,8 @@ RECORDED = {
     "agents-claude-code": {"0.1.0": "79653aecb79c275eb65a7f1d5d88081c22f33e3f31767d3ef963aa47c26b8eeb",
                            "0.2.0": "8ba8ef43fb7160bc68a51939eb74dd0d074349f965c6e1f52ce15caa88e784e9",   # fork, schema, precompact
                            "0.2.1": "7d348fd4df50731a87406c363072e095badb72d58b24266f9f7fa3a7e2ef0b3a",   # the hook names itself (User-Agent)
-                           "0.2.2": "b1fe650c04a51b06eb8a6a1f4026f7735ece517aa122d4d1c92a870d5c0b4453"},  # announces nothing on a phone (AP6)
+                           "0.2.2": "b1fe650c04a51b06eb8a6a1f4026f7735ece517aa122d4d1c92a870d5c0b4453",   # announces nothing on a phone (AP6)
+                           "0.3.0": "f6ac8c265daa280048d8328e05722ba3c76c53ed9fb0ba5040b99e521e4d26f8"},  # endpoint, endpoint_key; the line before the JSON (S1)
     "app-android": {"0.1.0": "186e318f162c98e13f358d4f3bd568c0de8923038b93a987967d3e47e16be06c",   # the phone's apps (AP2)
                     "0.2.0": "0a908a78c34f3fcf29e22e7af0b664e1482dd88ca3b53dbe6d22fdc4d1e2b0c0",   # screen: true reads the screen (AP5)
                     "0.2.1": "07e43ed16a9d61ec5370afa8ed7487b7536219f5bfb18fc43f35ab7e66823cfc"},   # every app, and why one cannot open, before the first unlock (AP8)
@@ -660,7 +661,7 @@ async def before_brief_54(tmp_path, monkeypatch):
     host, port = await hub.serve("127.0.0.1", 0)
     alice = hub.auth.create_user("Alice", "a password")["guid"]
     assert {p["name"]: p["version"] for p in hub.plugins.list()} == {
-        "access-android": "0.1.0", "agents": "0.6.2", "agents-claude-code": "0.2.2", "app-android": "0.2.1", "battery": "0.2.0",
+        "access-android": "0.1.0", "agents": "0.6.2", "agents-claude-code": "0.3.0", "app-android": "0.2.1", "battery": "0.2.0",
         "calendar": "0.1.1", "call": "0.1.1", "clipboard-android": "0.1.0", "clock": "0.1.0", "contact": "0.1.1",
         "file": "0.1.0", "hid-android": "0.1.0", "location": "0.1.0", "media-android": "0.1.0", "net": "0.1.0",
         "notification-android": "0.2.0", "phone": "0.2.0", "screen-android": "0.1.0", "shell": "0.2.0", "sms": "0.1.2",
