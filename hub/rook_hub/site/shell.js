@@ -16,7 +16,8 @@ const VERSIONS = (() => {
 export const asset = path => VERSIONS[path] || path;
 
 export const store = reactive({ user: null, hub: { name: null }, nav: [], pins: [], toast: '', ready: false,
-  view: location.pathname + location.search });   // the page's current view, so the strip can follow it (P6)
+  view: location.pathname + location.search,   // the page's current view, so the strip can follow it (P6)
+  navOpen: false });                           // a phone's sidebar, slid over the page (brief AP10)
 
 /* ---------------- Talking to the hub ---------------- */
 /* `signal`: an AbortController's, for a request the page may let go of (held, below). */
@@ -221,9 +222,10 @@ const SideBar = {
     nudge(i, d) { const j = i + d; if (j >= 0 && j < store.pins.length) pins.move(i, j).catch(e => toast(e.message)); },
     remove(i) { pins.remove(i).catch(e => toast(e.message)); },
     split(label) { const i = label.indexOf(': '); return i < 0 ? ['', label] : [label.slice(0, i), label.slice(i + 2)]; },
+    chosen(e) { if (e.target.closest('a')) store.navOpen = false; },   // a page chosen: a phone's sidebar closes
     async logout() { await api('POST', '/api/logout').catch(() => {}); store.user = null; store.pins = []; },
   },
-  template: `<aside class="sidebar">
+  template: `<aside class="sidebar" id="site-nav" @click="chosen">
     <a class="brand" href="/" :title="store.hub.name ? store.hub.name + ' · ' + host : 'Rook hub'">
       <img src="${asset('/site/assets/rook-logo.png')}" alt="" width="30" height="45">
       <div><b>♜ ROOK</b><small>{{ store.hub.name || host }}</small></div></a>
@@ -394,12 +396,22 @@ const App = {
   },
   template: `<template v-if="store.ready">
       <login-view v-if="!store.user" @in="load"></login-view>
-      <div v-else class="layout"><side-bar :active="page && page.id"></side-bar>
+      <div v-else class="layout">
+        <header class="phone-bar"><button id="nav-open" type="button" aria-controls="site-nav" :aria-expanded="String(store.navOpen)"
+            aria-label="The hub's pages" @click="store.navOpen = !store.navOpen"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M4 12h16M4 17h16"/></svg></button>
+          <b class="phone-title">{{ page ? page.label : store.hub.name || 'Rook hub' }}</b></header>
+        <side-bar :active="page && page.id"></side-bar><div class="nav-scrim" @click="store.navOpen = false"></div>
         <main class="main"><section id="work" hidden></section><component v-if="component" :is="component"></component>
           <div v-else-if="failed" class="wrap"><p class="callout bad page-failed" role="alert">{{ failed }}</p></div></main>
         <div id="shell-dock"></div></div>
     </template><toast-line></toast-line>`,
 };
+
+/* A phone-width screen (brief AP10): the sidebar is not a column but slides over the page from the
+   top bar's one control (#nav-open), and goes again when a page is chosen, its scrim is tapped or
+   Escape is pressed. On a wide screen neither the top bar nor the scrim shows and this changes nothing. */
+Vue.watchEffect(() => document.body.classList.toggle('nav-open', store.navOpen));
+document.addEventListener('keydown', e => { if (e.key === 'Escape') store.navOpen = false; });
 
 /* The browser tab names the hub once it has a name ("Hubs have names"). */
 Vue.watchEffect(() => { document.title = store.hub.name ? store.hub.name + ' · Rook hub' : 'Rook hub'; });
