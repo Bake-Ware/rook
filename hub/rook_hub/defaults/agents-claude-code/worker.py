@@ -3,12 +3,13 @@
 Ported from 0.5 (cbe86a47: rook/plugins/agents-claude-code/scripts/claude.py and plugin.yaml),
 the house agent's engine:
 
-    claude -p --output-format json [--resume ID] [--model M] [--append-system-prompt S]
+    claude -p --output-format stream-json --verbose [--resume ID] [--model M] [--append-system-prompt S]
            [--permission-mode P] [--allowedTools ...] [--mcp-config ...]
            [--setting-sources project,local --strict-mcp-config]
 
-with the prompt on stdin, in this plugin's work folder on the worker. The JSON result carries
-the reply (`result`), the session id the next turn resumes, and token usage.
+with the prompt on stdin, in this plugin's work folder on the worker. The stream's last line, its
+result, carries the reply (`result`), the session id the next turn resumes, and token usage; the
+turn's earlier text blocks come before a reply that is only chat markup (`said`, brief S2).
 
 `door`: the token the agents plugin minted for this turn, as the person whose message it
 answers. The turn's Rook MCP server is the hub's door with that token, written to a 0600 file
@@ -34,6 +35,13 @@ Added for a model served elsewhere (brief S1), both optional; with neither set, 
                      (http://192.168.1.64:1234); blank: Anthropic, with the worker's own Claude sign-in
     endpoint_key     the endpoint's key, where it wants one: a vault reference (secret:<name>), which the
                      hub puts in as it sends the config (CF3); blank: the endpoint takes any key
+
+Added for doing work on such a model (brief S2), optional; unset, a turn is as before:
+
+    tools            Claude Code's own tools a turn is offered (--tools), a list: [] offers none, so the
+                     turn works through Rook's door alone; unset: Claude Code's own set. On a local model
+                     this is most of each request (57 KB with them, 22 KB without, measured on kaiju), and
+                     with them Rook's tools wait behind a tool search.
 
 With an endpoint, the claude process gets ANTHROPIC_BASE_URL and ANTHROPIC_AUTH_TOKEN for it and none
 of the worker's own sign-in (SIGN_IN): Claude Code sends its stored subscription sign-in to whatever
@@ -85,7 +93,7 @@ HOOK_WAIT = 10 * 365 * 24 * 3600     # seconds: Claude Code needs a number; ten 
 USAGE = ("input_tokens", "output_tokens", "cache_read_input_tokens", "cache_creation_input_tokens")
 DEFAULTS = {"claude": "claude", "model": "opus", "model_three": "haiku", "permission_mode": "auto",
             "allowed_tools": [], "mcp_config": None, "isolate": True, "door_url": None,
-            "endpoint": None, "endpoint_key": None}
+            "endpoint": None, "endpoint_key": None, "tools": None}
 # The worker's own Claude sign-in, and the switches that send Claude Code to another provider: none of
 # these reaches a turn that goes to an endpoint (brief S1).
 SIGN_IN = ("CLAUDE_CODE_OAUTH_TOKEN", "CLAUDE_CODE_OAUTH_REFRESH_TOKEN", "CLAUDE_CODE_OAUTH_TOKEN_FILE_DESCRIPTOR",
@@ -133,7 +141,7 @@ def environment(settings, model, base=None):
 
 
 def argv(settings, *, session=None, model=None, system=None, door_config=None, fork=False, schema=None, hook=None):
-    out = [settings["claude"] or "claude", "-p", "--output-format", "json"]
+    out = [settings["claude"] or "claude", "-p", "--output-format", "stream-json", "--verbose"]
     if session:
         out += ["--resume", session]
         if fork:
@@ -149,6 +157,8 @@ def argv(settings, *, session=None, model=None, system=None, door_config=None, f
         out += ["--permission-mode", settings["permission_mode"]]
     if settings["allowed_tools"]:
         out += ["--allowedTools", ",".join(settings["allowed_tools"])]
+    if settings["tools"] is not None:    # Claude Code's own tools the turn is offered; [] none, only the door's (S2)
+        out += ["--tools", ",".join(settings["tools"])]
     configs = [str(c) for c in (settings["mcp_config"], door_config) if c]
     if configs:
         out += ["--mcp-config", *configs]
@@ -257,10 +267,10 @@ async def turn(args):
         shutil.rmtree(temp, ignore_errors=True)
 
 
-def result(text):
-    """Claude Code's JSON result in its output: the last JSON object with a type or session id. Lines
-    may come before it, such as `[claude-code:unrecognized_model] {...}` for a model it does not know
-    (brief S1), which is JSON too; failing those, the first JSON object, as before."""
+def objects(text):
+    """Every JSON object in Claude Code's output, in order: its stream (stream-json, one per line) and
+    any line printed among it, such as `[claude-code:unrecognized_model] {...}` for a model it does not
+    know (brief S1), which is JSON too."""
     found, decoder, at = [], json.JSONDecoder(), text.find("{")
     while at != -1:
         try:
@@ -271,13 +281,38 @@ def result(text):
         if isinstance(got, dict):
             found.append(got)
         at = text.find("{", end)
+    return found
+
+
+def result(found):
+    """Claude Code's result: the last object of type result; failing that, the last with a type or
+    session id; failing those, the first JSON object, as before."""
+    ends = [d for d in found if d.get("type") == "result"]
     whole = [d for d in found if "type" in d or "session_id" in d]
-    return whole[-1] if whole else (found[0] if found else None)
+    return (ends or whole or found[:1] or [None])[-1]
+
+
+DIRECTIVE = re.compile(r"\[\[[^\[\]]*\]\]")     # the chat markup: [[open: account]], [[choices: a | b]] (HA3)
+
+
+def said(found, final):
+    """The reply. Claude Code's result is the turn's last text block only; when that is nothing but
+    chat markup ([[open: account]] alone, say), the words the turn wrote before it, in its own earlier
+    text blocks, come first, so the chat does not show an empty reply (brief S2)."""
+    if DIRECTIVE.sub("", final).strip():
+        return final
+    texts = [c.get("text") for d in found if d.get("type") == "assistant" and not d.get("parent_tool_use_id")
+             for c in (d.get("message") or {}).get("content") or [] if isinstance(c, dict) and c.get("type") == "text"]
+    texts = [t.strip() for t in texts if isinstance(t, str) and t.strip()]
+    if texts and texts[-1] == final.strip():
+        texts.pop()
+    return "\n\n".join(texts + [final.strip()]) if texts else final
 
 
 def parse(code, out, err, structured=False):
     text = out.decode("utf-8", "replace").strip()
-    res = result(text)
+    found = objects(text)
+    res = result(found)
     if not isinstance(res, dict):
         tail = (err.decode("utf-8", "replace").strip() or text)[-500:]
         raise TurnFailed(f"Claude Code failed (exit {code}): {tail or 'no output'}")
@@ -286,7 +321,7 @@ def parse(code, out, err, structured=False):
     if not isinstance(res.get("result"), str) or not res.get("session_id"):
         raise TurnFailed("Claude Code answered without a reply or a session id")
     usage = {k: v for k, v in (res.get("usage") or {}).items() if k in USAGE and isinstance(v, int)}
-    out = {"text": res["result"], "session": res["session_id"], **({"usage": usage} if usage else {})}
+    out = {"text": said(found, res["result"]), "session": res["session_id"], **({"usage": usage} if usage else {})}
     if structured:
         if not isinstance(res.get("structured_output"), dict):
             raise TurnFailed("Claude Code answered without the structured answer the schema asked for")

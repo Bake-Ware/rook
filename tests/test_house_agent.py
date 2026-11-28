@@ -313,7 +313,7 @@ def test_the_claude_code_turn_runs_claude_with_0_5s_arguments(tmp_path, monkeypa
         sent = await rig.say("ping")
         assert sent["text"] == "hi from claude"
         args = log.read_text()
-        assert args.splitlines()[:4] == ["-p", "--output-format", "json", "--model"]
+        assert args.splitlines()[:5] == ["-p", "--output-format", "stream-json", "--verbose", "--model"]
         assert "--permission-mode\nauto\n" in args and "--strict-mcp-config" in args
         assert ", with person:Alice's token (not person:Alice's own words):\n\nping" in args and "Bearer ey" in args
         assert f'"url": "{rig.url}/mcp"' in args
@@ -398,6 +398,58 @@ def test_a_turn_to_an_endpoint_gets_it_and_never_the_workers_sign_in(tmp_path, m
         await rig.say("and again")
         env = json.loads(seen.read_text())
         assert "ANTHROPIC_BASE_URL" not in env and env["CLAUDE_CODE_OAUTH_TOKEN"] == "sk-ant-oat-own"
+    run(tmp_path, body)
+
+
+def test_the_tools_setting_says_which_of_claude_codes_own_tools_a_turn_is_offered(tmp_path, monkeypatch):
+    """tools (brief S2): unset, no --tools, so Claude Code offers its own set, as before; [] is
+    --tools "", only the door's tools; a list is passed as one comma-separated value."""
+    async def body(rig):
+        fake, log = tmp_path / "claude", tmp_path / "argv.json"
+        fake.write_text("#!/bin/sh\n"
+                        f"{sys.executable} -c 'import json, sys; json.dump(sys.argv[1:], open(\"{log}\", \"w\"))' \"$@\"\n"
+                        "cat > /dev/null\n"
+                        "echo '{\"type\":\"result\",\"subtype\":\"success\",\"is_error\":false,\"result\":\"ok\",\"session_id\":\"s-1\"}'\n")
+        fake.chmod(0o755)
+        monkeypatch.setenv("PATH", f"{tmp_path}{os.pathsep}{os.environ['PATH']}")
+        await rig.ok("hub", "setting.set", plugin="agents", key="backend", value=None)
+        for tools, expect in ((None, None), ([], ""), (["Read", "Grep"], "Read,Grep")):
+            await _configure(rig, {"claude": str(fake), **({} if tools is None else {"tools": tools})})
+            await rig.say("ping")
+            argv = json.loads(log.read_text())
+            assert (argv[argv.index("--tools") + 1] if "--tools" in argv else None) == expect, argv
+    run(tmp_path, body)
+
+
+def test_a_reply_that_is_only_chat_markup_keeps_the_words_before_it(tmp_path, monkeypatch):
+    """Claude Code's result is the turn's last text block. When that is only chat markup, such as
+    [[open: account | name=Bake]] (seen with inkling-2-mini in the first-run wizard), the words the turn
+    wrote in its earlier text blocks come first, so the chat is not left empty. A reply with words of its
+    own is the result alone, as before; a subagent's text is never taken (brief S2)."""
+    async def body(rig):
+        fake, lines = tmp_path / "claude", tmp_path / "lines.jsonl"
+        fake.write_text(f"#!/bin/sh\ncat > /dev/null\ncat {lines}\n")
+        fake.chmod(0o755)
+        monkeypatch.setenv("PATH", f"{tmp_path}{os.pathsep}{os.environ['PATH']}")
+        await _configure(rig, {"claude": str(fake)})
+        await rig.ok("hub", "setting.set", plugin="agents", key="backend", value=None)
+
+        def stream(*texts, final):
+            out = [{"type": "system", "subtype": "init", "session_id": "s-7"}]
+            for text, parent in texts:
+                out.append({"type": "assistant", "parent_tool_use_id": parent, "session_id": "s-7",
+                            "message": {"content": [{"type": "text", "text": text}, {"type": "tool_use", "name": "x"}]}})
+            out.append({"type": "assistant", "parent_tool_use_id": None, "session_id": "s-7",
+                        "message": {"content": [{"type": "text", "text": final}]}})
+            out.append({"type": "result", "subtype": "success", "is_error": False, "result": final, "session_id": "s-7"})
+            lines.write_text("\n".join(json.dumps(o) for o in out) + "\n")
+
+        stream(("Hi Bake, I'm Rookie.", None), ("a subagent's notes", "toolu_1"), ("Let's set up your account.", None),
+               final="[[open: account | name=Bake]]")
+        assert (await rig.say("hello"))["text"] == \
+            "Hi Bake, I'm Rookie.\n\nLet's set up your account.\n\n[[open: account | name=Bake]]"
+        stream(("Let me look.", None), final="Your account is open on the left. [[open: account]]")
+        assert (await rig.say("again"))["text"] == "Your account is open on the left. [[open: account]]"
     run(tmp_path, body)
 
 
