@@ -47,7 +47,7 @@ done
 
 HOME=${HOME:-$(getent passwd "$(id -u)" | cut -d: -f6)}
 export HOME
-ME=$(id -un) UID_NOW=$(id -u)
+ME=$(id -un) UID_NOW=$(id -u) HOST=$(uname -n)   # uname -n: the name the worker gives the hub; some images lack hostname
 if [ -z "$ROOT" ]; then
     if [ "$UID_NOW" = 0 ]; then ROOT=/opt/rook-core; else ROOT=$HOME/.rook-core; fi
 fi
@@ -92,18 +92,21 @@ else
 fi
 UNIT=$UNIT_DIR/$NAME.service
 
-ours_running() {   # the pid in worker.pid, if it is this install's worker
-    local pid
-    pid=$(cat "$PIDFILE" 2>/dev/null) || return 1
-    [ -n "$pid" ] && tr '\0' ' ' <"/proc/$pid/cmdline" 2>/dev/null | grep -qF -- "--state $STATE" && echo "$pid"
+ours_running() {   # the pids of this install's worker processes (its state folder is in their command line)
+    local p line
+    for p in /proc/[0-9]*; do
+        line=$(tr '\0' ' ' <"$p/cmdline" 2>/dev/null) || continue
+        case $line in *" -m rook_worker "*" --state $STATE "*) echo "${p#/proc/}" ;; esac
+    done
+    return 0
 }
 stop_worker() {
     local pid
     if [ -f "$UNIT" ] && grep -qxF "$MARK" "$UNIT"; then "${SCTL[@]}" stop "$NAME" >/dev/null 2>&1 || true; fi
-    if pid=$(ours_running); then
+    for pid in $(ours_running); do
         kill -TERM "$pid" 2>/dev/null || true
         while kill -0 "$pid" 2>/dev/null; do sleep 0.2; done
-    fi
+    done
     rm -f "$PIDFILE"
 }
 
@@ -131,7 +134,7 @@ if [ $UNINSTALL = 1 ]; then
 fi
 
 # -- what this machine has ------------------------------------------------------------
-step "Rook worker for $(hostname)"
+step "Rook worker for $HOST"
 [ "$(uname -s)" = Linux ] || die "this installer is for Linux; this machine runs $(uname -s)."
 case $(uname -m) in
     x86_64|amd64) TRIPLE=x86_64-unknown-linux-gnu ;;
@@ -249,7 +252,7 @@ if [ "$MODE" != none ]; then
     cat > "$UNIT" <<EOF
 $MARK
 [Unit]
-Description=Rook worker $(hostname) for the hub $HUB
+Description=Rook worker $HOST for the hub $HUB
 Wants=network-online.target
 After=network-online.target
 
@@ -267,7 +270,7 @@ EOF
     "${SCTL[@]}" daemon-reload
 fi
 
-"$PY" - "$FACTS" "$version" "$ROOT" "$HUB" "$NAME" "$MODE" "$(hostname)" "$ME" <<'EOF'
+"$PY" - "$FACTS" "$version" "$ROOT" "$HUB" "$NAME" "$MODE" "$HOST" "$ME" <<'EOF'
 import json, sys, time
 path, version, root, hub, name, mode, machine, user = sys.argv[1:]
 json.dump({"by": "deploy/install/install-worker.sh", "when": time.strftime("%Y-%m-%d %H:%M %Z"),
@@ -318,21 +321,21 @@ case $MODE in
         cat > "$ROOT/start.sh" <<EOF
 #!/bin/sh
 $MARK
-cd "$HOME" && PYTHONPATH=$WPATH $WPATH_ENV setsid nohup ${RUN[*]} >>"$ROOT/worker.log" 2>&1 </dev/null &
-echo \$! > "$PIDFILE"
+cd "$HOME" && PYTHONPATH=$WPATH $WPATH_ENV setsid nohup sh -c 'echo \$\$ > "$PIDFILE"; exec "\$@"' sh ${RUN[*]} >>"$ROOT/worker.log" 2>&1 </dev/null &
 EOF
         chmod +x "$ROOT/start.sh"
         "$ROOT/start.sh"
+        until [ -s "$PIDFILE" ]; do sleep 0.2; done
         say "No systemd here$([ -d /run/systemd/system ] && echo " for $ME (no user manager)"), so no unit: the worker runs in the background"
         say "(pid $(cat "$PIDFILE"), log $ROOT/worker.log). It does not start again after a reboot; start it with $ROOT/start.sh" ;;
 esac
 
 if [ -s "$STATE/identity.json" ]; then
     moniker=$(sed -n 's/.*"moniker": *"\([^"]*\)".*/\1/p' "$STATE/identity.json")
-    step "Done: $(hostname) is a worker of $HUB as $moniker (Rook ${version:0:12})."
+    step "Done: $HOST is a worker of $HUB as $moniker (Rook ${version:0:12})."
 else
-    step "Done: $(hostname) is knocking at $HUB and waits there until it is approved: the hub's workers tool"
-    say "lists it as pending under the name $(hostname); approve it with worker.approve and the key shown there."
+    step "Done: $HOST is knocking at $HUB and waits there until it is approved: the hub's workers tool"
+    say "lists it as pending under the name $HOST; approve it with worker.approve and the key shown there."
 fi
 }
 
