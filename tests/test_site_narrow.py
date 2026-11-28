@@ -13,12 +13,15 @@ import json
 import os
 
 import yarl
+from nacl.signing import SigningKey
 
+from helpers import link_fields
 from rook_hub import Hub, records
 from test_phone_layout import screen
 from test_site import browser, login
 from test_site_dock import Chrome, StandIn, pytestmark  # noqa: F401  (skipped without Chrome)
 from test_site_pages import Box, job
+from test_site_plugins import SHELF
 
 PHONE = {"width": 390, "height": 844, "deviceScaleFactor": 2, "mobile": True, "screenWidth": 390, "screenHeight": 844}
 WIDE = {"width": 1280, "height": 800, "deviceScaleFactor": 1, "mobile": False, "screenWidth": 1280, "screenHeight": 800}
@@ -52,7 +55,8 @@ APART = """((a, b) => { const r = document.querySelector(a).getBoundingClientRec
 
 async def seeded(tmp_path):
     """A hub with something on every page: a worker online with caps, a knock waiting, a chain of
-    jobs that ran, two secrets, a token, a note and a file, and the journal those made."""
+    jobs that ran, two secrets, a token, a file, the journal those made, and a plugin's page (the
+    sample plugin shelf's, in the Library segment)."""
     hub = Hub(tmp_path / "hub", vault_key=os.urandom(32))
     host, port = await hub.serve("127.0.0.1", 0)
     alice = hub.auth.create_user("Alice", "correct horse", first=True)
@@ -60,8 +64,7 @@ async def seeded(tmp_path):
     a = {"user": alice["guid"], "token": None}
     box = Box(hub, "desk-with-a-long-name", alice["guid"])
     await box.connect()
-    from nacl.signing import SigningKey
-    from helpers import link_fields
+    hub.plugins.install(SHELF, a)
     knock = SigningKey.generate()
     hub.knock({"type": "knock", "protocol": 1, "name": "porch-light", "key": knock.verify_key.encode().hex(),
                "macs": ["24:6f:28:aa:bb:cc"], "caps": [{"name": "gpio.write", "description": "Set a pin.", "schema": {},
@@ -102,7 +105,7 @@ async def narrow(tmp_path):
                 pages = [p for s in (await response.json())["nav"] for p in s["pages"]]
             async with client.get(base + "/api/settings") as response:
                 sections = [s["id"] for s in (await response.json())["sections"]]
-        assert [p["id"] for p in pages][:6] == ["workers", "auth", "secrets", "jobs", "data", "settings"]
+        assert [p["id"] for p in pages] == ["workers", "auth", "secrets", "jobs", "data", "settings", "shelf/shelf"]
         assert {"hub", "plugins", "phone"} <= set(sections), sections
 
         async with Chrome() as page:
@@ -145,7 +148,7 @@ async def narrow(tmp_path):
                 assert await page.js("document.querySelector('#nav-open').getAttribute('aria-expanded')") == "true"
                 link = f".sidebar .nav a[href={json.dumps(there['path'])}]"
                 assert await page.js(f"{UNCOVERED}({json.dumps(link)})"), there
-                await page.shot(f"narrow-{here['id']}-nav.png")
+                await page.shot(f"narrow-{here['id'].replace('/', '-')}-nav.png")
                 await page.js(f"document.querySelector({json.dumps(link)}).click(); true")
                 await loaded(there["path"])
                 assert not await page.js("document.body.classList.contains('nav-open') || document.body.classList.contains('dock-open')")
