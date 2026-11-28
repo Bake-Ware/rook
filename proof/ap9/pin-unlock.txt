@@ -1,0 +1,26 @@
+--- 11:56:07 lock the phone (power key)
+    isKeyguardShowing=true
+  mWakefulness=Asleep
+--- 11:56:11 phone.unlock {} from the hub
+{"type": "error", "code": "cap_failed", "message": "phone.unlock failed: phone.unlock needs Rook its accessibility service turned on, and Android let Rook neither show the request (it is in the background) nor post a notification for it (notifications are off for Rook). Open the Rook app on the phone, or allow its notifications (Settings > Apps > Rook > Notifications), then call again.", "next": "Change what the reason names and call again, or call phone.unlock on another worker that announces it."}
+  [.057 s]
+--- 11:56:12 after
+    isKeyguardShowing=true
+  mWakefulness=Asleep
+
+=== again, once the accessibility service is on (Settings > This phone)
+--- 12:01:30 lock the phone (power key)
+    isKeyguardShowing=true
+  mWakefulness=Asleep
+--- 12:01:34 phone.unlock {} from the hub
+{"id": "5c783ecdad2a47c49e8482f5017aa229", "result": {"pin": "saved", "taps_ok": true, "unlocked": true}, "type": "result"}
+  [10.1 s]
+--- 12:01:45 after
+    isKeyguardShowing=false
+  mWakefulness=Awake
+
+--- 12:02:34 after Remove in Settings > This phone
+{"type": "result", "id": "b7f0a57aaa95443f9acde646c540927a", "result": {"config": {"worker": "easy-neat-falcon", "record": "swift-misty-plum", "values": {}, "version": "44136fa355b3678a", "applied": "44136fa355b3678a"}}}
+{"type": "result", "id": "b1291b23d6884f56babdc246c828a16c", "result": {"secrets": []}}
+--- 12:02:38 locked; phone.unlock {}
+{"type": "error", "code": "cap_failed", "message": "phone.unlock failed: this phone has a secure lock and no PIN was given: pass pin (best as secret:<name>, so the journal never holds the digits), or set unlock_pin in this worker's config for the phone plugin: config.set {worker, set: {\"phone\": {\"unlock_pin\": \"secret:<name>\"}}}.", "next": "Change what the reason names and call again, or call phone.unlock on another worker that announces it."}

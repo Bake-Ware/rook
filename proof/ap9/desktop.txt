@@ -1,0 +1,9 @@
+12:04:25 ordinary browser, Settings tabs: ["Hub","Plugins","Phone app","Your account"]; in the app per rook-app.js: {"inApp":false,"heard":null}
+  heard(): null
+12:04:30 Workers page, the phone's card: contacts row says not given
+  this-phone badge on the row (ordinary browser): False
+12:04:31 pressed the contacts button in the desktop browser
+12:04:44 on the phone: Android's prompt "Allow Rook to access your contacts?" is up
+  the card meanwhile: Answer on the phone…
+12:04:51 allowed on the phone; the card says: given
+errors: []
