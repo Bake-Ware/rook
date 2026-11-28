@@ -231,10 +231,11 @@ function choices(part) {
 
 // work.focus: the field the open view is for (focused again after a reload
 // or when the chat opens; Bake's review, Nov 9).
-const work = { last: null, view: null, focus: null };
+const work = { last: null, view: null, focus: null, unmount: null };
 
 function workView(name, title, note) {
   closePage();
+  letGo();
   const pane = $("#work");
   pane.replaceChildren();
   pane.hidden = false;
@@ -255,7 +256,14 @@ function field(form, label, attrs) {
   return input;
 }
 
+// A view that mounted a page part of its own (VIEWS.phone's Vue component) lets it go when the pane changes.
+function letGo() {
+  if (work.unmount) work.unmount();
+  work.unmount = null;
+}
+
 function hideWork() {
+  letGo();
   $("#work").hidden = true;
   work.focus = null;
   document.body.classList.remove("working");                                   // core: the page shows again
@@ -314,7 +322,7 @@ function openView(view, arg, args, live) {
   }
   const make = VIEWS[view];
   if (!make) return bubble("bad", `There's no ${view} view here yet.`);
-  make(args, !!live);
+  make(args, !!live, arg);
   show();
 }
 
@@ -329,6 +337,28 @@ VIEWS.app = function () {
   const box = el("div");
   pane.append(box);
   import("/site/phone-app.js").then((m) => m.drawPhoneApp(box)).catch((x) => bubble("bad", x.message));
+};
+
+// A phone's settings (brief AP9): its unlock PIN, what Rook may do on it, its worker. [[open: phone]] is the
+// phone the page is open on, in the Rook app; [[open: phone <moniker>]] any phone on the hub. The same
+// section as Settings > This phone and a phone's card on the Workers page (site/sections/phone-settings.js).
+VIEWS.phone = function (args, live, arg) {
+  const pane = workView("phone", "Phone settings", "Its unlock PIN, what Rook may do on it, and its worker.");
+  const box = el("div");
+  pane.append(box);
+  Promise.all([import("/site/sections/phone-settings.js"), import("/site/rook-app.js")]).then(async ([m, app]) => {
+    const here = app.inApp() ? await app.heard() : null;
+    const worker = arg || (here && here.worker && here.worker.guid);
+    if (!worker) {
+      box.append(el("p", { className: "muted" }, app.inApp() ? "This phone has not joined the hub yet." :
+        "Which phone? This page is not open in the Rook app: open a phone's card on the Workers page."));
+      return;
+    }
+    if (!pane.isConnected || work.view !== "phone") return;
+    const view = Vue.createApp(m.PhoneSettings, { worker });
+    view.mount(box);
+    work.unmount = () => view.unmount();
+  }).catch((x) => bubble("bad", x.message));
 };
 
 // The welcome view: setup's work pane when nothing is open.

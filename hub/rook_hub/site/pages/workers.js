@@ -8,8 +8,11 @@
    streams on request (S5); a view may hold one stream open (P6). Ported from 0.4
    (P7): list, grid and 3D views, and the heartbeats graph; a worker's health charts
    from its heartbeat history (P4, H4, H5). It asks the hub again every few seconds,
-   so it stays up to date. */
+   so it stays up to date. A phone's card has its settings (brief AP9: sections/phone-settings.js), and in
+   the Rook app the phone's own row says it is this phone (rook-app.js). */
 import { api, toast, viewHref, showView } from '/site/shell.js';
+import { PhoneSettings } from '/site/sections/phone-settings.js';
+import { phone as thisPhone, isThisPhone } from '/site/rook-app.js';
 import StreamTerminal from '/site/terminal.js';
 import { FleetView, HB_WINDOW, HealthCharts, HeartbeatsTile, sceneKind } from '/site/pages/workers-graphs.js';
 
@@ -33,6 +36,8 @@ const DEVICE_DETAIL = `
               <p v-if="!w.caps.length" class="note" style="margin:0">No caps: no installed plugin declares driver {{ w.driver }}.</p></div>`;
 
 const WORKER_DETAIL = `
+            <div v-if="isPhone(w)" class="dblock full"><h4>Phone settings <span class="dim2">{{ mine(w) ? 'this phone' : 'on ' + w.name }}</span></h4>
+              <phone-settings :worker="w.guid"></phone-settings></div>
             <health-charts :worker="w.moniker"></health-charts>
             <div class="dblock"><h4>Runs on</h4>
               <div class="kv"><template v-for="[k, v] in facts(w.facts)" :key="k"><span class="k">{{ k }}</span><span class="v">{{ v }}</span></template></div>
@@ -77,7 +82,7 @@ const WORKER_DETAIL = `
               </div></div>`;
 
 export default {
-  components: { 'stream-terminal': StreamTerminal, 'heartbeats-tile': HeartbeatsTile, 'health-charts': HealthCharts,
+  components: { 'phone-settings': PhoneSettings, 'stream-terminal': StreamTerminal, 'heartbeats-tile': HeartbeatsTile, 'health-charts': HealthCharts,
     'fleet-view': FleetView },
   data() {
     const view = new URLSearchParams(location.search);
@@ -86,7 +91,7 @@ export default {
       show: ['workers', 'devices'].includes(view.get('show')) ? view.get('show') : 'all',
       renaming: {}, rename: {}, newBand: {}, addTo: {}, merging: {}, mergeInto: {}, ownerTo: {}, timer: null,
       attached: {}, closedOf: {}, focus: view.get('stream') || '', focusStream: null,
-      layout: ['grid', '3d'].includes(view.get('view')) ? view.get('view') : 'list', beats: null, beatTimer: null,
+      layout: ['grid', '3d'].includes(view.get('view')) ? view.get('view') : 'list', beats: null, beatTimer: null, thisPhone,
     };
   },
   computed: {
@@ -167,6 +172,9 @@ export default {
     count(show) {
       return (show === 'devices' ? 0 : this.allWorkers.length) + (show === 'workers' ? 0 : this.allDevices.length);
     },
+    /* A phone the Rook app runs on: it serves the app's caps (access-android, phone). */
+    isPhone(w) { return !w.device && w.caps.some(c => c.name === 'access.list' || c.name === 'phone.unlock'); },
+    mine(w) { return isThisPhone(w); },
     pinnedTo(w) { return this.allDevices.filter(d => d.route.via === w.moniker); },
     route(d) { return d.route.kind === 'pinned' ? 'via ' + this.nameOf(d.route.via) : d.route.kind; },
     nameOf(moniker) { const w = this.allWorkers.find(x => x.moniker === moniker); return w ? w.name : moniker; },
@@ -373,7 +381,7 @@ export default {
                    :style="open[w.moniker] ? {columnSpan: 'all', display: 'block'} : null">
             <div class="top" @click="toggle(w.moniker)" role="button" tabindex="0" :aria-expanded="!!open[w.moniker]" @keydown.enter="toggle(w.moniker)">
               <span class="sdot" :class="{off: w.device ? !w.reachable : !w.online}" :title="w.device ? reach(w) : w.online ? 'online' : 'offline'"></span>
-              <div class="wname"><span class="n">{{ w.name }} <span v-if="w.device" class="via">{{ route(w) }}</span><span v-if="w.device" class="badge plain">device · {{ w.driver }}</span><span v-else-if="!w.online" class="badge plain">offline</span><span v-if="w.key_revoked" class="badge bad">key revoked</span></span><span class="m">{{ w.moniker }}</span></div>
+              <div class="wname"><span class="n">{{ w.name }} <span v-if="mine(w)" class="badge good">this phone</span><span v-if="w.device" class="via">{{ route(w) }}</span><span v-if="w.device" class="badge plain">device · {{ w.driver }}</span><span v-else-if="!w.online" class="badge plain">offline</span><span v-if="w.key_revoked" class="badge bad">key revoked</span></span><span class="m">{{ w.moniker }}</span></div>
               <row-menu :items="rowMenu(w)"></row-menu>
             </div>
             <div class="meta">
@@ -403,7 +411,7 @@ ${DEVICE_DETAIL}
                :aria-expanded="!!open[w.moniker]" @keydown.enter="toggle(w.moniker)">
             <span class="caret">{{ open[w.moniker] ? '▾' : '▸' }}</span>
             <span class="sdot" :class="{off: !w.online}" :title="w.online ? 'online' : 'offline'"></span>
-            <div class="wname"><span class="n">{{ w.name }}<span v-if="!w.online" class="badge plain">offline</span><span v-if="w.key_revoked" class="badge bad" title="its key was revoked: attach a new key to bring it back">key revoked</span><span v-if="!w.serves_devices" class="badge plain" title="opted out of serving devices">no devices</span><span v-if="!w.receives_plugins" class="badge plain" title="opted out of plugins">no plugins</span></span><span class="m">{{ w.moniker }}</span></div>
+            <div class="wname"><span class="n">{{ w.name }}<span v-if="mine(w)" class="badge good">this phone</span><span v-if="!w.online" class="badge plain">offline</span><span v-if="w.key_revoked" class="badge bad" title="its key was revoked: attach a new key to bring it back">key revoked</span><span v-if="!w.serves_devices" class="badge plain" title="opted out of serving devices">no devices</span><span v-if="!w.receives_plugins" class="badge plain" title="opted out of plugins">no plugins</span></span><span class="m">{{ w.moniker }}</span></div>
             <span class="owner" :title="w.owner.moniker">{{ w.owner.name }}</span>
             <span class="owner">{{ ago(w.last_heartbeat) }}</span>
             <row-menu :items="rowMenu(w)"></row-menu>
