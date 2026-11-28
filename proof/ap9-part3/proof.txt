@@ -1,0 +1,17 @@
+13:12:25 desktop, frosty-tiny-apple's card: agents-claude-code offers ['endpoint', 'endpoint_key', 'model', 'permission_mode', 'model_three', 'allowed_tools', 'mcp_config', 'isolate', 'door_url', 'claude']
+13:12:25 set endpoint on the card
+13:12:25 set endpoint_key on the card
+13:12:26 set model on the card
+13:12:26 set permission_mode on the card
+  the card shows endpoint_key as: endpoint_keyvault secret:agents-claude-code-endpoint_keyChangeTake outThe endpoint's key, where it wants one. Blank: the endpoint takes any key.
+  the typed key anywhere in the page: False
+config.get: {"worker": "frosty-tiny-apple", "record": "nimble-snug-parrot", "values": {"agents-claude-code": {"endpoint": "http://192.168.1.64:1234", "endpoint_key": "secret:agents-claude-code-endpoint_key", "model": "inkling-2-mini", "permission_mode": "acceptEdits"}}, "version": "eb9786ff4af223d4", "applied": "eb9786ff4af223d4"}
+secret.list: [["worker:frosty-tiny-apple", "agents-claude-code-endpoint_key", "secret:agents-claude-code-endpoint_key"]]
+  the key in the journal: False; in hub.log: False; in the worker's log: False
+  after a reload the card says: The worker has applied these values.
+13:12:30 changed permission_mode to auto
+13:12:30 added shell › note (a name the plugin does not declare)
+13:12:30 took shell › note out: the shell section is gone
+config.get: {"agents-claude-code": {"endpoint": "http://192.168.1.64:1234", "endpoint_key": "secret:agents-claude-code-endpoint_key", "model": "inkling-2-mini", "permission_mode": "auto"}}
+phone width: page scrollWidth 412 at 412; card width 243
+errors: []
