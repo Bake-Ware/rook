@@ -53,6 +53,10 @@ async function callHeld(cap, args, why) {
   return r && r.running ? r.follow() : r;
 }
 
+// Other plugins' shell parts hook into the dock here (ship brief V1: speech speaks replies): each
+// function in `reply` is called with a reply's text and seq as it arrives live, never for history.
+window.dockHooks = window.dockHooks || { reply: [] };
+
 const site = {};                    // agent.site's reply (0.5 merged page.site's in; core has none)
 const shown = rookShell.page;       // the core page this load shows: {id, label, path}
 let current = shown ? { page: shown.id, title: shown.label, frame: $("main.main") } : null;
@@ -659,6 +663,7 @@ function show(ev, live) {
     dock.replies++;
     thinking(false);
     bubble("them", d.text, live, ev.seq);
+    if (live) for (const hook of dockHooks.reply) hook(d.text, ev.seq);
   } else if (ev.type === "status" && d.state === "error") {
     thinking(false);
     if (NOT_READY.test(d.error || "")) {

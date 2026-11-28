@@ -1,7 +1,9 @@
 package systems.bake.rook.core
 
+import android.Manifest
 import android.annotation.SuppressLint
 import android.app.Activity
+import android.content.pm.PackageManager
 import android.content.ActivityNotFoundException
 import android.content.Intent
 import android.net.Uri
@@ -15,6 +17,7 @@ import android.view.ViewGroup.LayoutParams.WRAP_CONTENT
 import android.view.WindowInsets
 import android.view.inputmethod.EditorInfo
 import android.webkit.CookieManager
+import android.webkit.PermissionRequest
 import android.webkit.ValueCallback
 import android.webkit.WebChromeClient
 import android.webkit.WebResourceRequest
@@ -41,6 +44,7 @@ class MainActivity : Activity() {
     private var web: WebView? = null
     private var hub: String? = null
     private var picking: ValueCallback<Array<Uri>>? = null
+    private var hearing: PermissionRequest? = null      // the hub's page asking for the mic, while Android asks the person
     private val joining = AtomicBoolean(false)
     private val background = Executors.newSingleThreadExecutor()
 
@@ -109,6 +113,7 @@ class MainActivity : Activity() {
         view.settings.javaScriptEnabled = true
         view.settings.domStorageEnabled = true
         PageBridge.attach(this, view, at)
+        view.settings.mediaPlaybackRequiresUserGesture = false     // a spoken reply plays without a tap (brief V1)
         view.webViewClient = object : WebViewClient() {
             /** A new page: the one before no longer hears about the worker (PageBridge). */
             override fun onPageStarted(view: WebView, url: String?, favicon: android.graphics.Bitmap?) = PageBridge.forget()
@@ -140,6 +145,26 @@ class MainActivity : Activity() {
             }
         }
         view.webChromeClient = object : WebChromeClient() {
+            /**
+             * The chat dock's mic (brief V1): the hub's own pages get the microphone, nothing else does.
+             * The first time, Android asks the person for RECORD_AUDIO; refused, the page is refused and
+             * says so. Any other page, or anything but the microphone, is refused.
+             */
+            override fun onPermissionRequest(request: PermissionRequest) {
+                val mic = PermissionRequest.RESOURCE_AUDIO_CAPTURE
+                if (Hub.origin(request.origin.toString()) != at || mic !in request.resources) {
+                    request.deny()
+                    return
+                }
+                if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) {
+                    request.grant(arrayOf(mic))
+                    return
+                }
+                hearing?.deny()
+                hearing = request
+                requestPermissions(arrayOf(Manifest.permission.RECORD_AUDIO), MIC)
+            }
+
             override fun onShowFileChooser(view: WebView, callback: ValueCallback<Array<Uri>>,
                                            params: FileChooserParams): Boolean {
                 picking?.onReceiveValue(null)
@@ -187,6 +212,14 @@ class MainActivity : Activity() {
         else super.onActivityResult(requestCode, resultCode, data)
     }
 
+    override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<String>, results: IntArray) {
+        if (requestCode != MIC) return super.onRequestPermissionsResult(requestCode, permissions, results)
+        val request = hearing ?: return
+        hearing = null
+        if (results.firstOrNull() == PackageManager.PERMISSION_GRANTED) request.grant(arrayOf(PermissionRequest.RESOURCE_AUDIO_CAPTURE))
+        else request.deny()
+    }
+
     @Deprecated("Back is the web view's back; predictive back is not opted into")
     override fun onBackPressed() {
         val view = web
@@ -205,5 +238,6 @@ class MainActivity : Activity() {
 
     companion object {
         private const val PICK = 1
+        private const val MIC = 2
     }
 }

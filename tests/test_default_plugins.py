@@ -97,9 +97,11 @@ class Rig:
 def test_a_new_hub_has_the_default_plugins_and_a_restart_keeps_them(tmp_path):
     hub = Hub(tmp_path / "hub")
     listed = hub.plugins.list()
-    assert [p["name"] for p in listed] == ["access-android", "agents", "agents-claude-code", "app-android", "battery", "calendar", "call", "clipboard-android", "clock", "contact", "file", "hid-android", "location", "media-android", "net", "notification-android", "phone", "screen-android", "shell", "sms", "sound-android", "ui-android", "worker"]
+    assert [p["name"] for p in listed] == ["access-android", "agents", "agents-claude-code", "app-android", "battery", "calendar", "call", "clipboard-android", "clock", "contact", "file", "hid-android", "location", "media-android", "net", "notification-android", "phone", "screen-android", "shell", "sms", "sound-android", "speech", "ui-android", "worker"]
     agents = listed[1]
-    assert all(p["worker"] and p["caps"] == [] and not p["site"] for p in listed if p is not agents)   # worker parts only
+    speech = next(p for p in listed if p["name"] == "speech")
+    assert all(p["worker"] and p["caps"] == [] and not p["site"] for p in listed if p not in (agents, speech))   # worker parts only
+    assert not speech["worker"] and "voice.stt" in speech["caps"] and speech["site"]  # but speech: the hub's and the site's (V1)
     assert not agents["worker"] and "agent.chat.send" in agents["caps"]               # but agents: the hub's (HA2)
     assert agents["site"]                                                             # and its site part, the dock (HA1)
     first = {p["name"]: p["guid"] for p in listed}
@@ -107,7 +109,7 @@ def test_a_new_hub_has_the_default_plugins_and_a_restart_keeps_them(tmp_path):
 
     again = Hub(tmp_path / "hub")                       # present: loaded as installed, nothing reinstalled
     assert {p["name"]: p["guid"] for p in again.plugins.list()} == first
-    assert len(list((tmp_path / "hub" / "plugins").iterdir())) == 23
+    assert len(list((tmp_path / "hub" / "plugins").iterdir())) == 24
     again.close()
 
 
@@ -119,7 +121,7 @@ def test_a_plugin_a_person_installed_in_a_defaults_place_is_kept(tmp_path):
     hub.plugins.install(replacement, {"user": hub.auth.create_user("Alice", "a password")["guid"], "token": None})
     hub.close()
     again = Hub(tmp_path / "hub")
-    assert {p["name"]: p["version"] for p in again.plugins.list()} == {"access-android": "0.1.0", "agents": "0.6.2", "agents-claude-code": "0.3.0",
+    assert {p["name"]: p["version"] for p in again.plugins.list()} == {"access-android": "0.1.0", "agents": "0.6.3", "agents-claude-code": "0.3.0",
                                                                      "app-android": "0.2.1", "battery": "0.2.0",
                                                                      "calendar": "0.1.1", "call": "0.1.1",
                                                                      "clipboard-android": "0.1.0", "clock": "0.1.0",
@@ -127,7 +129,8 @@ def test_a_plugin_a_person_installed_in_a_defaults_place_is_kept(tmp_path):
                                                                      "location": "0.1.0",
                                                                      "media-android": "0.1.0", "net": "0.1.0", "notification-android": "0.2.0",
                                                                      "phone": "0.2.0", "screen-android": "0.1.0", "shell": "9.0.0", "sms": "0.1.2",
-                                                                     "sound-android": "0.1.0", "ui-android": "0.1.0", "worker": "0.1.0"}
+                                                                     "sound-android": "0.1.0", "speech": "0.1.0", "ui-android": "0.1.0",
+                                                                     "worker": "0.1.0"}
     again.close()
 
 
@@ -136,7 +139,7 @@ def test_a_data_directory_made_before_the_default_plugins_gets_them_on_its_next_
     (tmp_path / "hub").mkdir()
     sqlite3.connect(tmp_path / "hub" / "hub.db").close()
     hub = Hub(tmp_path / "hub")
-    assert [p["name"] for p in hub.plugins.list()] == ["access-android", "agents", "agents-claude-code", "app-android", "battery", "calendar", "call", "clipboard-android", "clock", "contact", "file", "hid-android", "location", "media-android", "net", "notification-android", "phone", "screen-android", "shell", "sms", "sound-android", "ui-android", "worker"]
+    assert [p["name"] for p in hub.plugins.list()] == ["access-android", "agents", "agents-claude-code", "app-android", "battery", "calendar", "call", "clipboard-android", "clock", "contact", "file", "hid-android", "location", "media-android", "net", "notification-android", "phone", "screen-android", "shell", "sms", "sound-android", "speech", "ui-android", "worker"]
     hub.close()
 
 
@@ -434,13 +437,13 @@ async def older_core(tmp_path, monkeypatch):
         made = [r for r in after["records"] if r[3] == "agent"]          # the house agent, made at that start (HA2)
         assert len(made) == 1 and dict(after, records=[r for r in after["records"] if r[3] != "agent"]) == before
         rows = plugin_rows(data)
-        assert len(list((data / "plugins").iterdir())) == 23   # one copy per plugin: shell 0.1.0's is gone
+        assert len(list((data / "plugins").iterdir())) == 24   # one copy per plugin: shell 0.1.0's is gone
 
         # A second start with nothing new changes nothing.
         hub = Hub(data, vault_key_file=key)
         hub.close()
         assert plugin_rows(data) == rows and kept(data) == after
-        assert len(list((data / "plugins").iterdir())) == 23
+        assert len(list((data / "plugins").iterdir())) == 24
     finally:
         worker.stop()
         await asyncio.wait_for(asyncio.gather(task, return_exceptions=True), 30)
@@ -468,7 +471,8 @@ RECORDED = {
                "0.5.0": "b162812e1d3a8d05545d7ce41bc0629cea66ae28d30ae5719a6a0c8b7871b996",    # the dock's read let go of on pagehide (HA7)
                "0.6.0": "054d95158063f1b1cb7748a9c5e15c063b82c79dc123e8863e53e609b55fe130",    # the chat is a phone's whole screen; [[open: app]] (AP1)
                "0.6.1": "3c6304ec5676565f422aef981aac0cfca6825c4c3612d5b892ae63228c8c9cbe",   # the chat open or closed is decided once it has loaded (AP6)
-               "0.6.2": "6a4a3b128aad07bf008ea8ef894e609cf1bd12f776bd171d25775b673ba0b66a"},   # [[open: phone]], a phone's settings (AP9)
+               "0.6.2": "6a4a3b128aad07bf008ea8ef894e609cf1bd12f776bd171d25775b673ba0b66a",   # [[open: phone]], a phone's settings (AP9)
+               "0.6.3": "fd7bf7036abda5d8a16f8e93a1734d06e272348f6bc857d09a6298bcc4d75919"},   # dockHooks.reply, for the mic's spoken replies (V1)
     "agents-claude-code": {"0.1.0": "79653aecb79c275eb65a7f1d5d88081c22f33e3f31767d3ef963aa47c26b8eeb",
                            "0.2.0": "8ba8ef43fb7160bc68a51939eb74dd0d074349f965c6e1f52ce15caa88e784e9",   # fork, schema, precompact
                            "0.2.1": "7d348fd4df50731a87406c363072e095badb72d58b24266f9f7fa3a7e2ef0b3a",   # the hook names itself (User-Agent)
@@ -509,6 +513,7 @@ RECORDED = {
             "0.1.1": "1fc3002fcc08228936cf2862a9fcdcdc0de43118ad3daabb5e014c5d8684c027",   # names sms.received (AP7)
             "0.1.2": "f0c5c56e3497bd15f9f8aac68c9eb7eecf5c377c838453a05c832df4f772c92f"},   # says so before the first unlock (AP8)
     "sound-android": {"0.1.0": "bd87cf134638d18ae8e91520805709e32ad19fbdd4aa43cd15439d6c962d88e3"},   # AP2
+    "speech": {"0.1.0": "d6d51352d71f1a7cd7205f7e78796b796fc028d26cfff11417343a1303b2aa0b"},   # voice: stt, tts, voices, the dock's mic (V1)
     "ui-android": {"0.1.0": "08679bb6e1d711a96d0899a8879f850f9b8d4518067eadfaf080c91342152d9e"},   # the screen by its labels (AP5)
     "worker": {"0.1.0": "451d156a0e1d8df3db76493f3626f89bba69e4cff287ccab8ad84abac1444dc0"},
 }
@@ -661,11 +666,11 @@ async def before_brief_54(tmp_path, monkeypatch):
     host, port = await hub.serve("127.0.0.1", 0)
     alice = hub.auth.create_user("Alice", "a password")["guid"]
     assert {p["name"]: p["version"] for p in hub.plugins.list()} == {
-        "access-android": "0.1.0", "agents": "0.6.2", "agents-claude-code": "0.3.0", "app-android": "0.2.1", "battery": "0.2.0",
+        "access-android": "0.1.0", "agents": "0.6.3", "agents-claude-code": "0.3.0", "app-android": "0.2.1", "battery": "0.2.0",
         "calendar": "0.1.1", "call": "0.1.1", "clipboard-android": "0.1.0", "clock": "0.1.0", "contact": "0.1.1",
         "file": "0.1.0", "hid-android": "0.1.0", "location": "0.1.0", "media-android": "0.1.0", "net": "0.1.0",
         "notification-android": "0.2.0", "phone": "0.2.0", "screen-android": "0.1.0", "shell": "0.2.0", "sms": "0.1.2",
-        "sound-android": "0.1.0", "ui-android": "0.1.0", "worker": "0.1.0"}
+        "sound-android": "0.1.0", "speech": "0.1.0", "ui-android": "0.1.0", "worker": "0.1.0"}
     worker = Worker(tmp_path / "box", f"http://{host}:{port}", name="box", macs=[], knock_every=0.02)
     task = asyncio.create_task(worker.run())
     try:

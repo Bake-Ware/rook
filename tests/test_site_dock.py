@@ -93,11 +93,11 @@ QUIET = ["--proxy-server=http://127.0.0.1:9",
 class Chrome:
     """Headless Chrome with one page, driven over the DevTools protocol."""
 
-    def __init__(self):
+    def __init__(self, flags=()):
         self.profile = tempfile.mkdtemp(prefix="dock-chrome.")
         self.proc = subprocess.Popen([CHROME, "--headless=new", "--remote-debugging-port=0", f"--user-data-dir={self.profile}",
                                       "--window-size=1360,850", "--no-first-run", "--enable-unsafe-swiftshader", *QUIET,
-                                      "about:blank"],
+                                      *flags, "about:blank"],
                                      stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         self.n, self.errors = 0, []
 
