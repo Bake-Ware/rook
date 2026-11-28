@@ -26,6 +26,7 @@ A JSON object (JSON, because the standard library reads it).
 | `hub` | object | no | What runs at the hub. See below. |
 | `worker` | object | no | What runs on workers, by worker form. See below. |
 | `site` | object | no | What it adds to the site: pages, settings sections, Vue components. See below. |
+| `worker_config` | object | no | The settings its worker part reads from its section of a worker's config (`WORKER.config`), each name with a line saying what it is: `{"model": "the model when the agent names none (opus)"}`, or `{"line": "...", "secret": true}` for one best kept in the vault. A worker's card on the Workers page offers them by name (brief AP9, part 3). `plugin.list` gives them as `worker_config`. |
 | `skill` | string | no | A file in the folder that teaches an agent how to set up and use the plugin (PL5). |
 
 The hub refuses a manifest that is missing, is not JSON, or breaks any rule above, and the error says what to fix. Fields it does not know are kept and ignored.
