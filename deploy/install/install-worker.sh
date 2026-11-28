@@ -216,9 +216,15 @@ echo "$version" > "$SRC.new/.rook-version"
 # -- uv, Python 3.12 and the worker's packages, all inside the folder --------------------
 export UV_PYTHON_INSTALL_DIR=$ROOT/python UV_CACHE_DIR=$ROOT/cache UV_PYTHON_PREFERENCE=only-managed
 export UV_NO_CONFIG=1 UV_LINK_MODE=copy UV_NO_PROGRESS=1
-if [ ! -x "$UV" ] || [ "$("$UV" --version 2>/dev/null | cut -d' ' -f2)" != "$UV_VERSION" ]; then
+uv_is() { [ -x "$1" ] && [ "$("$1" --version 2>/dev/null | cut -d' ' -f2)" = "$UV_VERSION" ]; }
+mkdir -p "$ROOT/bin"
+if uv_is "$UV"; then
+    :
+elif uv_is "$(command -v uv || true)"; then
+    say "uv $UV_VERSION: a copy of this machine's"
+    cp "$(command -v uv)" "$UV"
+else
     say "uv $UV_VERSION (the tool that brings Python and the packages) ..."
-    mkdir -p "$ROOT/bin"
     fetch "https://github.com/astral-sh/uv/releases/download/$UV_VERSION/uv-$TRIPLE.tar.gz" "$ROOT/uv.tar.gz" 2>>"$LOG" ||
         die "couldn't download uv from github.com (is there network to GitHub?)" "$LOG"
     tar -xzf "$ROOT/uv.tar.gz" -C "$ROOT/bin" --strip-components=1 "uv-$TRIPLE/uv" >>"$LOG" 2>&1 || die "uv's download didn't unpack" "$LOG"
@@ -321,10 +327,13 @@ case $MODE in
         cat > "$ROOT/start.sh" <<EOF
 #!/bin/sh
 $MARK
-cd "$HOME" && PYTHONPATH=$WPATH $WPATH_ENV setsid nohup sh -c 'echo \$\$ > "$PIDFILE"; exec "\$@"' sh ${RUN[*]} >>"$ROOT/worker.log" 2>&1 </dev/null &
+cd "$HOME" || exit 1
+rm -f "$PIDFILE"
+PYTHONPATH=$WPATH $WPATH_ENV setsid nohup sh -c 'echo \$\$ > "$PIDFILE"; exec "\$@"' sh ${RUN[*]} >>"$ROOT/worker.log" 2>&1 </dev/null &
 EOF
         chmod +x "$ROOT/start.sh"
-        "$ROOT/start.sh"
+        # Nothing the worker runs may keep this script's output open: through shell.exec the call would never end.
+        "$ROOT/start.sh" </dev/null >>"$LOG" 2>&1
         until [ -s "$PIDFILE" ]; do sleep 0.2; done
         say "No systemd here$([ -d /run/systemd/system ] && echo " for $ME (no user manager)"), so no unit: the worker runs in the background"
         say "(pid $(cat "$PIDFILE"), log $ROOT/worker.log). It does not start again after a reboot; start it with $ROOT/start.sh" ;;
