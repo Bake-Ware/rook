@@ -1,0 +1,12 @@
+{
+  "name": "speech",
+  "version": "0.1.0",
+  "hub": {"module": "hub.py"},
+  "site": {
+    "shell": [
+      {"file": "shell/voice.css"},
+      {"file": "shell/voice.js"}
+    ],
+    "settings": [{"title": "Voice", "file": "site/settings.js"}]
+  }
+}

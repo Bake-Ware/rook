@@ -87,6 +87,7 @@ Every hub has a house agent, "house" (named Rookie until you name it: setting `h
 - **Talk to it** from any agent at the door: `call worker=hub cap=agent.chat.send args={agent: house, text: "..."}` answers with its reply; `agent.chat.read` reads your conversation with it, which is kept for good and resumed on every message, across restarts.
 - **What it can do on the band**: each turn reaches the door with a token minted for that turn, as you, and revoked when the turn ends.
 - **Wake it on a schedule or an event** with a job whose call is `agent.chat.send`.
+- **Talk to it by voice** once voice is on: ask it to turn voice on, giving your voice server's address (or set it on Settings > Voice; `setting.set {plugin: speech, key: engine, value: <address>}`). Then the chat has a mic: hold it, speak, let go, and the reply is read aloud. Browsers allow the mic only on https or localhost.
 - **Stop a turn** by closing the stream its prompt names (`call` in the prompt event), as any call is stopped. A turn has no timeout.
 
 ## Backing up, restoring and moving a hub
