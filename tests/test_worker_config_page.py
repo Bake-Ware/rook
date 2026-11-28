@@ -15,7 +15,6 @@ from nacl.signing import SigningKey
 from helpers import eventually, link_fields
 from memory_link import link_pair
 from rook_hub import Hub
-from rook_hub.errors import HubError
 from rook_hub.plugins import read_manifest
 from rook_protocol import decode, encode
 from test_site import ask, browser, login
@@ -38,12 +37,29 @@ def plugin(folder, declared=DECLARED):
 # ------------------------------------------------------------------- the declaration
 
 def test_a_manifest_declares_the_settings_its_worker_part_reads(tmp_path):
-    assert read_manifest(plugin(tmp_path / "ok"))["worker_config"] == DECLARED
-    for bad in ([1], {"model": 3}, {"model": {"line": "x", "secret": "yes"}}, {"model": {"line": "x", "other": 1}},
-                {"model": {"secret": True}}):
-        with pytest.raises(HubError) as refused:
-            read_manifest(plugin(tmp_path / "bad", bad))
-        assert refused.value.message["code"] == "bad_manifest" and "worker_config" in refused.value.message["message"]
+    from rook_hub.plugins import worker_config
+    assert worker_config(read_manifest(plugin(tmp_path / "ok"))) == {
+        "endpoint": {"line": DECLARED["endpoint"], "secret": False},
+        "endpoint_key": {"line": "the endpoint's key, where it wants one", "secret": True},
+        "model": {"line": DECLARED["model"], "secret": False}}
+    # A malformed declaration refuses nothing: the plugin's manifest reads as before, and what is not well
+    # formed is offered as nothing (the well-formed entries beside it still are).
+    for n, bad in enumerate(([1], "model", {"model": 3}, {"model": {"line": "x", "secret": "yes"}},
+                             {"model": {"line": "x", "other": 1}}, {"model": {"secret": True}})):
+        manifest = read_manifest(plugin(tmp_path / f"bad{n}", bad))
+        assert manifest["name"] == "tinker" and worker_config(manifest) == {}
+    mixed = read_manifest(plugin(tmp_path / "mixed", {"model": "the model", "broken": 3}))
+    assert worker_config(mixed) == {"model": {"line": "the model", "secret": False}}
+
+
+def test_a_plugin_with_a_malformed_declaration_installs_as_before(tmp_path):
+    hub = Hub(tmp_path / "hub")
+    try:
+        alice = hub.auth.create_user("Alice", "correct horse", first=True)
+        hub.plugins.install(plugin(tmp_path / "tinker", {"model": 3}), {"user": alice["guid"], "token": None})
+        assert {p["name"]: p["worker_config"] for p in hub.plugins.list()}["tinker"] == {}
+    finally:
+        hub.close()
 
 
 def test_plugin_list_gives_each_plugins_declared_settings(tmp_path):

@@ -124,7 +124,6 @@ def read_manifest(folder):
             where.read_text("utf-8")
         except UnicodeDecodeError:
             raise HubError("bad_manifest", f"{path}: worker.{PUSHED}.module {module!r} is not UTF-8 text.", fix) from None
-    worker_config(manifest, path, fix)
     skill = manifest.get("skill")
     if skill is not None and (not isinstance(skill, str) or not (folder / skill).is_file()):
         raise HubError("bad_manifest", f"{path}: skill must name a file in the folder; it is {skill!r}.", fix)
@@ -132,28 +131,22 @@ def read_manifest(folder):
     return manifest
 
 
-def worker_config(manifest, path=None, fix=None):
-    """The settings a plugin's worker part takes from its section of a worker's config, as its manifest
+def worker_config(manifest):
+    """The settings a plugin's worker part reads from its section of a worker's config, as its manifest
     declares them (`worker_config`; brief AP9, part 3): {name: {"line": what it is, in a line, "secret":
     whether it is best kept in the vault}}. In the manifest each is that line, or {"line", "secret"}. The
-    site's Workers page offers them by name on a worker's card. With `path`, a declaration that is not one
-    of those is HubError; without, what a stored manifest declares, as it is."""
-    declared = manifest.get("worker_config", {})
-    if not isinstance(declared, dict):
-        declared = None
+    site's Workers page offers them by name on a worker's card. Only what is well formed is read: an entry
+    that is neither is left out, and a `worker_config` that is not an object declares nothing. Install
+    refuses nothing for it."""
+    declared = manifest.get("worker_config")
     out = {}
-    for name, spec in (declared or {}).items():
+    for name, spec in (declared.items() if isinstance(declared, dict) else ()):
         if isinstance(spec, str):
             spec = {"line": spec}
-        if (not isinstance(spec, dict) or not isinstance(spec.get("line"), str) or set(spec) - {"line", "secret"}
-                or not isinstance(spec.get("secret", False), bool) or not name):
-            declared = None
-            break
-        out[name] = {"line": spec["line"], "secret": spec.get("secret", False)}
-    if declared is None and path is not None:
-        raise HubError("bad_manifest", f"{path}: worker_config must be an object whose values are each a line saying "
-                                      "what the setting is, or {\"line\": ..., \"secret\": true}.", fix)
-    return out if declared is not None else {}
+        if (name and isinstance(spec, dict) and isinstance(spec.get("line"), str) and not set(spec) - {"line", "secret"}
+                and isinstance(spec.get("secret", False), bool)):
+            out[name] = {"line": spec["line"], "secret": spec.get("secret", False)}
+    return out
 
 
 class Plugins:
