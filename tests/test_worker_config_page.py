@@ -235,3 +235,16 @@ async def refused(tmp_path):
         await box.stop()
         await hub.stop_serving()
         hub.close()
+
+
+def test_the_engine_offers_its_settings_by_name():
+    """agents-claude-code declares every setting its worker part reads (its DEFAULTS), the four a person sets
+    first leading (endpoint, endpoint_key, model, permission_mode), and the key as one for the vault."""
+    from rook_hub.plugins import DEFAULTS, worker_config
+    from test_android_plugins import part
+    folder = DEFAULTS / "agents-claude-code"
+    declared = worker_config(read_manifest(folder))
+    assert list(declared)[:4] == ["endpoint", "endpoint_key", "model", "permission_mode"]
+    assert set(declared) == set(part("agents-claude-code")["DEFAULTS"])
+    assert declared["endpoint_key"]["secret"] and not declared["model"]["secret"]
+    assert all(spec["line"] for spec in declared.values())

@@ -1,5 +1,17 @@
 {
   "name": "agents-claude-code",
-  "version": "0.3.0",
-  "worker": {"python": {"module": "worker.py"}}
+  "version": "0.3.1",
+  "worker": {"python": {"module": "worker.py"}},
+  "worker_config": {
+    "endpoint": "An Anthropic-compatible messages API to send each turn to, such as a model proxy (http://192.168.1.64:1234). Blank: Anthropic, with this worker's own Claude sign-in.",
+    "endpoint_key": {"line": "The endpoint's key, where it wants one. Blank: the endpoint takes any key.", "secret": true},
+    "model": "The model a turn runs on when the agent names none, and every model Claude Code picks on its own when there is an endpoint (default opus).",
+    "permission_mode": "Claude Code's --permission-mode for agent turns (default auto).",
+    "model_three": "The model for model \"three\" (default haiku).",
+    "allowed_tools": "Claude Code's --allowedTools, a list such as [\"Read\", \"Bash(git:*)\"] (default none).",
+    "mcp_config": "A further MCP config file for agent turns (default none).",
+    "isolate": "true: leave out this computer's own Claude Code settings, hooks and MCP servers (default true).",
+    "door_url": "The hub's MCP door as this worker reaches it (default: the hub it links to, /mcp).",
+    "claude": "The claude program: a name on PATH or a full path (default claude)."
+  }
 }
