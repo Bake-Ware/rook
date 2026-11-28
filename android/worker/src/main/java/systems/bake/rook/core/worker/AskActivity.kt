@@ -1,22 +1,19 @@
 package systems.bake.rook.core.worker
 
-import android.Manifest
 import android.app.Activity
 import android.content.ClipboardManager
-import android.content.ComponentName
 import android.content.Intent
 import android.media.projection.MediaProjectionConfig
 import android.media.projection.MediaProjectionManager
-import android.net.Uri
 import android.os.Build
 import android.os.Bundle
-import android.provider.Settings
 
 /**
  * A see-through screen that is in front only for as long as an answer takes (Bridge): Android's own
  * prompt for a runtime permission; Android's settings page for displaying over other apps, for Do Not
  * Disturb access or for notification access, the answer read when the person comes back; or a read of the clipboard, which Android
- * shows only to the app in front. For brief AP5 also: Android's page for Rook's accessibility service, and
+ * shows only to the app in front. For access.ask (brief AP9), also the settings page of a permission given already or no
+ * longer prompted for, and the app's info page (restricted settings). For brief AP5 also: Android's page for Rook's accessibility service, and
  * Android's own screen capture prompt, whose "Start" starts the capture service from here, while this
  * screen is in front (Capture). Whatever ends it, the request is answered once.
  */
@@ -43,23 +40,23 @@ class AskActivity : Activity() {
         val permission = intent.getStringExtra(PERMISSION) ?: return finish()
         key = permission
         if (saved != null) return           // turned, say: the prompt is still up
-        when (permission) {
-            Manifest.permission.SYSTEM_ALERT_WINDOW ->
-                startActivityForResult(Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:$packageName")), 1)
-            Manifest.permission.ACCESS_NOTIFICATION_POLICY ->
-                startActivityForResult(Intent(Settings.ACTION_NOTIFICATION_POLICY_ACCESS_SETTINGS), 1)
-            Bridge.NOTIFICATION_ACCESS ->       // Rook's own switch where Android has one (11 and later), else the list
-                startActivityForResult(if (Build.VERSION.SDK_INT >= 30) {
-                    Intent(Settings.ACTION_NOTIFICATION_LISTENER_DETAIL_SETTINGS).putExtra(
-                        Settings.EXTRA_NOTIFICATION_LISTENER_COMPONENT_NAME, NotificationListener.component(this).flattenToString())
-                } else {
-                    Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS)
-                }, 1)
-            // Android's list of accessibility services, Rook's row picked out (its own page needs a system permission).
-            Bridge.ACCESSIBILITY -> startActivityForResult(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)
-                .putExtra(":settings:fragment_args_key", ComponentName(this, Hands::class.java).flattenToString()), 1)
-            else -> requestPermissions(permission.split(',').toTypedArray(), 1)     // askAll's several, comma-joined
+        // A switch on a settings page (Access.page), or, for access.ask (brief AP9), a settings page asked for or a
+        // runtime permission Android no longer prompts for (refused twice); else Android's own prompt.
+        val page = Access.special(permission) || intent.getBooleanExtra(PAGE, false) ||
+            (intent.getBooleanExtra(OR_PAGE, false) && blocked(permission))
+        if (page) startActivityForResult(Access.page(this, permission.substringBefore(',')), 1)
+        else {
+            val asked = RookWorker.prefs(this).edit()
+            for (p in permission.split(',')) asked.putBoolean(ASKED + p, true)
+            asked.apply()
+            requestPermissions(permission.split(',').toTypedArray(), 1)     // askAll's several, comma-joined
         }
+    }
+
+    /** Whether Android would show no prompt for a permission in `key`: one asked before, not given, and with no
+     *  rationale to show is one the person refused twice (or for good), which only its settings page can give. */
+    private fun blocked(key: String) = key.split(',').any {
+        !Bridge.granted(it) && RookWorker.prefs(this).getBoolean(ASKED + it, false) && !shouldShowRequestPermissionRationale(it)
     }
 
     override fun onWindowFocusChanged(hasFocus: Boolean) {
@@ -104,6 +101,11 @@ class AskActivity : Activity() {
         const val PERMISSION = "permission"
         const val CLIPBOARD = "clipboard"
         const val CAPTURE = "capture"
+        /** Open the settings page for the permission rather than its prompt (access.ask, for one already given). */
+        const val PAGE = "page"
+        /** Open the settings page where Android would show no prompt (access.ask). */
+        const val OR_PAGE = "or_page"
+        private const val ASKED = "asked:"
         private const val CAPTURE_ASK = 2
     }
 }

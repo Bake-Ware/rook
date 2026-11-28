@@ -108,7 +108,11 @@ class MainActivity : Activity() {
         val view = WebView(this)
         view.settings.javaScriptEnabled = true
         view.settings.domStorageEnabled = true
+        PageBridge.attach(this, view, at)
         view.webViewClient = object : WebViewClient() {
+            /** A new page: the one before no longer hears about the worker (PageBridge). */
+            override fun onPageStarted(view: WebView, url: String?, favicon: android.graphics.Bitmap?) = PageBridge.forget()
+
             /** Links to other hosts open in the browser; the hub's own stay here. */
             override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
                 val url = request.url.toString()

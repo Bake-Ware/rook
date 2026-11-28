@@ -15,6 +15,7 @@ from rook_hub.plugins import DEFAULTS
 from test_default_plugins import Rig
 
 ANDROID = {
+    "access-android": ["access.ask", "access.list"],
     "app-android": ["app.launch", "app.list", "app.open_url", "app.settings", "app.share"],
     "clipboard-android": ["clipboard.get", "clipboard.set"],
     "phone": ["phone.find", "phone.find_stop", "phone.torch", "phone.unlock", "phone.vibrate"],

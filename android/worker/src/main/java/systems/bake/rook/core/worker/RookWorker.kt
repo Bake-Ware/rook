@@ -2,6 +2,7 @@ package systems.bake.rook.core.worker
 
 import android.content.Context
 import java.io.File
+import org.json.JSONObject
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -9,7 +10,7 @@ import kotlinx.coroutines.flow.asStateFlow
 /** Where the phone's worker is. */
 sealed interface WorkerState {
     data object Stopped : WorkerState
-    data object Joining : WorkerState
+    data class Joining(val said: String = "") : WorkerState
     data class Linked(val moniker: String) : WorkerState
     data class Failed(val message: String) : WorkerState
 }
@@ -62,6 +63,15 @@ object RookWorker {
 
     /** The worker's state directory: its keys and identity, and its plugins' data, readable before the first unlock. */
     internal fun state(context: Context) = File(Storage.files(context), "worker")
+
+    /**
+     * Which worker this phone is (brief AP9): its GUID and moniker from the identity the hub gave it on
+     * approval, or null before it has one.
+     */
+    fun identity(context: Context): Pair<String, String>? = try {
+        val identity = JSONObject(File(state(context), "identity.json").readText())
+        identity.getString("guid") to identity.getString("moniker")
+    } catch (e: Exception) { null }
 
     /** The worker linked: a join code it had is used up, and the address it joined is the identity's. */
     internal fun joined(context: Context) {

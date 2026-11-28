@@ -1,6 +1,6 @@
 {
   "name": "agents",
-  "version": "0.6.1",
+  "version": "0.6.2",
   "hub": {"module": "hub.py"},
   "site": {
     "shell": [
