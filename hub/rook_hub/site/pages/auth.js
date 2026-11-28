@@ -81,7 +81,7 @@ export default {
           <template v-for="u in users" :key="u.moniker">
             <div class="tr" :class="{revoked: u.revoked_at}">
               <span><span class="cell-title strike">{{ u.name }}</span><span class="cell-sub mono">{{ u.moniker }}</span></span>
-              <span class="cell-mono">{{ ago(u.created_at) }}</span>
+              <span class="cell-mono" data-k="created">{{ ago(u.created_at) }}</span>
               <span><span v-if="u.revoked_at" class="badge bad">revoked</span><span v-else-if="u.moniker===data.me" class="badge plain good">you</span></span>
               <span class="right" style="display:flex;gap:6px;justify-content:flex-end;align-items:center">
                 <button v-if="u.moniker===data.me && !changing" class="btn sm" type="button" @click="changing=true">Change password</button>
@@ -119,9 +119,9 @@ export default {
                 <span class="cell-sub">{{ t.purpose }}<template v-if="t.minted_by"> · minted by {{ t.minted_by }}</template><template v-if="t.this_session"> · this session</template></span></span>
               <span class="chips"><span v-for="s in t.scopes" :key="s" class="chip">{{ s }}</span></span>
               <span class="cell-mono" :title="t.owner.moniker">{{ t.owner.name }}</span>
-              <span class="cell-mono">{{ ago(t.minted_at) }}</span>
-              <span class="cell-mono">{{ t.expires_at ? ago(t.expires_at) : 'never' }}</span>
-              <span class="cell-mono">{{ ago(t.last_used) }}</span>
+              <span class="cell-mono" data-k="made">{{ ago(t.minted_at) }}</span>
+              <span class="cell-mono" data-k="ends">{{ t.expires_at ? ago(t.expires_at) : 'never' }}</span>
+              <span class="cell-mono" data-k="last used">{{ ago(t.last_used) }}</span>
               <span class="right">
                 <span v-if="status(t)" class="badge bad">{{ status(t) }}</span>
                 <sure-button v-else label="Revoke" :question="t.this_session ? 'This logs you out. Revoke?' : 'Revoke ' + t.moniker + '?'" @yes="act('/api/tokens/' + t.moniker + '/revoke', 'Revoked ' + t.moniker)"></sure-button>

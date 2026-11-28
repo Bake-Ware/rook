@@ -570,3 +570,77 @@ pre.json .k{color:var(--accent)}pre.json .s{color:var(--good-fg)}pre.json .n{col
 .phone-app-note{margin:0;color:var(--fg-soft);font-size:13px}
 .phone-app-link{margin:0;color:var(--dim2);font-size:11px;overflow-wrap:anywhere}
 .phone-app-missing{margin:0}
+
+/* ---------- Phone width (brief AP10): 760 CSS px and under, the dock's breakpoint ----------
+   The sidebar is not a column: it slides over the page from the top bar's one control (#nav-open)
+   and goes again once a page is chosen. Every page is one column with nothing wider than the screen;
+   a table too wide for it scrolls inside its own box. Above 760 px none of this applies. */
+.phone-bar,.nav-scrim{display:none}
+@media(max-width:760px){
+  :root{--side-w:0px}
+  .layout{grid-template-columns:minmax(0,1fr);grid-template-rows:auto minmax(0,1fr)}
+  .phone-bar{display:flex;align-items:center;gap:8px;min-width:0;height:52px;padding:0 14px 0 4px;background:var(--sidebar);border-bottom:1px solid var(--line)}
+  body.setup .phone-bar,body.setup .nav-scrim{display:none}  /* the setup wizard has no page list: its split is as it was */
+  #nav-open{flex:none;width:44px;height:44px;display:grid;place-items:center;padding:0;background:none;border:1px solid transparent;color:var(--fg-soft);cursor:pointer}
+  #nav-open:hover,#nav-open[aria-expanded=true]{color:var(--accent);border-color:var(--line2)}
+  #nav-open svg{width:22px;height:22px;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round}
+  .phone-title{min-width:0;font-size:15px;font-weight:500;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  .sidebar{position:fixed;z-index:63;top:0;bottom:0;left:0;width:min(300px,calc(100vw - 56px));transform:translateX(-100%);visibility:hidden;
+    transition:transform .2s ease,visibility 0s .2s;box-shadow:12px 0 40px var(--shadow)}
+  body.nav-open .sidebar{transform:none;visibility:visible;transition:transform .2s ease}
+  body.nav-open .nav-scrim{display:block;position:fixed;inset:0;z-index:62;background:rgba(5,7,5,.55)}
+  @media(prefers-reduced-motion:reduce){.sidebar,body.nav-open .sidebar{transition:none}}
+  .nav a{padding:11px 10px;font-size:14px}
+  .pin a{padding:9px 2px}.pin-x{opacity:1;padding:0 12px}
+
+  /* the page frame: less padding, room under the last row for the dock's control and Rookie */
+  main.main{overflow-wrap:break-word}
+  .topbar{padding:14px 16px 12px;gap:10px}
+  .topbar h1{font-size:22px}
+  .topbar .title-row{flex-wrap:wrap;gap:8px 12px}
+  .tack-btn{max-width:100%}
+  .wrap{padding:14px 12px 96px;gap:14px}
+  .panel-body{padding:12px}
+  .tabs{overflow-x:auto;scrollbar-width:none}.tabs button{flex:none;padding:10px 14px}
+  .btn{padding:9px 13px}.btn.sm{padding:6px 10px}
+  .kebab{padding:6px 8px}
+  .toggle{width:36px;height:20px;flex-basis:36px}.toggle:after{width:14px;height:14px}.toggle.on:after{left:18px}
+
+  /* a table's rows stack: each row's cells wrap in its own lines, the first (what the row is) on a line
+     of its own; the journal, with a filter over each column, keeps its columns and scrolls inside its
+     own box, as do a job run's steps */
+  .tbl:not(.jcols)>.th{display:none}
+  .tbl:not(.jcols)>.tr{display:flex;flex-wrap:wrap;align-items:center;gap:6px 12px;padding:11px 14px}
+  .tbl:not(.jcols)>.tr>:first-child{flex:1 1 100%;min-width:0}
+  .tbl:not(.jcols)>.tr>.right{margin-left:auto}
+  .tbl [data-k]:before{content:attr(data-k) ' ';color:var(--dim2)}     /* a bare time says what it is, its column's head not shown */
+  .tbl.jcols,.run-group{overflow-x:auto;overscroll-behavior-x:contain}
+  .tbl.jcols>*,.run-group>.tr{min-width:min-content}
+
+  /* one column */
+  .form-grid,.radio-cards,.ret-row,.install-grid,.detail-grid,.form-stack .row2,.argrow,.share-box .grid2,.apk,.pending-item{grid-template-columns:minmax(0,1fr)}
+  .form-grid{gap:6px}.form-grid>.k{padding-top:10px}
+  .pending-item{gap:10px}
+  .records{grid-template-columns:minmax(0,1fr);min-height:0}
+  .typebrowser{border-right:0;border-bottom:1px solid var(--line)}
+  .wdetail{padding:12px;grid-template-columns:minmax(0,1fr)}
+  .kv .v{overflow-wrap:anywhere}
+  .phone-app>*{max-width:100%}
+  .jtools input[type=search]{min-width:0;flex-basis:100%}
+  .gw-row{flex-wrap:wrap}.gw-row input{width:auto;flex:1 1 140px;min-width:0}
+  .tree ul{margin-left:8px;padding-left:12px}.tree ul>li:before{left:-12px;width:10px}
+  .tnode{min-width:0;width:100%;grid-template-columns:auto auto minmax(0,1fr) auto}
+
+  /* the workers list: a row's owner and last heartbeat under its name */
+  .wcols.wsite{grid-template-columns:16px 8px minmax(0,1fr) minmax(0,1fr) 30px;gap:4px 10px}
+  .wcols.wsite>*{grid-row:1}
+  .wcols.wsite>:nth-child(3){grid-column:3 / 5}
+  .wcols.wsite>:nth-child(4){grid-column:3;grid-row:2}
+  .wcols.wsite>:nth-child(5){grid-column:4;grid-row:2}
+  .wcols.wsite>:nth-child(6){grid-column:5}
+
+  /* popovers fit the screen: a cap's card is a sheet at its foot */
+  .cap-pop{position:fixed;z-index:57;left:12px;right:12px;top:auto;bottom:12px;width:auto;max-height:70vh;overflow:auto}
+  .capchip.flip .cap-pop{left:12px;right:12px}
+  .fleet-card{width:auto;left:14px}
+}
