@@ -135,7 +135,8 @@ async def scenario(tmp_path):
                 "backup.run", "backup.list", "backup.verify", "heartbeat.roll-up",
                 "agent.chat.read", "agent.chat.send", "agent.dream", "agent.list", "agent.look",   # the agents plugin (HA2;
                 "agent.memory.misses", "agent.memory.pin", "agent.memory.search", "agent.memory.show",  # look and setup:
-                "agent.memory.unpin", "agent.setup", "agent.site", "agent.skill"]                  # HA3; memory: MEM5)
+                "agent.memory.unpin", "agent.setup", "agent.site", "agent.skill",                  # HA3; memory: MEM5)
+                "speech.status", "speech.voices", "voice.stt", "voice.tts"]                        # the speech plugin (V1)
             failed, matched = await tool(session, "caps", match="join")
             assert [(g["worker"], [c["name"] for c in g["caps"]]) for g in matched["caps"]] == [
                 ("hub", ["worker.join-token"]), (moniker, [])]

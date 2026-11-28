@@ -303,7 +303,7 @@ def test_a_moved_hub_keeps_its_plugins(tmp_path):
         shutil.move(before, after)
         hub = Hub(after)
         try:
-            assert sorted(c for c in hub.plugins.caps if not c.startswith("agent.")) == ["note.create", "note.search"]
+            assert sorted(c for c in hub.plugins.caps if not c.startswith(("agent.", "speech.", "voice."))) == ["note.create", "note.search"]
             found = await hub.call("hub", "note.search", {"text": "boxes"}, "after the move", user=alice)
             assert [n["note"] for n in found["result"]["notes"]] == [made["result"]["note"]]
             hub.plugins.install(str(NOTES), {"user": alice, "token": None})      # a reinstall still swaps folders

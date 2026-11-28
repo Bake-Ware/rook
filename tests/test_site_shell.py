@@ -13,6 +13,8 @@ from test_site import ask, browser, login
 
 SHELF = pathlib.Path(__file__).parent / "plugins" / "shelf"
 AGENTS = pathlib.Path(plugins.__file__).parent / "defaults" / "agents"
+SPEECH = pathlib.Path(plugins.__file__).parent / "defaults" / "speech"
+VOICE_FILES = ["shell/voice.css", "shell/voice.js"]             # the speech plugin's mic, after the dock (V1)
 DOCK_FILES = ["shell/dock.css", "shell/rookie.js", "shell/rookie-map.js", "shell/chat-widgets.js", "shell/dock.js",
               "shell/setup.js"]                                  # setup's views and look steps (HA3), after the dock
 
@@ -44,11 +46,14 @@ async def shell_files(tmp_path):
         async with browser() as client, browser() as stranger:
             assert (await login(client, base, "Alice", "correct horse"))[0] == 200
 
-            # Every hub has the agents plugin's six, in the order its manifest lists them.
+            # Every hub has the agents plugin's six, in the order its manifest lists them, then the
+            # speech plugin's two (V1).
             status, reply = await ask(client, "GET", base + "/api/session")
             assert reply["shell"] == [
                 {"plugin": "agents", "kind": "style" if f.endswith(".css") else "script",
-                 "url": f"/plugin-files/agents/{f}?v={version(AGENTS / f)}"} for f in DOCK_FILES]   # at its version (HA5)
+                 "url": f"/plugin-files/agents/{f}?v={version(AGENTS / f)}"} for f in DOCK_FILES] + [   # at its version (HA5)
+                {"plugin": "speech", "kind": "style" if f.endswith(".css") else "script",
+                 "url": f"/plugin-files/speech/{f}?v={version(SPEECH / f)}"} for f in VOICE_FILES]
 
             # A plugin installed later comes after it, its own files in its order.
             folder = shelf_with_shell(tmp_path, "lamp-dock", {
@@ -56,7 +61,7 @@ async def shell_files(tmp_path):
             status, reply = await ask(client, "POST", base + "/api/plugins", {"path": str(folder)})
             assert status == 200, reply
             status, reply = await ask(client, "GET", base + "/api/session")
-            assert [(p["plugin"], p["kind"], p["url"]) for p in reply["shell"][len(DOCK_FILES):]] == [
+            assert [(p["plugin"], p["kind"], p["url"]) for p in reply["shell"][len(DOCK_FILES) + len(VOICE_FILES):]] == [
                 ("lamp-dock", "script", f"/plugin-files/lamp-dock/shell/b.js?v={version(folder / 'shell/b.js')}"),
                 ("lamp-dock", "style", f"/plugin-files/lamp-dock/shell/a.css?v={version(folder / 'shell/a.css')}"),
                 ("lamp-dock", "script", f"/plugin-files/lamp-dock/shell/c.js?v={version(folder / 'shell/c.js')}")]

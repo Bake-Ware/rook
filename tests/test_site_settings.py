@@ -121,12 +121,14 @@ async def scenario(tmp_path):
                 {"id": "phone", "label": "Phone app", "script": "/site/sections/phone.js"},        # brief AP1
                 {"id": "agents/your-account", "label": "Your account", "plugin": "agents",
                  "script": "/plugin-files/agents/shell/settings-account.js"           # at its version (HA5)
-                           f"?v={version(AGENTS / 'shell' / 'settings-account.js')}"}]})
+                           f"?v={version(AGENTS / 'shell' / 'settings-account.js')}"},
+                {"id": "speech/voice", "label": "Voice", "plugin": "speech",                  # brief V1
+                 "script": f"/plugin-files/speech/site/settings.js?v={version(AGENTS.parent / 'speech' / 'site' / 'settings.js')}"}]})
 
             # 2. The installed plugins and what each added (PL1, PL3).
             status, reply = await ask(client, "GET", base + "/api/plugins")
             listed = {p["name"]: p for p in reply["plugins"]}
-            assert list(listed) == ["access-android", "agents", "agents-claude-code", "app-android", "battery", "calendar", "call", "clipboard-android", "clock", "contact", "file", "hid-android", "location", "media-android", "net", "notification-android", "phone", "screen-android", "shell", "sms", "sound-android", "ui-android", "worker", "notes", "lamp"]      # the defaults first (PL7)
+            assert list(listed) == ["access-android", "agents", "agents-claude-code", "app-android", "battery", "calendar", "call", "clipboard-android", "clock", "contact", "file", "hid-android", "location", "media-android", "net", "notification-android", "phone", "screen-android", "shell", "sms", "sound-android", "speech", "ui-android", "worker", "notes", "lamp"]      # the defaults first (PL7)
             assert listed["notes"]["caps"] == ["note.create", "note.search"]
             assert listed["notes"]["record_types"] == ["note"] and listed["notes"]["drivers"] == []
             assert listed["lamp"]["drivers"] == ["lamp"] and listed["lamp"]["caps"] == []
@@ -137,7 +139,7 @@ async def scenario(tmp_path):
             #    through plugin.install as a call under the user (PL4, L1).
             status, reply = await ask(client, "POST", base + "/api/plugins/check", {"path": str(greet)})
             assert status == 200 and reply == {"plugin": {"name": "greet", "version": "1.0.0"}, "replaces": None}
-            assert [p["name"] for p in hub.plugins.list()] == ["access-android", "agents", "agents-claude-code", "app-android", "battery", "calendar", "call", "clipboard-android", "clock", "contact", "file", "hid-android", "location", "media-android", "net", "notification-android", "phone", "screen-android", "shell", "sms", "sound-android", "ui-android", "worker", "notes", "lamp"]   # checking installs nothing
+            assert [p["name"] for p in hub.plugins.list()] == ["access-android", "agents", "agents-claude-code", "app-android", "battery", "calendar", "call", "clipboard-android", "clock", "contact", "file", "hid-android", "location", "media-android", "net", "notification-android", "phone", "screen-android", "shell", "sms", "sound-android", "speech", "ui-android", "worker", "notes", "lamp"]   # checking installs nothing
             status, reply = await ask(client, "POST", base + "/api/plugins", {"path": str(greet)})
             assert status == 200 and reply["installed"]["name"] == "greet" and reply["installed"]["caps"] == ["greet.hello"]
             assert (reply["installed"]["site"], reply["installed"]["skill"]) == (True, True)
@@ -145,7 +147,7 @@ async def scenario(tmp_path):
             assert (call["user"], call["token"], call["why"]) == (alice["moniker"], session, "Installed on the Settings page.")
             assert (await hub.call("hub", "greet.hello", {}, "try", user=alice["guid"]))["result"] == {"text": "hello"}
             status, reply = await ask(client, "GET", base + "/api/plugins")
-            assert [p["name"] for p in reply["plugins"]] == ["access-android", "agents", "agents-claude-code", "app-android", "battery", "calendar", "call", "clipboard-android", "clock", "contact", "file", "hid-android", "location", "media-android", "net", "notification-android", "phone", "screen-android", "shell", "sms", "sound-android", "ui-android", "worker", "notes", "lamp", "greet"]
+            assert [p["name"] for p in reply["plugins"]] == ["access-android", "agents", "agents-claude-code", "app-android", "battery", "calendar", "call", "clipboard-android", "clock", "contact", "file", "hid-android", "location", "media-android", "net", "notification-android", "phone", "screen-android", "shell", "sms", "sound-android", "speech", "ui-android", "worker", "notes", "lamp", "greet"]
 
             # 4. A reinstall: the check says it replaces the installed one; the install swaps the code at once (PL3).
             write_plugin(greet, "1.1.0", "hi there")
@@ -174,7 +176,7 @@ async def scenario(tmp_path):
             assert status == 400 and reply["code"] == "bad_plugin" and reply["next"]
             status, reply = await ask(client, "POST", base + "/api/plugins", {})
             assert status == 400 and reply["code"] == "bad_message"
-            assert [p["name"] for p in hub.plugins.list()] == ["access-android", "agents", "agents-claude-code", "app-android", "battery", "calendar", "call", "clipboard-android", "clock", "contact", "file", "hid-android", "location", "media-android", "net", "notification-android", "phone", "screen-android", "shell", "sms", "sound-android", "ui-android", "worker", "notes", "lamp", "greet"]
+            assert [p["name"] for p in hub.plugins.list()] == ["access-android", "agents", "agents-claude-code", "app-android", "battery", "calendar", "call", "clipboard-android", "clock", "contact", "file", "hid-android", "location", "media-android", "net", "notification-android", "phone", "screen-android", "shell", "sms", "sound-android", "speech", "ui-android", "worker", "notes", "lamp", "greet"]
 
             # 6. A job whose call opens a stream: its run step names the stream (P8), and the
             #    stream reads through the site, its bytes as the worker sent them.
