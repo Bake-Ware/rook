@@ -145,8 +145,10 @@ object Access {
         val out = JSONObject().put("name", entry.name).put("label", entry.label).put("for", entry.usedFor)
             .put("given", given(entry) ?: JSONObject.NULL)
         if (entry.needs != null && shown(ENTRIES.first { it.name == entry.needs })) out.put("needs", entry.needs)
-        if (entry.name == RESTRICTED && Bridge.fromAFile() == null) {
-            out.put("note", "Android does not say how Rook was installed: this matters only if the switches above are greyed out")
+        if (entry.name == RESTRICTED && out.isNull("given")) {
+            out.put("note", "Android does not tell apps whether this is allowed. If the accessibility or notification access " +
+                "switch is greyed out (\"Restricted setting\"), it is not: on the app's info page, the menu at the top right, " +
+                "Allow restricted settings")
         }
         return out
     }
@@ -171,7 +173,10 @@ object Access {
             val ops = context.getSystemService(AppOpsManager::class.java)
             ops.unsafeCheckOpNoThrow("android:access_restricted_settings", context.applicationInfo.uid, context.packageName) ==
                 AppOpsManager.MODE_ALLOWED
-        } catch (e: Exception) { null }
+        } catch (e: Exception) {
+            android.util.Log.i("RookAccess", "restricted settings: Android does not say (${e.javaClass.simpleName})")
+            null
+        }
     }
 
     private fun error(text: String) = JSONObject().put("error", text).toString()
