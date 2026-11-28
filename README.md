@@ -38,6 +38,14 @@ curl -fsSL https://raw.githubusercontent.com/Bake-Ware/rook/house-agent/deploy/i
 
 or `deploy/install/install.sh` from Rook's source, which installs that tree: a checkout's commit, or a copied folder as it is. Only the curl form downloads. It asks what you use for AI now (Claude Code is set up, signed in and tested; the others are coming soon), puts uv's Python 3.12 and Rook in `~/.rook`, starts the hub on port 8740 on every interface, joins this machine's worker with a join token, and opens the site. `--dir`, `--name` and `--http-port` let it run beside other installs; `--open` opens the site again; `--uninstall` stops it and removes its units and its folder, and nothing else. `--help` lists every option. What a curl install fetches is the `REF=` line near the top of the script: the `house-agent` branch for now.
 
+### A worker for a hub that already runs
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/Bake-Ware/rook/house-agent/deploy/install/install-worker.sh | bash -s -- http://HUB:8740 --code JOIN_TOKEN
+```
+
+makes this machine a worker of that hub, beside anything already on it: its own folder (`~/.rook-core`, or `/opt/rook-core` as root) with its own uv, Python 3.12 and state, and one unit, `rook-core-worker` (a system unit as root, a user unit otherwise; with no systemd it runs in the background and says so). The join token is `token.create {"purpose": "join"}` on the hub. Run again, it updates and keeps its identity; `--uninstall` removes it. `docs/upgrade-from-0.5.md` is the runbook for doing this to a 0.5 band's machines through their old workers.
+
 ## Starting a hub
 
 From the clone, after the first two commands above:
