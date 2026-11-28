@@ -101,7 +101,7 @@ UNIT=$UNIT_DIR/$NAME.service
 ours_running() {   # the pids of this install's worker processes (its state folder is in their command line)
     local p line
     for p in /proc/[0-9]*; do
-        line=$(tr '\0' ' ' <"$p/cmdline" 2>/dev/null) || continue
+        line=$( { tr '\0' ' ' <"$p/cmdline"; } 2>/dev/null) || continue     # a process may end mid-scan
         case $line in *" -m rook_worker "*" --state $STATE "*) echo "${p#/proc/}" ;; esac
     done
     return 0
