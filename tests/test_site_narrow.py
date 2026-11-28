@@ -217,3 +217,52 @@ async def narrow(tmp_path):
         await box.stop()
         await hub.stop_serving()
         hub.close()
+
+
+def test_in_the_app_this_phone_and_the_phones_card_fit_the_frame(tmp_path):
+    asyncio.run(in_the_app(tmp_path))
+
+
+async def in_the_app(tmp_path):
+    """AP9's section for a phone (Settings > This phone) and the phone's card on the Workers page, in the
+    app (AP9's stand-in for the app's rookApp) at 390 wide: inside the frame, nothing wider than the screen."""
+    from test_phone_settings import stand_in_app, started
+    hub, phone = await started(tmp_path)
+    agent = StandIn(hub)                     # the dock's stand-in agent: setup done, so the pages show
+    real = hub.call_or_follow
+
+    async def call_or_follow(worker, cap, args, why, **actor):
+        if worker == "hub" and cap in ("agent.site", "agent.chat.send", "agent.chat.read"):
+            return {"type": "result", "id": "-", "result": await agent.answer(cap, args)}
+        return await real(worker, cap, args, why, **actor)
+    hub.call_or_follow = call_or_follow
+    try:
+        async with browser() as client:
+            assert (await login(client, hub.base, "Alice", "correct horse"))[0] == 200
+            cookie = client.cookie_jar.filter_cookies(yarl.URL(hub.base))["rook_session"].value
+        async with Chrome() as page:
+            await page.cmd("Network.setCookie", name="rook_session", value=cookie, url=hub.base)
+            await screen(page, PHONE)
+            await page.cmd("Page.addScriptToEvaluateOnNewDocument", source=stand_in_app(phone.guid, phone.moniker))
+            await page.cmd("Page.navigate", url=hub.base + "/settings")
+            await page.until("document.body.classList.contains('dock-open') && !document.querySelector('#dock').hidden")
+            await page.js("document.querySelector('#dock-phone').click(); true")      # the app opens on the chat: to the pages
+            await page.until("!document.body.classList.contains('dock-open')")
+            await page.until("!!document.querySelector('.phone-set .ps-row[data-access=texts]')")
+            assert not await page.js("document.body.classList.contains('setup')")
+            assert await page.js("document.querySelector('.tabs .on').textContent") == "This phone"
+            assert await page.js(f"{SHOWN}('#nav-open')")
+            await asyncio.sleep(0.5)
+            await page.shot("narrow-app-this-phone.png")
+            assert await page.js(WIDER) == []
+            await page.cmd("Page.navigate", url=hub.base + "/workers?worker=" + phone.moniker)
+            await page.until("!!document.querySelector('.wdetail .phone-set .ps-row[data-access=texts]')")
+            await page.js("document.querySelector('.wdetail').scrollIntoView(); true")
+            await asyncio.sleep(0.5)
+            await page.shot("narrow-app-workers-phone-card.png")
+            assert await page.js(WIDER) == []
+            assert [e for e in page.errors if "WebGL" not in e] == []
+    finally:
+        await phone.stop()
+        await hub.stop_serving()
+        hub.close()
