@@ -28,6 +28,20 @@ CF3; `config.set {worker, set: {"agents-claude-code": {...}}}`), each with 0.5's
                      servers: --setting-sources project,local --strict-mcp-config (true)
     door_url         the hub's MCP door as this worker reaches it (the hub this worker links to, /mcp)
 
+Added for a model served elsewhere (brief S1), both optional; with neither set, a turn is as before:
+
+    endpoint         an Anthropic-compatible messages API to send the turn to, such as a model proxy
+                     (http://192.168.1.64:1234); blank: Anthropic, with the worker's own Claude sign-in
+    endpoint_key     the endpoint's key, where it wants one: a vault reference (secret:<name>), which the
+                     hub puts in as it sends the config (CF3); blank: the endpoint takes any key
+
+With an endpoint, the claude process gets ANTHROPIC_BASE_URL and ANTHROPIC_AUTH_TOKEN for it and none
+of the worker's own sign-in (SIGN_IN): Claude Code sends its stored subscription sign-in to whatever
+ANTHROPIC_BASE_URL names unless it is given a token, so it is always given one (`endpoint_key`, else
+NO_KEY). Every model Claude Code picks on its own (auto mode's classifier, its small fast model, its
+subagents: MODEL_VARS) is the turn's model, so nothing reaches the endpoint under a name nobody chose:
+a proxy may route a claude-* name to a metered service. The model is the `model` setting as before.
+
 A phone cannot run Claude Code (brief AP6): on the Rook Android app, where Chaquopy's `java` module
 imports, this plugin announces nothing, so a phone joining a hub is never a second engine for the house
 agent to choose between. Everywhere else it announces the turn as before.
@@ -70,7 +84,17 @@ _WORD = re.compile(r"[A-Za-z0-9][A-Za-z0-9._:\[\]-]{0,127}")
 HOOK_WAIT = 10 * 365 * 24 * 3600     # seconds: Claude Code needs a number; ten years stands for no limit
 USAGE = ("input_tokens", "output_tokens", "cache_read_input_tokens", "cache_creation_input_tokens")
 DEFAULTS = {"claude": "claude", "model": "opus", "model_three": "haiku", "permission_mode": "auto",
-            "allowed_tools": [], "mcp_config": None, "isolate": True, "door_url": None}
+            "allowed_tools": [], "mcp_config": None, "isolate": True, "door_url": None,
+            "endpoint": None, "endpoint_key": None}
+# The worker's own Claude sign-in, and the switches that send Claude Code to another provider: none of
+# these reaches a turn that goes to an endpoint (brief S1).
+SIGN_IN = ("CLAUDE_CODE_OAUTH_TOKEN", "CLAUDE_CODE_OAUTH_REFRESH_TOKEN", "CLAUDE_CODE_OAUTH_TOKEN_FILE_DESCRIPTOR",
+           "CLAUDE_CODE_SESSION_ACCESS_TOKEN", "ANTHROPIC_API_KEY", "CLAUDE_CODE_API_KEY_FILE_DESCRIPTOR",
+           "ANTHROPIC_AUTH_TOKEN", "CLAUDE_CODE_USE_BEDROCK", "CLAUDE_CODE_USE_VERTEX", "CLAUDE_CODE_USE_FOUNDRY")
+MODEL_VARS = ("ANTHROPIC_MODEL", "ANTHROPIC_DEFAULT_OPUS_MODEL", "ANTHROPIC_DEFAULT_SONNET_MODEL",
+              "ANTHROPIC_DEFAULT_HAIKU_MODEL", "ANTHROPIC_SMALL_FAST_MODEL", "CLAUDE_CODE_SUBAGENT_MODEL",
+              "CLAUDE_CODE_AUTO_MODE_MODEL", "CLAUDE_CODE_BG_CLASSIFIER_MODEL")
+NO_KEY = "none"      # the token sent to an endpoint with no endpoint_key: anything but the worker's sign-in
 
 
 class TurnFailed(Exception):
@@ -86,6 +110,28 @@ def settings():
     return out
 
 
+def chosen_model(settings, model):
+    """The model a turn runs on: `model` as given, three (model_three), else the model setting."""
+    if model == "three":                 # System Three; blank or two: System Two
+        return settings["model_three"]
+    if not model or model == "two":
+        return settings["model"]
+    return model
+
+
+def environment(settings, model, base=None):
+    """The claude process's environment: None (the worker's own, as before) with no endpoint; with one,
+    the worker's without its sign-in (SIGN_IN), with the endpoint, its key and the turn's model."""
+    if not settings["endpoint"]:
+        return None
+    env = {k: v for k, v in (os.environ if base is None else base).items() if k not in SIGN_IN}
+    env["ANTHROPIC_BASE_URL"] = str(settings["endpoint"])
+    env["ANTHROPIC_AUTH_TOKEN"] = str(settings["endpoint_key"] or NO_KEY)
+    if model:
+        env.update({name: model for name in MODEL_VARS})
+    return env
+
+
 def argv(settings, *, session=None, model=None, system=None, door_config=None, fork=False, schema=None, hook=None):
     out = [settings["claude"] or "claude", "-p", "--output-format", "json"]
     if session:
@@ -94,10 +140,7 @@ def argv(settings, *, session=None, model=None, system=None, door_config=None, f
             out += ["--fork-session"]
     if schema is not None:
         out += ["--json-schema", json.dumps(schema), "--no-session-persistence"]
-    if model == "three":                 # System Three; blank or two: System Two
-        model = settings["model_three"]
-    elif not model or model == "two":
-        model = settings["model"]
+    model = chosen_model(settings, model)
     if model:
         out += ["--model", model]
     if system:
@@ -198,7 +241,8 @@ async def turn(args):
         try:
             proc = await asyncio.create_subprocess_exec(*cmd, cwd=str(work), stdin=asyncio.subprocess.PIPE,
                                                         stdout=asyncio.subprocess.PIPE,
-                                                        stderr=asyncio.subprocess.PIPE)
+                                                        stderr=asyncio.subprocess.PIPE,
+                                                        env=environment(chosen, chosen_model(chosen, model)))
         except FileNotFoundError:
             raise TurnFailed(f"{cmd[0]} not found: install Claude Code on this worker, or set its path with "
                              "config.set {worker, set: {\"agents-claude-code\": {\"claude\": \"/path/to/claude\"}}}") from None
@@ -213,12 +257,27 @@ async def turn(args):
         shutil.rmtree(temp, ignore_errors=True)
 
 
+def result(text):
+    """Claude Code's JSON result in its output: the last JSON object with a type or session id. Lines
+    may come before it, such as `[claude-code:unrecognized_model] {...}` for a model it does not know
+    (brief S1), which is JSON too; failing those, the first JSON object, as before."""
+    found, decoder, at = [], json.JSONDecoder(), text.find("{")
+    while at != -1:
+        try:
+            got, end = decoder.raw_decode(text, at)
+        except ValueError:
+            at = text.find("{", at + 1)
+            continue
+        if isinstance(got, dict):
+            found.append(got)
+        at = text.find("{", end)
+    whole = [d for d in found if "type" in d or "session_id" in d]
+    return whole[-1] if whole else (found[0] if found else None)
+
+
 def parse(code, out, err, structured=False):
     text = out.decode("utf-8", "replace").strip()
-    try:
-        res = json.JSONDecoder().raw_decode(text, text.index("{"))[0] if "{" in text else None
-    except ValueError:
-        res = None
+    res = result(text)
     if not isinstance(res, dict):
         tail = (err.decode("utf-8", "replace").strip() or text)[-500:]
         raise TurnFailed(f"Claude Code failed (exit {code}): {tail or 'no output'}")

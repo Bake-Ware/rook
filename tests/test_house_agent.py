@@ -11,6 +11,7 @@ import asyncio
 import json
 import os
 import pathlib
+import sys
 import time
 
 import aiohttp
@@ -320,6 +321,83 @@ def test_the_claude_code_turn_runs_claude_with_0_5s_arguments(tmp_path, monkeypa
         assert '"PreCompact"' in args and "precompact.py" in args and '"timeout": 315360000' in args
         await rig.say("again")
         assert "--resume\ns-123\n" in log.read_text()
+    run(tmp_path, body)
+
+
+def _env_claude(tmp_path):
+    """A stand-in `claude` that writes its environment to a file and, as Claude Code does for a model it
+    does not know, a `[claude-code:unrecognized_model] {...}` line before its JSON (brief S1)."""
+    fake, seen = tmp_path / "claude", tmp_path / "env.json"
+    fake.write_text("#!/bin/sh\n"
+                    f"{sys.executable} -c 'import json, os; json.dump(dict(os.environ), open(\"{seen}\", \"w\"))'\n"
+                    "cat > /dev/null\n"
+                    "echo '[claude-code:unrecognized_model] {\"model\":\"inkling-2-mini\",\"query_source\":\"sdk\"}'\n"
+                    "echo '{\"type\":\"result\",\"subtype\":\"success\",\"is_error\":false,"
+                    "\"result\":\"hi from the endpoint\",\"session_id\":\"s-9\"}'\n")
+    fake.chmod(0o755)
+    return fake, seen
+
+
+async def _configure(rig, values):
+    version = (await rig.ok("hub", "config.set", worker=rig.moniker, set={"agents-claude-code": values}))["config"]["version"]
+    while rig.hub.get_worker(rig.moniker)["config_version"] != version:
+        await asyncio.sleep(0.02)
+
+
+def test_a_turn_without_an_endpoint_keeps_the_workers_own_environment(tmp_path, monkeypatch):
+    """No endpoint set: the claude process gets the worker's environment as it is, its sign-in with it,
+    and no endpoint; the line Claude Code prints before its JSON is passed over (brief S1)."""
+    monkeypatch.setenv("CLAUDE_CODE_OAUTH_TOKEN", "the-workers-own-sign-in")
+    monkeypatch.delenv("ANTHROPIC_BASE_URL", raising=False)
+
+    async def body(rig):
+        fake, seen = _env_claude(tmp_path)
+        monkeypatch.setenv("PATH", f"{tmp_path}{os.pathsep}{os.environ['PATH']}")
+        await _configure(rig, {"claude": str(fake)})
+        await rig.ok("hub", "setting.set", plugin="agents", key="backend", value=None)
+        assert (await rig.say("ping"))["text"] == "hi from the endpoint"
+        env = json.loads(seen.read_text())
+        assert env["CLAUDE_CODE_OAUTH_TOKEN"] == "the-workers-own-sign-in"
+        assert "ANTHROPIC_BASE_URL" not in env and "ANTHROPIC_AUTH_TOKEN" not in env
+    run(tmp_path, body)
+
+
+def test_a_turn_to_an_endpoint_gets_it_and_never_the_workers_sign_in(tmp_path, monkeypatch):
+    """With an endpoint in the worker's config, the claude process gets ANTHROPIC_BASE_URL and the key
+    (from the vault, by reference) as ANTHROPIC_AUTH_TOKEN, and none of the worker's own Claude sign-in;
+    every model Claude Code would pick on its own is the turn's. With no key it still gets a token, so
+    Claude Code never sends its stored sign-in there instead (brief S1)."""
+    for name, value in (("CLAUDE_CODE_OAUTH_TOKEN", "sk-ant-oat-own"), ("ANTHROPIC_API_KEY", "sk-ant-api-own"),
+                        ("ANTHROPIC_AUTH_TOKEN", "own-token"), ("CLAUDE_CODE_USE_BEDROCK", "1")):
+        monkeypatch.setenv(name, value)
+
+    async def body(rig):
+        fake, seen = _env_claude(tmp_path)
+        monkeypatch.setenv("PATH", f"{tmp_path}{os.pathsep}{os.environ['PATH']}")
+        await rig.ok("hub", "secret.set", scope="hub", name="proxy-key", value="the-proxys-key")
+        await _configure(rig, {"claude": str(fake), "endpoint": "http://192.0.2.7:1234", "model": "inkling-2-mini",
+                               "endpoint_key": "secret:proxy-key"})
+        await rig.ok("hub", "setting.set", plugin="agents", key="backend", value=None)
+        assert (await rig.say("ping"))["text"] == "hi from the endpoint"
+        env = json.loads(seen.read_text())
+        assert env["ANTHROPIC_BASE_URL"] == "http://192.0.2.7:1234"
+        assert env["ANTHROPIC_AUTH_TOKEN"] == "the-proxys-key"
+        assert not {"CLAUDE_CODE_OAUTH_TOKEN", "ANTHROPIC_API_KEY", "CLAUDE_CODE_USE_BEDROCK"} & set(env)
+        assert "sk-ant-" not in json.dumps(env) and "own-token" not in json.dumps(env)
+        for name in ("ANTHROPIC_DEFAULT_HAIKU_MODEL", "ANTHROPIC_SMALL_FAST_MODEL", "CLAUDE_CODE_AUTO_MODE_MODEL",
+                     "CLAUDE_CODE_SUBAGENT_MODEL"):
+            assert env[name] == "inkling-2-mini", name
+        assert env["PATH"] == os.environ["PATH"]          # the rest of the worker's environment is kept
+
+        await _configure(rig, {"claude": str(fake), "endpoint": "http://192.0.2.7:1234", "model": "inkling-2-mini"})
+        await rig.say("again")
+        env = json.loads(seen.read_text())
+        assert env["ANTHROPIC_AUTH_TOKEN"] == "none" and "CLAUDE_CODE_OAUTH_TOKEN" not in env
+
+        await _configure(rig, {"claude": str(fake)})          # the endpoint unset: as before
+        await rig.say("and again")
+        env = json.loads(seen.read_text())
+        assert "ANTHROPIC_BASE_URL" not in env and env["CLAUDE_CODE_OAUTH_TOKEN"] == "sk-ant-oat-own"
     run(tmp_path, body)
 
 
