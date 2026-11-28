@@ -9,9 +9,11 @@
    (P7): list, grid and 3D views, and the heartbeats graph; a worker's health charts
    from its heartbeat history (P4, H4, H5). It asks the hub again every few seconds,
    so it stays up to date. A phone's card has its settings (brief AP9: sections/phone-settings.js), and in
-   the Rook app the phone's own row says it is this phone (rook-app.js). */
+   the Rook app the phone's own row says it is this phone (rook-app.js). Every worker's card has its config,
+   by plugin, to read and change (brief AP9, part 3: pages/worker-config.js). */
 import { api, toast, viewHref, showView } from '/site/shell.js';
 import { PhoneSettings } from '/site/sections/phone-settings.js';
+import WorkerConfig from '/site/pages/worker-config.js';
 import { phone as thisPhone, isThisPhone } from '/site/rook-app.js';
 import StreamTerminal from '/site/terminal.js';
 import { FleetView, HB_WINDOW, HealthCharts, HeartbeatsTile, sceneKind } from '/site/pages/workers-graphs.js';
@@ -38,6 +40,8 @@ const DEVICE_DETAIL = `
 const WORKER_DETAIL = `
             <div v-if="isPhone(w)" class="dblock full"><h4>Phone settings <span class="dim2">{{ mine(w) ? 'this phone' : 'on ' + w.name }}</span></h4>
               <phone-settings :worker="w.guid"></phone-settings></div>
+            <div class="dblock full"><h4>Config <span class="dim2">what its plugins read on {{ w.name }}, kept at the hub</span></h4>
+              <worker-config :worker="w.moniker" :guid="w.guid" :plugins="w.plugins"></worker-config></div>
             <health-charts :worker="w.moniker"></health-charts>
             <div class="dblock"><h4>Runs on</h4>
               <div class="kv"><template v-for="[k, v] in facts(w.facts)" :key="k"><span class="k">{{ k }}</span><span class="v">{{ v }}</span></template></div>
@@ -82,7 +86,7 @@ const WORKER_DETAIL = `
               </div></div>`;
 
 export default {
-  components: { 'phone-settings': PhoneSettings, 'stream-terminal': StreamTerminal, 'heartbeats-tile': HeartbeatsTile, 'health-charts': HealthCharts,
+  components: { 'phone-settings': PhoneSettings, 'worker-config': WorkerConfig, 'stream-terminal': StreamTerminal, 'heartbeats-tile': HeartbeatsTile, 'health-charts': HealthCharts,
     'fleet-view': FleetView },
   data() {
     const view = new URLSearchParams(location.search);

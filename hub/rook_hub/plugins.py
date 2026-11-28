@@ -131,6 +131,24 @@ def read_manifest(folder):
     return manifest
 
 
+def worker_config(manifest):
+    """The settings a plugin's worker part reads from its section of a worker's config, as its manifest
+    declares them (`worker_config`; brief AP9, part 3): {name: {"line": what it is, in a line, "secret":
+    whether it is best kept in the vault}}. In the manifest each is that line, or {"line", "secret"}. The
+    site's Workers page offers them by name on a worker's card. Only what is well formed is read: an entry
+    that is neither is left out, and a `worker_config` that is not an object declares nothing. Install
+    refuses nothing for it."""
+    declared = manifest.get("worker_config")
+    out = {}
+    for name, spec in (declared.items() if isinstance(declared, dict) else ()):
+        if isinstance(spec, str):
+            spec = {"line": spec}
+        if (name and isinstance(spec, dict) and isinstance(spec.get("line"), str) and not set(spec) - {"line", "secret"}
+                and isinstance(spec.get("secret", False), bool)):
+            out[name] = {"line": spec["line"], "secret": spec.get("secret", False)}
+    return out
+
+
 class Plugins:
     """The plugins installed on one hub, and the caps they serve."""
 
@@ -346,7 +364,7 @@ class Plugins:
                 "record_types": types,
                 "drivers": sorted(d for d, entry in self.drivers.items() if entry[0] == row["name"]),
                 "worker": "worker" in manifest, "site": "site" in manifest, "skill": "skill" in manifest,
-                "loaded_on": loaded, "failed_on": failed}
+                "worker_config": worker_config(manifest), "loaded_on": loaded, "failed_on": failed}
 
     def list(self):
         with self.hub._lock:
@@ -676,7 +694,8 @@ CAPS = {
     }),
     "plugin.list": (list_plugins, {
         "description": "List the installed plugins: version, the caps and record types each added, whether "
-                       "it has a worker section, a site section and a skill, and which workers loaded its worker "
+                       "it has a worker section, a site section and a skill, the settings its worker part reads from a "
+                       "worker's config (worker_config: name -> {line, secret}), and which workers loaded its worker "
                        "part or failed to.",
         "schema": {"type": "object", "additionalProperties": False, "properties": {}},
     }),
