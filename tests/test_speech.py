@@ -3,7 +3,8 @@ text to speech and the voices through the voice server, called as any client cal
 hub, through the MCP door with an agent token, and a stand-in voice server with the real one's three
 endpoints and its limits (30 s of audio and 700 characters at once, 503 "busy" while it works for
 someone else). The real voice server is in the pull request's proof. The chat dock's mic, in a real
-browser with a fake microphone, is at the end."""
+browser with a fake microphone, is at the end: tapped to start and tapped again to send (ship brief
+V2), with real mouse and key presses."""
 
 import array
 import asyncio
@@ -30,6 +31,7 @@ class VoiceServer:
 
     def __init__(self):
         self.transcribed, self.spoken, self.busy = [], [], 0
+        self.ms_per_char = 1                          # how long the audio it makes is
 
     async def start(self):
         app = web.Application()
@@ -72,7 +74,7 @@ class VoiceServer:
             w.setnchannels(1)
             w.setsampwidth(2)
             w.setframerate(24000)
-            w.writeframes(bytes(2 * 24 * len(body["text"])))       # a millisecond a character
+            w.writeframes(bytes(2 * 24 * self.ms_per_char * len(body["text"])))       # a millisecond a character, or more
         return web.Response(body=out.getvalue(), content_type="audio/wav")
 
     async def stop(self):
@@ -201,6 +203,41 @@ class MicChrome(Chrome):
 
 
 MIC = "document.querySelector('#dock-mic')"
+HUSH = "document.querySelector('#dock-hush')"
+
+
+async def tap(page):
+    """A real press and release on the mic, as a tap or a click is."""
+    at = json.loads(await page.js(f"JSON.stringify((() => {{ const r = {MIC}.getBoundingClientRect(); "
+                                  "return [r.x + r.width / 2, r.y + r.height / 2]; })())"))
+    for kind in ("mousePressed", "mouseReleased"):
+        await page.cmd("Input.dispatchMouseEvent", type=kind, x=at[0], y=at[1], button="left", clickCount=1)
+
+
+KEYS = {" ": {"key": " ", "code": "Space", "windowsVirtualKeyCode": 32, "text": " "},
+        "Enter": {"key": "Enter", "code": "Enter", "windowsVirtualKeyCode": 13, "text": "\r"}}
+
+
+async def press(page, key, repeats=0):
+    """A real key press on the focused mic; held down for `repeats` auto-repeats before it is let go."""
+    await page.js(f"{MIC}.focus(); true")
+    await page.cmd("Input.dispatchKeyEvent", type="keyDown", **KEYS[key])
+    for _ in range(repeats):
+        await page.cmd("Input.dispatchKeyEvent", type="keyDown", autoRepeat=True, **KEYS[key])
+    await page.cmd("Input.dispatchKeyEvent", type="keyUp", **{k: v for k, v in KEYS[key].items() if k != "text"})
+
+
+def mine(text):
+    return f"[...document.querySelectorAll('#dock-log .msg.me .text')].filter(t => t.textContent === {json.dumps(text)}).length"
+
+
+async def signed_in(page, rig):
+    async with browser() as client:
+        assert (await login(client, rig.url, "Alice", "a password"))[0] == 200
+        cookie = client.cookie_jar.filter_cookies(yarl.URL(rig.url))["rook_session"].value
+    await page.cmd("Network.setCookie", name="rook_session", value=cookie, url=rig.url)
+    await page.cmd("Page.navigate", url=rig.url + "/workers")
+    await page.until("[...document.querySelectorAll('#dock-log .msg.them .text')].some(t => t.textContent.startsWith('echo 1:'))")
 
 
 @pytest.mark.skipif(CHROME is None, reason="no Chrome to drive the dock with")
@@ -224,12 +261,12 @@ def test_talking_to_the_house_agent_with_the_mic_in_the_dock(tmp_path):
             await page.until(f"!{MIC}.hidden")
             assert server.spoken == []                    # a typed message's reply is not read aloud
 
-            # Hold, speak, let go: what was heard is the person's message, sent to the agent with
+            # Tap, speak, tap: what was heard is the person's message, sent to the agent with
             # 0.5's note that it was spoken; the reply is shown and read aloud.
-            await page.js(f"{MIC}.dispatchEvent(new PointerEvent('pointerdown', {{bubbles: true, pointerId: 1}})); true")
+            await tap(page)
             await page.until(f"{MIC}.dataset.state === 'listening'")
             await asyncio.sleep(1.5)
-            await page.js(f"{MIC}.dispatchEvent(new PointerEvent('pointerup', {{bubbles: true, pointerId: 1}})); true")
+            await tap(page)
             await page.until("[...document.querySelectorAll('#dock-log .msg.me .text')].some(t => t.textContent === 'piece 1')")
             await page.until("[...document.querySelectorAll('#dock-log .msg.them .text')].some(t => t.textContent.startsWith('echo 3:'))")
             await page.until("window.rookVoice.t.audio > 0 && window.rookVoice.clips.length > 0")
@@ -249,5 +286,67 @@ def test_talking_to_the_house_agent_with_the_mic_in_the_dock(tmp_path):
             await rig.ok("hub", "setting.set", plugin="speech", key="engine", value=None)
             await page.type("Turned off")
             await page.until(f"{MIC}.hidden")
+            assert [e for e in page.errors if "WebGL" not in e] == []
+    run(tmp_path, body)
+
+
+@pytest.mark.skipif(CHROME is None, reason="no Chrome to drive the dock with")
+def test_the_mic_is_a_toggle_tap_to_start_tap_to_send_and_a_tap_cuts_into_a_reading(tmp_path):
+    wav = tmp_path / "question.wav"
+    wav.write_bytes(as_wav(tone(3, rate=48000), 48000, 1))
+
+    async def body(rig, server):
+        server.ms_per_char = 40                       # replies long enough to tap into while they are read
+        await rig.ok("hub", "setting.set", plugin="speech", key="engine", value=server.url)
+        async with MicChrome(wav) as page:
+            await signed_in(page, rig)
+            await page.until(f"!{MIC}.hidden")
+            assert await page.js(f"[{MIC}.getAttribute('aria-pressed'), {MIC}.getAttribute('aria-label')].join()") == "false,Tap to talk"
+
+            # Start: one tap, and the mic plainly records, until it is tapped again; nothing ends it
+            # meanwhile, and nothing is sent.
+            await tap(page)
+            await page.until(f"{MIC}.dataset.state === 'listening'")
+            assert await page.js(f"[{MIC}.getAttribute('aria-pressed'), {MIC}.getAttribute('aria-label')].join()") == "true,Recording: tap to send"
+            await asyncio.sleep(3)
+            assert await page.js(f"{MIC}.dataset.state") == "listening" and server.transcribed == []
+
+            # Stop and send: the next tap.
+            await tap(page)
+            await page.until(mine("piece 1"))
+            assert len(server.transcribed) == 1 and server.transcribed[0] >= 2.5 * RATE * 2     # the whole 3 s and more, near enough
+            await page.until(f"{MIC}.dataset.state === '' && {MIC}.getAttribute('aria-pressed') === 'false'")
+
+            # Its reply is read aloud; a tap while it is read stops the reading and starts recording.
+            await page.until(f"!{HUSH}.hidden && window.rookVoice.audio && !window.rookVoice.audio.paused")
+            reading = await page.js("window.rookVoice.gen")
+            await tap(page)
+            await page.until(f"{MIC}.dataset.state === 'listening' && {HUSH}.hidden && !window.rookVoice.audio")
+            assert await page.js("window.rookVoice.gen") > reading
+            await asyncio.sleep(1)
+            await tap(page)
+            await page.until(mine("piece 2"))
+
+            # Stop still ends a reading, and the mic stays as it was.
+            await page.until(f"!{HUSH}.hidden && !!window.rookVoice.audio")
+            await page.js(f"{HUSH}.click(); true")
+            await page.until(f"{HUSH}.hidden && !window.rookVoice.audio")
+            assert await page.js(f"{MIC}.dataset.state") == ""
+
+            # The keyboard on the focused mic: Space starts, the next Space sends; so does Enter. A
+            # key held down (auto-repeat) is one press.
+            await press(page, " ")
+            await page.until(f"{MIC}.dataset.state === 'listening'")
+            await asyncio.sleep(1)
+            await press(page, " ")
+            await page.until(mine("piece 3"))
+            await press(page, "Enter", repeats=5)
+            await page.until(f"{MIC}.dataset.state === 'listening'")
+            await asyncio.sleep(1)
+            assert await page.js(f"{MIC}.dataset.state") == "listening"
+            await press(page, "Enter")
+            await page.until(mine("piece 4"))
+            assert len(server.transcribed) == 4
+            await page.shot("dock-mic-toggle.png")
             assert [e for e in page.errors if "WebGL" not in e] == []
     run(tmp_path, body)
