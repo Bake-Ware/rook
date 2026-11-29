@@ -5,8 +5,8 @@ when: the person asks to talk by voice, to turn voice or the mic on or off, or t
 # Voice
 
 Voice is the speech plugin, built into every hub. It is off until its `engine` setting names a voice
-server: then the chat dock beside every page shows a mic. The person holds the mic, speaks and lets
-go; what they said is sent to you as their message, and your replies to it are read aloud.
+server: then the chat dock beside every page shows a mic. The person taps the mic, speaks and taps
+it again; what they said is sent to you as their message, and your replies to it are read aloud.
 
 ## Turn it on
 

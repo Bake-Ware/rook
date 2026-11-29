@@ -1,6 +1,6 @@
-// Voice in the chat dock (ship brief V1): a mic beside Send while speech has an engine. Hold it,
-// speak, let go: the recording (16 kHz mono 16-bit PCM, 0.5's audio/L16) goes to voice.stt, and
-// what was heard is sent to the agent as the person's message, through the dock's own say(), with
+// Voice in the chat dock (ship briefs V1, V2): a mic beside Send while speech has an engine. Tap it,
+// speak, tap it again (V2: a toggle, not a hold): the recording (16 kHz mono 16-bit PCM, 0.5's
+// audio/L16) goes to voice.stt, and what was heard is sent to the agent as the person's message, through the dock's own say(), with
 // 0.5's note that it was spoken and the reply is read aloud. Replies that come while the person is
 // talking by voice are read aloud with voice.tts, a few sentences at a time (0.5's chunks), the next
 // asked for while one plays; Stop, a new recording or a typed message ends it. Typed chat is as it
@@ -8,7 +8,7 @@
 // whose globals it uses ($, el, call, say, bubble, addRow, dockHooks). No dock, or no engine: nothing.
 //
 // The recorder is 0.5's (origin/castling rook/web/voice.js, record()), without its time limit: a
-// recording is as long as the person holds the mic.
+// recording runs until the person taps the mic again, and nothing else ends it.
 "use strict";
 
 const VOICE_RATE = 16000;
@@ -23,12 +23,21 @@ const MIC_SVG = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 15a3 3
 const voice = { on: false, armed: false, rec: null, gen: 0, audio: null, done: null, t: {}, clips: [] };
 window.rookVoice = voice;
 
+// The mic's look and its label, which says what a tap does now: idle, "Tap to talk"; recording
+// (pressed), "Recording: tap to send"; while what was said is being heard, a tap starts another.
 function micState(state) {
   const mic = $("#dock-mic");
   if (!mic) return;
   mic.dataset.state = state;
-  mic.title = { listening: "Listening: let go to send", hearing: "Hearing what you said…" }[state] || "Hold to talk";
+  mic.setAttribute("aria-pressed", state === "listening" ? "true" : "false");
+  mic.title = { listening: "Recording: tap to send", hearing: "Hearing what you said… (tap to talk again)" }[state] || "Tap to talk";
   mic.setAttribute("aria-label", mic.title);
+}
+
+// A tap (or Space or Enter on the focused mic): starts a recording, or stops the one running and
+// sends what was heard.
+function micTap() {
+  if (voice.rec) micStop(); else micStart();
 }
 
 // Whether speech has an engine now (speech.status): the mic shows only then.
@@ -70,7 +79,7 @@ async function micStart() {
   };
   rec.src.connect(rec.node);
   rec.node.connect(rec.ctx.destination);
-  if (rec.stopped) micStop();                 // let go while the mic was starting
+  if (rec.stopped) micStop();                 // tapped again while the mic was starting
 }
 
 async function micStop() {
@@ -79,7 +88,7 @@ async function micStop() {
   rec.stopped = true;
   if (!rec.node) return;                      // still starting: micStart ends it
   voice.rec = null;
-  voice.t = { released: performance.now() };
+  voice.t = { stopped: performance.now() };     // the tap that ended the recording
   rec.node.disconnect();
   rec.src.disconnect();
   rec.stream.getTracks().forEach((t) => t.stop());
@@ -94,7 +103,7 @@ async function micStop() {
     const got = await call("voice.stt", { audio: { data: b64(pcm), mime: "audio/L16" } }, "What the person said into the chat dock's mic.");
     voice.t.heard = performance.now();
     if (!got.text) {
-      addRow(el("div", { className: "msg aside" }, "Nothing was heard: hold the mic, speak, then let go."));
+      addRow(el("div", { className: "msg aside" }, "Nothing was heard: tap the mic, speak, then tap it again."));
       return;
     }
     voice.armed = true;
@@ -104,7 +113,7 @@ async function micStop() {
   } catch (x) {
     bubble("bad", x.message);
   } finally {
-    micState("");
+    if (!voice.rec) micState("");             // unless a tap has started the next recording meanwhile
   }
 }
 
@@ -190,10 +199,10 @@ function play(data, gen) {
     const end = () => { URL.revokeObjectURL(url); if (voice.audio === a) voice.audio = null; voice.done = null; done(); };
     voice.done = end;
     a.onplaying = () => {
-      if (voice.t.released && !voice.t.audio) {
+      if (voice.t.stopped && !voice.t.audio) {
         voice.t.audio = performance.now();
-        const t = voice.t, ms = (x) => x ? Math.round(x - t.released) + " ms" : "-";
-        console.log(`[voice] from release: heard ${ms(t.heard)}, sent ${ms(t.sent)}, reply ${ms(t.reply)}, first audio ${ms(t.audio)}`);
+        const t = voice.t, ms = (x) => x ? Math.round(x - t.stopped) + " ms" : "-";
+        console.log(`[voice] from the stopping tap: heard ${ms(t.heard)}, sent ${ms(t.sent)}, reply ${ms(t.reply)}, first audio ${ms(t.audio)}`);
       }
     };
     a.onended = a.onerror = end;
@@ -224,21 +233,11 @@ function mountMic() {
   const stop = el("button", { type: "button", id: "dock-hush", hidden: true, title: "Stop reading the reply aloud" }, "Stop");
   form.before(stop);
   stop.onclick = hush;
-  mic.addEventListener("pointerdown", (e) => {
-    if (e.button) return;
-    e.preventDefault();
-    mic.setPointerCapture(e.pointerId);
-    micStart();
-  });
-  mic.addEventListener("pointerup", () => micStop());
-  mic.addEventListener("pointercancel", () => micStop());
+  // A button's click is a tap, a click, and Space or Enter on it while focused: one press, one
+  // toggle. A key held down repeats; its repeats are not presses.
+  mic.addEventListener("click", (e) => { e.preventDefault(); micTap(); });
+  mic.addEventListener("keydown", (e) => { if ((e.key === " " || e.key === "Enter") && e.repeat) e.preventDefault(); });
   mic.addEventListener("contextmenu", (e) => e.preventDefault());       // a long press on a phone
-  mic.addEventListener("keydown", (e) => {
-    if ((e.key === " " || e.key === "Enter") && !e.repeat) { e.preventDefault(); micStart(); }
-  });
-  mic.addEventListener("keyup", (e) => {
-    if (e.key === " " || e.key === "Enter") { e.preventDefault(); micStop(); }
-  });
   form.addEventListener("submit", () => { voice.armed = false; hush(); });    // typed: replies are not read aloud
   dockHooks.reply.push((text) => {
     if (voice.armed && voice.on) {

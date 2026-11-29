@@ -3,7 +3,7 @@
 
     <!-- The hub's site, and the join call. -->
     <uses-permission android:name="android.permission.INTERNET" />
-    <!-- The chat dock's mic (ship brief V1): the hub's own pages only, asked the first time it is held. -->
+    <!-- The chat dock's mic (ship brief V1): the hub's own pages only, asked the first time it is tapped. -->
     <uses-permission android:name="android.permission.RECORD_AUDIO" />
     <uses-permission android:name="android.permission.MODIFY_AUDIO_SETTINGS" />
 
