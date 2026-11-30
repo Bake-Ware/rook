@@ -12,7 +12,7 @@ config.py), and roll up the heartbeat history (H5; history.py). Installed plugin
 
 import datetime
 
-from . import backup, config, devices, history, jobs, plugins, scrub, vault
+from . import backup, config, devices, history, jobs, plugins, scrub, updates, vault
 from .errors import HubError
 
 HUB = "hub"  # the worker name that addresses the hub's own caps
@@ -137,9 +137,13 @@ def interval(hub, args, actor):
                     f"{record['moniker']} is not connected: it gets this interval when it links."}
 
 
-# The Settings page's values, for an agent (0.5's setting.list and setting.set; P4). Today the page
-# holds one: the hub's name ("Hubs have names"). Plugins keep their own settings behind their own caps.
-SETTINGS = {"name": "The hub's name, shown on the site."}
+# The Settings page's values, for an agent (0.5's setting.list and setting.set; P4): the hub's name
+# ("Hubs have names"), and the worker version it wants (brief M2). Plugins keep their own settings
+# behind their own caps.
+SETTINGS = {"name": "The hub's name, shown on the site.",
+            "worker": "The worker version this hub wants its Linux workers on; they move themselves to it. \"this\": the "
+                      "worker this hub ships with. Another version it kept, by name. {version, url, sha256}: one from "
+                      "elsewhere. \"\": none, every worker keeps what it runs."}
 
 
 def setting_list(hub, args, actor):
@@ -148,7 +152,7 @@ def setting_list(hub, args, actor):
     from .library import Call
     with hub._lock:
         user, token = hub.auth.actor(**actor)
-    values = {"name": hub.name()}
+    values = {"name": hub.name(), "worker": updates.wanted(hub)}
     wanted = args.get("plugin")
     found = [] if wanted else [{"section": "hub", "key": key, "value": values[key], "description": description}
                                for key, description in SETTINGS.items()]
@@ -184,6 +188,8 @@ def setting_set(hub, args, actor):
         raise HubError("unknown_setting", f"The hub has no setting {key!r}.",
                        f"The settings are {', '.join(SETTINGS)}, and each plugin's under its name; "
                        "setting.list shows them with their values.")
+    if key == "worker":
+        return {"section": "hub", "key": key, "value": updates.want(hub, args.get("value"), actor)}
     return {"section": "hub", "key": key, "value": hub.set_name(args.get("value"), **actor)}
 
 

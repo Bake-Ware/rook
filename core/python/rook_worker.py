@@ -48,6 +48,11 @@ worked. A request to the hub waits at most HTTP_TIMEOUT seconds. A hub that refu
 the key (`unknown_key`, `key_revoked`), or tells it over the link that its key was revoked
 (R5), stops the worker.
 
+The version the hub wants (brief M2): given a `switch` (rook_switch.py, which says what it does),
+the worker asks it to look when a heartbeat_reply names a `worker_version` other than its own and
+after every failed attempt to link, or to knock. A look that finds another version, ready to run,
+stops the worker; the start command then becomes that version. Without a switch none of this happens.
+
 A big result is sent in pieces (brief 54; docs/protocol.md, "A big result"). The worker writes a
 result's JSON text as it goes. A result whose text ends within PIECE characters is sent whole, as
 one `result`, as always. One that goes past PIECE goes as `result_part` messages of about PIECE
@@ -66,6 +71,7 @@ prints them; nothing else configures that logger.
 
 import asyncio
 import base64
+import http.client
 import inspect
 import json
 import logging
@@ -288,7 +294,7 @@ class PluginWorker:
 
 class Worker:
     def __init__(self, state_dir, hub_url, connect=None, name=None, caps=None, macs=None, knock_every=5.0,
-                 token=None):
+                 token=None, version=VERSION, switch=None):
         self.state_dir = pathlib.Path(state_dir)
         self.state_dir.mkdir(parents=True, exist_ok=True)
         self.hub_url = hub_url.rstrip("/")
@@ -298,6 +304,8 @@ class Worker:
         self.macs = own_macs() if macs is None else macs
         self.knock_every = knock_every
         self.token = token  # a join token: approved at once, no pending step (R3)
+        self.version = version      # the build it runs (facts.version)
+        self.switch = switch        # how it moves to the version its hub wants (rook_switch.py), or None
         self.signing_key = self._load_key("key", SigningKey)
         self.key = self.signing_key.verify_key.encode().hex()
         self.link_secret = self._load_key("link_key", PrivateKey)
@@ -314,6 +322,7 @@ class Worker:
         self._calls = {}                  # call id -> the task answering it, until it ends (call_stop, brief 59)
         self._stopped = asyncio.Event()
         self._replied = False             # this session's link has delivered a heartbeat_reply
+        self._looking = None              # the task looking at the version the hub wants, when it names another
         self._told = None                 # the last thing said on `log` about linking
         self._sleep = asyncio.sleep       # a test replaces it, so backoff waits are asked for, not slept
         self._changed = asyncio.Event()
@@ -351,7 +360,7 @@ class Worker:
                 if not self._stopped.is_set():
                     self._tell("lost", log.warning, "The link to the hub was lost; linking again.")
                 continue
-            if self._stopped.is_set():
+            if self._stopped.is_set() or await self._look():
                 break
             wait = RETRY_FIRST if wait is None else min(wait * 2, RETRY_MOST)
             await self._unless_stopped(self._sleep(wait * random.uniform(1 - RETRY_JITTER, 1 + RETRY_JITTER)))
@@ -404,6 +413,10 @@ class Worker:
             return None
         return task.result()
 
+    async def _look(self):
+        """Whether the hub wants another version and this worker now stops for it (brief M2)."""
+        return bool(self.switch is not None and await self._unless_stopped(self.switch.look(self)))
+
     async def emit(self, name, payload):
         """Put an event on the hub's bus (J2), for example from inside a cap."""
         await self._send({"type": "event", "name": name, "payload": payload})
@@ -432,7 +445,17 @@ class Worker:
             knock["token"] = self.token
         knock = encode(knock)
         while True:
-            reply = await asyncio.to_thread(self._post, knock)
+            try:
+                reply = await asyncio.to_thread(self._post, knock)
+            except (OSError, ProtocolError, http.client.HTTPException) as e:
+                if await self._look():
+                    return None
+                if self.switch is None or not self.switch.moved:
+                    raise
+                # The machine moved to this version: it waits for the hub, as once approved.
+                self._cannot_link(f"cannot knock at {self.hub_url} ({unreachable(e)})")
+                await asyncio.sleep(self.knock_every)
+                continue
             if reply["type"] == "error":
                 raise Refused(reply)
             if reply["status"] != "approved":
@@ -546,6 +569,8 @@ class Worker:
                     self._changed.set()         # a new interval (H2): heartbeat now, then wait the new one
                 self.interval = message["interval"]
                 self._interval_known.set()
+                if self.switch is not None and message.get("worker_version", self.version) != self.version:
+                    self._looking = asyncio.create_task(self._look())     # it goes on serving meanwhile
             elif message["type"] == "call":
                 task = self._calls[message["id"]] = asyncio.create_task(self._answer(message))
                 task.add_done_callback(lambda done, call_id=message["id"]: self._calls.pop(call_id, None)
@@ -739,7 +764,7 @@ class Worker:
             "type": "heartbeat", "protocol": PROTOCOL,
             "identity": {"name": self.name, "key": self.key},
             "facts": {"os": platform.system().lower(), "arch": platform.machine(),
-                      "hostname": socket.gethostname(), "form": "python", "version": VERSION,
+                      "hostname": socket.gethostname(), "form": "python", "version": self.version,
                       "macs": self.macs},
             "caps": self._cap_list(),
             "band": {"gateway_mac": gateway_mac()},

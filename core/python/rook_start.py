@@ -13,6 +13,10 @@ approving (R3). A worker already approved has no knock to make, and the code is 
 `--state DIR` keeps the state in DIR instead of `~/.rook-worker`, for a second worker on one machine
 under the same user, as the installer's (deploy/install/install.sh, brief HA4).
 
+`--name NAME` is the worker's name, the hostname unless given. `--versions DIR` is this machine's folder
+of worker versions (`versions` in the state unless given): on Linux the worker moves itself to the version
+its hub wants, and a start that is for another version becomes that one (brief M2; rook_switch.py).
+
 What happens is printed as one plain line each, from the worker's `rook_worker` log. A hub that
 cannot be reached, a URL that is not a hub, and a key the hub refuses end the command with one
 line saying what happened and what to do, and exit code 1; once approved, a hub that cannot be
@@ -25,12 +29,14 @@ import http.client
 import logging
 import pathlib
 import signal
+import socket
 import sys
 import urllib.error
 import urllib.parse
 
 from nacl.exceptions import BadSignatureError
 
+import rook_switch
 import rook_worker
 from rook_protocol import ProtocolError
 
@@ -43,7 +49,11 @@ def state_dir():
 async def serve(worker):
     for signum in (signal.SIGINT, signal.SIGTERM):
         asyncio.get_running_loop().add_signal_handler(signum, worker.stop)
-    await worker.run()
+    try:
+        await worker.run()
+    finally:
+        if worker.switch is not None:
+            worker.switch.stop()
 
 
 def main(argv=None):
@@ -53,6 +63,8 @@ def main(argv=None):
                         help="a join token from the hub: this worker is approved at once, with no one approving")
     parser.add_argument("--state", metavar="DIR",
                         help="where this worker keeps its keys and identity (default ~/.rook-worker)")
+    parser.add_argument("--name", help="the worker's name (default: this machine's hostname)")
+    parser.add_argument("--versions", metavar="DIR", help="where this machine's worker versions are (default: versions in the state)")
     args = parser.parse_args(sys.argv[1:] if argv is None else argv)
     url = args.hub_url
     parts = urllib.parse.urlsplit(url)
@@ -67,7 +79,15 @@ def main(argv=None):
     logging.getLogger("telesthete").setLevel(logging.ERROR)   # its warnings repeat what those lines say
 
     state = pathlib.Path(args.state).expanduser() if args.state else state_dir()
-    worker = rook_worker.Worker(state, url, token=args.code)
+    version, switch = rook_worker.VERSION, None
+    if sys.platform == "linux":
+        version = rook_switch.own_version()
+        switch = rook_switch.Switch(url, args.versions or state / "versions", version, state,
+                                    args.name or socket.gethostname())
+        if switch.elsewhere():
+            print(f"This machine's worker is version {switch.next}: starting it.", flush=True)
+            switch.go()
+    worker = rook_worker.Worker(state, url, name=args.name, token=args.code, version=version, switch=switch)
     print(f"Rook worker {worker.name}, state in {state}", flush=True)
     if worker.identity is None:
         print(f"  Knocking at {worker.hub_url} with the key in {state / 'key'}"
@@ -91,5 +111,7 @@ def main(argv=None):
     except BadSignatureError:
         return (f"rook worker: the approval from {worker.hub_url} does not verify under the hub's own key, so it "
                 "was not kept. Check that the address is your hub, then start again.")
+    if switch is not None and switch.next is not None:
+        switch.go()
     print("Stopped.", flush=True)
     return 0

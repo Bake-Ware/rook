@@ -257,6 +257,7 @@ WPATH=$SRC/protocol/python:$SRC/core/python
 stop_worker
 rm -rf "$SRC"
 mv "$SRC.new" "$SRC"
+rm -f "$STATE/versions/current"     # an update by hand: the unit runs this code, not a version it moved to (rook_switch.py)
 RUN=("$PY" -m rook_worker "$HUB" --state "$STATE")
 WPATH_ENV="PATH=$HOME/.local/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
 if [ "$MODE" != none ]; then

@@ -26,7 +26,7 @@ from nacl.signing import SigningKey
 
 from rook_protocol import MAX_MESSAGE, PROTOCOL, ProtocolError, decode, encode, verify_link_key
 
-from . import bands, caps, config, devices, history, jobs, library, link, plugins, records, scrub, site, streams, vault, web
+from . import bands, caps, config, devices, history, jobs, library, link, plugins, records, scrub, site, streams, updates, vault, web
 from .auth import Auth
 from .events import Events
 from .errors import HubError, error
@@ -105,7 +105,7 @@ CREATE TABLE IF NOT EXISTS monikers (    -- one home, so monikers are unique hub
     moniker TEXT PRIMARY KEY,
     guid    TEXT NOT NULL UNIQUE
 );
-CREATE TABLE IF NOT EXISTS settings (    -- the hub's own settings (P4 Settings); today only its name
+CREATE TABLE IF NOT EXISTS settings (    -- the hub's own settings (P4 Settings): its name, and the worker version it wants
     key   TEXT PRIMARY KEY,
     value TEXT NOT NULL
 );
@@ -259,6 +259,9 @@ class Hub:
                              f"This key was revoked from {row['moniker']}.",
                              "Generate a new key, knock with it, and ask a person or agent to attach it.")
             if row:
+                # A key put there ahead of its first knock has no link key yet: it takes the knock's (brief M2).
+                self._db.execute("UPDATE keys SET link_key = ? WHERE key = ? AND link_key IS NULL",
+                                 (message["link_key"], key))
                 return self._approved_reply(key)
             actor = None
             if "token" in message:
@@ -729,7 +732,11 @@ class Hub:
                 if "error" in part and part not in had:     # a worker part that failed to load (PL3)
                     self._journal("plugin", (None, None), guid, {"plugin": part["name"], "version": part["version"],
                                                                  "error": part["error"]})
-        return {"type": "heartbeat_reply", "protocol": PROTOCOL, "interval": interval}, guid
+        reply = {"type": "heartbeat_reply", "protocol": PROTOCOL, "interval": interval}
+        wanted = updates.wanted(self)
+        if wanted:
+            reply["worker_version"] = wanted["version"]      # the worker version this hub wants (brief M2)
+        return reply, guid
 
     # ---------------------------------------------------------------- calls
 

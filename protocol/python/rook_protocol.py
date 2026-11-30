@@ -227,6 +227,7 @@ MESSAGES = {
     "heartbeat_reply": {
         "protocol": (_positive, REQ),
         "interval": (_positive, REQ),
+        "worker_version": (_string, OPT),          # the worker version the hub wants (brief M2)
     },
     # Worker -> hub, the body of POST /link: make this connection's key (docs/link-design.md 2).
     "link_open": {
