@@ -4,6 +4,7 @@ writes down what it was given and, told to, starts the version that was left. Th
 both ways is in the pull request's proof. Nothing here needs the network: `prepare` is not run."""
 
 import asyncio
+import base64
 import hashlib
 import io
 import json
@@ -286,7 +287,8 @@ async def sweep(tmp_path):
         if name != "anvil":
             hub.knock({"type": "knock", "protocol": 1, "name": name, "key": keys[name], "macs": [], "caps": [], **link_fields(signing)})
     (tmp_path / "workers.json").write_text(json.dumps(
-        [{"id": "1", "name": "forge", "key": keys["forge"]}, {"id": "2", "name": "anvil", "key": keys["anvil"]},
+        [{"id": "1", "name": "forge", "key": "ed25519:" + base64.b64encode(bytes.fromhex(keys["forge"])).decode()},
+         {"id": "2", "name": "anvil", "key": keys["anvil"]},
          {"id": "3", "name": "old", "key": None}]))
     process = await asyncio.create_subprocess_exec(
         sys.executable, str(ROOT / "deploy" / "move" / "approve_moved.py"), f"http://{host}:{port}", "--workers",

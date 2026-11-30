@@ -3,14 +3,15 @@
 
     ROOK_TOKEN=... python3 approve_moved.py HUB_URL --workers workers.json [--watch]
 
-workers.json is the live hub's own file, <live hub data>/workers.json (public keys and names; nothing
-secret). ROOK_TOKEN is a client token of the new hub; whoever owns it owns the workers. Every knock whose
+workers.json is the live hub's own file, <live hub data>/workers.json, or what its cap update.status
+answers: public keys and names, nothing secret. ROOK_TOKEN is a client token of the new hub; whoever owns it owns the workers. Every knock whose
 key is in that file is approved with worker.approve; any other knock is left as it is and named. Printed:
 who was approved, and which of the file's workers have not come yet. --watch goes on, looking again every
 5 seconds, until every worker in the file is here; stop it with Ctrl-C. Standard library only.
 """
 
 import argparse
+import base64
 import json
 import os
 import sys
@@ -40,8 +41,17 @@ def tool(name, arguments):
     return json.loads(text)
 
 
+def new_key(key):
+    """A live hub's key text, `ed25519:<base64>`, as the new hub has it: 64 hex."""
+    kind, _, text = key.rpartition(":")
+    return base64.b64decode(text + "=" * (-len(text) % 4)).hex() if kind == "ed25519" else key
+
+
 with open(args.workers) as f:
-    moving = {w["key"]: w["name"] for w in json.load(f) if w.get("key")}
+    listed = json.load(f)
+listed = listed.get("result", listed) if isinstance(listed, dict) else listed
+listed = listed["workers"] if isinstance(listed, dict) else listed
+moving = {new_key(w["key"]): w["name"] for w in listed if w.get("key")}
 approved, named = set(), set()
 while True:
     for knock in tool("workers", {})["knocking"]:
