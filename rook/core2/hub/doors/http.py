@@ -166,6 +166,10 @@ class _Handler(BaseHTTPRequestHandler):
         hub = self.door.hub
         if method == "GET" and path == "/health":
             return 200, {"ok": True, "hub": hub.hub_id}
+        if method == "GET" and path == "/worker/version":       # a worker that can't link has no other way to ask
+            return 200, hub.updates.wanted()
+        if method == "GET" and path == "/worker/artefact" and hub.updates.artefact.is_file():
+            return 200, _File(hub.updates.artefact, "application/gzip", "rook-worker.tar.gz")
         if self.door.name in hub.dispatcher.closed_doors and not path.startswith("/doors/"):
             raise _Error(503, f"denied: door {self.door.name} closed")
         if method == "GET" and path == "/updates/desktop.json":     # the desktop app checks before sign-in

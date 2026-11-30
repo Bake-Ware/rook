@@ -1239,7 +1239,8 @@ class Hub:
         msg = wire.sign(self.op, {"kind": "announce", "typ": "rook-announce", "v": 2, "worker_id": self.node,
                                   "name": "rook", "hub": self.hub_id, "band": self.band, "core": CORE_VERSION,
                                   "ts": int(self.clock()), "seq": self._seq,
-                                  "features": list(getattr(self.transport, "features", ()))})
+                                  "features": list(getattr(self.transport, "features", ())),
+                                  **self.updates.announced()})
         msg["hubkey"] = self.grant
         try:
             await self.transport.send(self.band, msg)

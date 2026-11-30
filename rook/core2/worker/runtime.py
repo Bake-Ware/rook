@@ -80,6 +80,7 @@ from rook.streams import Reporter, Streams
 from . import boot, builtins, events
 from .host import Host
 from .install import Installer
+from .switch import VERSION, Follower, Switch
 from .update import TRIAL_SECS, UpdateError, Updater
 from .loader import LoadError, local_os
 from .security import ELEVATE_TIMEOUT, Call, Member, ReplayStore, TrustStore, WorkerGate, _write_atomic
@@ -240,10 +241,13 @@ class Worker:
     its own worker (the voice service, services/voice/band.py)."""
 
     def __init__(self, cfg: Config, *, make_link: Callable[[dict], Any] = link_from,
-                 transport_opts: dict | None = None, extra_builtins=(), config_path: Path | None = None):
+                 transport_opts: dict | None = None, extra_builtins=(), config_path: Path | None = None,
+                 switch: Switch | None = None):
         check_config(cfg)
         self.cfg = cfg
         self.config_path = config_path        # for the smoke check of a core update
+        self.switch = switch                  # follows the version its hub wants (a worker run by __main__ on Linux)
+        self._follower: Follower | None = None
         self.trial_secs = float(os.environ.get("ROOK_UPDATE_TRIAL_SECS") or TRIAL_SECS)
         self._trial_timer: asyncio.TimerHandle | None = None
         self.on_trial = False                 # running a core update that hasn't proved itself yet
@@ -325,6 +329,11 @@ class Worker:
                 log.error("band not joined", extra=_f(error=str(e)))
         self.started = True
         await self.transport.start(self._on_message)
+        if self.switch is not None and self.switch.url:
+            home = self.trust.home.band
+            self._follower = Follower(self.switch, lost=lambda: self.transport.lost(home),
+                                      move=lambda v: self.loop.call_soon_threadsafe(self._move, v))
+            self._follower.start()
 
     async def stop(self, grace: float = STOP_GRACE) -> None:
         """Stop taking calls, give in-flight ones ``grace`` seconds, then
@@ -364,6 +373,23 @@ class Worker:
                 await self.stop()
             finally:                    # a stop that fails must not leave a worker that serves nothing
                 self.reexec()
+        self._restarting = self.loop.create_task(go())
+
+    def _move(self, version: str) -> None:
+        """Become the version the hub wants (.switch): stop cleanly, then exec
+        it. One that can't be run leaves this one running, freshly started."""
+        async def go():
+            log.info("moving to another version", extra=_f(version=version))
+            self.switch.set_current(version)
+            try:
+                await self.stop()
+            finally:
+                try:
+                    self.switch.exec(version)
+                except OSError as e:
+                    log.error("version can't be run", extra=_f(version=version, error=str(e)))
+                    self.switch.set_current(VERSION)
+                    self.reexec()
         self._restarting = self.loop.create_task(go())
 
     def _worker_id(self) -> str:
@@ -410,6 +436,8 @@ class Worker:
             if self.gate.hub_announce(band, msg):
                 self.hub_nodes[(msg["hub"], band)] = msg["worker_id"]
                 self._contact(band)
+                if self._follower is not None and (msg["hub"], band) == (self.trust.home.hub, self.trust.home.band):
+                    self._follower.heard(msg.get("worker_version"))
 
     async def _serve(self, band: str, msg: dict) -> None:
         try:
