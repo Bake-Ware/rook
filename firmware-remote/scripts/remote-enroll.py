@@ -4,6 +4,13 @@
     python3 firmware-remote/scripts/remote-enroll.py --hub https://rook.example.com \\
         [--port /dev/ttyACM0 | --http http://192.168.1.50] [--name remote] [--ssid NAME --password PASS]
 
+The Wi-Fi password: --password - asks for it without showing it, and with no
+--password ROOK_WIFI_PASS is used; either keeps it out of the shell's history
+and the process list. A voice mote (env:atom, a /dev/ttyUSB port) also takes
+its speech server: --tts-url https://host:8900 [--tts-voice NAME] (a key, when
+the server wants one, from ROOK_TTS_KEY). --settings-only sends those and the
+Wi-Fi and stops.
+
 Reads the remote's public key over serial and asks the hub to join
 (POST /enroll/ask); the remote then waits on the hub's Workers page until a
 person lets it in. The hub's config bundle goes to the remote over the
@@ -11,6 +18,7 @@ cable, never over the air.
 The remote then joins the band by itself. Standard library plus pyserial.
 """
 import argparse
+import getpass
 import glob
 import hashlib
 import json
@@ -57,9 +65,15 @@ class HttpRemote:
 class Remote:
     def __init__(self, port):
         import serial
-        self.s = serial.Serial(port, 115200, timeout=0.5)
-        self.s.dtr = True
-        time.sleep(0.3)
+        self.s = serial.Serial(None, 115200, timeout=0.5)
+        self.s.port = port
+        # A USB-UART board (the voice mote): DTR and RTS drive the reset circuit.
+        # Both released; opening may still restart it, so wait until it is up.
+        uart = "ttyUSB" in os.path.realpath(port)
+        self.s.dtr = not uart
+        self.s.rts = not uart
+        self.s.open()
+        time.sleep(3.0 if uart else 0.3)
         self.s.reset_input_buffer()
 
     def cmd(self, obj, wait=15.0):
@@ -96,23 +110,40 @@ def key_id(pub_text):
 
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("--hub", required=True, help="the hub's https address")
+    ap.add_argument("--hub", help="the hub's https address")
     ap.add_argument("--port")
     ap.add_argument("--http", help="the remote's own address (http://...), for a build with no USB serial")
     ap.add_argument("--name", help="worker name (default: what the remote has, else 'remote')")
     ap.add_argument("--ssid")
-    ap.add_argument("--password", default="")
+    ap.add_argument("--password", help="the Wi-Fi password; - asks for it; left out: ROOK_WIFI_PASS")
+    ap.add_argument("--tts-url", help="a voice mote's speech server, e.g. https://voice.example:8900")
+    ap.add_argument("--tts-voice", help="the voice it speaks in (left out: as it was; the server's default)")
+    ap.add_argument("--settings-only", action="store_true", help="send the Wi-Fi and speech settings and stop")
     ap.add_argument("--force", action="store_true", help="enroll again even if already enrolled")
     ap.add_argument("--bundle", help="resend a bundle saved by an earlier run that the remote didn't take")
     a = ap.parse_args()
-    url = a.hub.rstrip("/")
-    if not url.startswith("https://"):
+    if not a.hub and not a.settings_only:
+        sys.exit("--hub is needed")
+    url = (a.hub or "").rstrip("/")
+    if a.hub and not url.startswith("https://"):
         sys.exit("--hub must be https: the band key travels in the answer")
+    if a.ssid and a.password == "-":
+        a.password = getpass.getpass(f"Password of {a.ssid}: ")
+    elif a.ssid and a.password is None:
+        a.password = os.environ.get("ROOK_WIFI_PASS", "")
 
     r = HttpRemote(a.http) if a.http else Remote(a.port or port_default())
     if a.ssid:
         r.cmd({"cmd": "wifi", "ssid": a.ssid, "pass": a.password})
         print(f"wifi: {a.ssid} saved")
+    tts = {k: v for k, v in (("url", a.tts_url), ("voice", a.tts_voice), ("key", os.environ.get("ROOK_TTS_KEY"))) if v}
+    if tts:
+        got = r.cmd({"cmd": "tts", **tts})
+        if not got.get("ok"):
+            sys.exit(f"it did not take the speech server: {got.get('error')}")
+        print(f"speech server: {got.get('url')}")
+    if a.settings_only:
+        return
     if a.bundle:
         send(r, a.name or "remote", json.load(open(a.bundle)))
         return

@@ -15,9 +15,10 @@ case $ENV in
     bridge) BOARD=bridge-c3 ;;
     remote) BOARD=s3 ;;
     gamepad) BOARD=gamepad-s3 ;;
+    atom) BOARD=atom-echo ;;
     *) echo "unknown env $ENV" >&2; exit 2 ;;
 esac
-VERSION=$(sed -n 's/^#define FW_VERSION "\(.*\)"/\1/p' "$HERE/src/main.cpp")
+VERSION=$(sed -n 's/^#define FW_VERSION "\(.*\)"/\1/p' "$HERE/$([ "$ENV" = atom ] && echo src/atom/main.cpp || echo src/main.cpp)")
 BIN=$HERE/.pio/build/$ENV/firmware.bin
 NAME=rook-remote-$BOARD-$VERSION.bin
 [ -f "$BIN" ] || { echo "no $BIN: build it first (pio run -e $ENV)" >&2; exit 1; }

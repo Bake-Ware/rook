@@ -1,0 +1,106 @@
+# The voice mote's manifest (an M5Stack ATOM Echo: src/atom/). It is a Rook
+# remote with no screen: the plugin is remote, so the hub's remote-voice
+# plugin hears its remote.voice events and answers with remote.chat as it
+# does for the others. See remote.yaml for the handheld's; scripts/
+# gen_manifest.py turns both into what the firmware embeds.
+manifest: 1
+plugin: remote
+version: 0.1.0
+title: Rook voice mote
+doc: A button, a microphone, a speaker and one light. Hold the button (or press it, and press again) and talk to the house agent; the answer is spoken.
+package: core
+builtin: true
+license: Apache-2.0
+source: https://github.com/Bake-Ware/rook
+
+caps:
+  state:
+    doc: "What the mote is doing (mode: setup, wifi, hub, idle, listening, sending, thinking, fetching, speaking, updating), its Wi-Fi and hub status, the last utterance and reply, the speech server it gets its voice from (tts_set, never its key), volume, gain, free memory, the update and crash state."
+    risk: read
+    scope: local
+    idempotent: true
+    result: { type: map }
+  chat:
+    doc: "The conversation with the house agent, as the hub's remote-voice plugin sends it: text said by who. An agent's text is spoken; you and note are not (a note ends the wait with a red blink). status is kept for remote.state; clear stops what is being said."
+    risk: write
+    scope: local
+    args:
+      who: { type: str, enum: [you, agent, note], default: agent }
+      text: { type: str }
+      status: { type: str }
+      clear: { type: bool, default: false }
+    result: { type: map }
+  say:
+    doc: "Speak text aloud (the speech server the mote was given), after anything it is saying now."
+    risk: write
+    scope: local
+    args:
+      text: { type: str, required: true }
+    result: { type: map }
+  tone:
+    doc: "Play a test tone on the speaker."
+    risk: write
+    scope: local
+    args:
+      hz: { type: int, default: 440, min: 100, max: 4000 }
+      ms: { type: int, default: 400, min: 20, max: 3000 }
+    result: { type: map }
+  led:
+    doc: "Show a colour on the light for seconds (0: until told otherwise), instead of the mote's own state; auto true gives it back."
+    risk: write
+    scope: local
+    args:
+      r: { type: int, default: 0, min: 0, max: 255 }
+      g: { type: int, default: 0, min: 0, max: 255 }
+      b: { type: int, default: 0, min: 0, max: 255 }
+      seconds: { type: int, default: 10, min: 0, max: 86400 }
+      auto: { type: bool, default: false }
+    result: { type: map }
+  set:
+    doc: "The mote's levels, kept: volume (0-100, the speaker) and gain (1-32, the microphone). Left out: as they were."
+    risk: write
+    scope: local
+    args:
+      volume: { type: int, min: 0, max: 100 }
+      gain: { type: int, min: 1, max: 32 }
+    result: { type: map }
+  update:
+    doc: "Update the firmware over the air: url (http or https) and sha256 of the build; it goes into the spare slot, its hash is checked, and the mote restarts into it on trial (kept once it reaches the hub, else undone after five minutes). With no url: how an update is going."
+    risk: exec
+    scope: self
+    args:
+      url: { type: str }
+      sha256: { type: str }
+    result: { type: map }
+  coredump:
+    doc: "The core dump the last crash left: length bytes from offset as base64 data, with size (0: none); erase true removes it."
+    risk: write
+    scope: self
+    args:
+      offset: { type: int, min: 0, max: 1048576, default: 0 }
+      length: { type: int, min: 1, max: 3072, default: 1536 }
+      erase: { type: bool, default: false }
+    result: { type: map }
+emits:
+  remote.voice:
+    doc: Someone finished saying something to the mote. The audio came before it, in parts remote.voice.part events with the same id.
+    payload:
+      id: { type: str, required: true }
+      parts: { type: int, required: true }
+      bytes: { type: int }
+      codec: { type: str, doc: "adpcm16k: ATVV frames of IMA ADPCM, 16 kHz mono." }
+      worker: { type: str, doc: This mote's name. }
+      ms: { type: int, doc: How long the microphone was open. }
+  remote.voice.part:
+    doc: A piece of what is being said (see remote.voice).
+    payload:
+      id: { type: str, required: true }
+      seq: { type: int, required: true }
+      data: { type: str, required: true }
+  remote.button:
+    doc: "The mote's button (talk): press when it goes down, long when it has been held."
+    payload:
+      button: { type: str, required: true }
+      action: { type: str, required: true }
+      index: { type: int }
+      held_ms: { type: int }
