@@ -10,6 +10,7 @@
 #include <vector>
 #include "adpcm.h"
 #include "mic_dsp.h"
+#include "wav.h"
 
 static std::vector<int16_t> speech(size_t n) {
     std::vector<int16_t> v(n);
@@ -45,6 +46,62 @@ static std::vector<uint8_t> encode(const std::vector<int16_t>& pcm) {
         raw.insert(raw.end(), f, f + sizeof f);
     }
     return raw;
+}
+
+static std::string le(uint32_t v, int n) {
+    std::string s;
+    for (int i = 0; i < n; i++) s += (char)(v >> (8 * i));
+    return s;
+}
+
+static std::string head(int rate, int ch, int bits, const std::string& extra = "", uint32_t data = 8, int fmt = 1) {
+    return "RIFF" + le(0, 4) + "WAVE" + extra + "fmt " + le(16, 4) + le(fmt, 2) + le(ch, 2) + le(rate, 4) +
+           le(rate * ch * bits / 8, 4) + le(ch * bits / 8, 2) + le(bits, 2) + "data" + le(data, 4);
+}
+
+static void test_wav() {
+    std::string list = "LIST" + le(5, 4) + "abcde" + std::string(1, 0);       // an odd chunk is padded
+    for (auto& x : {std::string(), list}) {
+        std::string w = head(24000, 1, 16, x) + "SAMPLES!";
+        for (size_t step = 1; step < w.size(); step++) {                       // however it is cut up
+            wav::Header h;
+            size_t at = 0;
+            while (!h.ready && at < w.size()) {
+                size_t n = std::min(step, w.size() - at), used = h.feed((const uint8_t*)w.data() + at, n);
+                assert(used == n || h.ready);
+                at += used;
+            }
+            assert(h.ready && !h.bad && h.rate == 24000 && h.channels == 1 && h.data == 8 && w.substr(at) == "SAMPLES!");
+        }
+    }
+    auto bad = [](const std::string& w) {
+        wav::Header h;
+        h.feed((const uint8_t*)w.data(), w.size());
+        return h.bad && !h.ready;
+    };
+    assert(bad("<!doctype html><html>not a wav") && bad(head(24000, 1, 8)) && bad(head(96000, 1, 16)));
+    assert(bad(head(24000, 3, 16)) && bad(head(24000, 1, 16, "", 8, 3)));
+    assert(bad("RIFF" + le(0, 4) + "WAVEdata" + le(8, 4)));                     // samples before their format
+
+    assert(wav::pieces("").empty() && wav::pieces(" \n * ").empty());
+    auto p = wav::pieces("**Hello** there.\nAll `good`.");
+    assert(p.size() == 1 && p[0] == "Hello there. All good.");
+    std::string text, joined;
+    for (int i = 0; i < 30; i++) text += "This is sentence number " + std::to_string(i) + ", said aloud. ";
+    for (auto& x : wav::pieces(text)) {
+        assert(x.size() <= 180 && x.back() == '.');                             // whole sentences
+        joined += x + " ";
+    }
+    assert(joined == text);
+    for (auto& x : wav::pieces(std::string(1000, 'x'))) assert(x.size() <= 180);
+    std::string accents;
+    for (int i = 0; i < 300; i++) accents += "\xC3\xA9";                       // no spaces: cut between characters
+    size_t total = 0;
+    for (auto& x : wav::pieces(accents, 181)) {
+        assert(x.size() % 2 == 0 && x.size() <= 181);
+        total += x.size();
+    }
+    assert(total == accents.size());
 }
 
 int main(int argc, char** argv) {
@@ -85,5 +142,6 @@ int main(int argc, char** argv) {
     assert(worst == 0);                                     // an offset is silence, from the first sample
     mic::Cleaner d;
     assert(d.one(30000, 32) == 32767 && d.one(-30000, 32) == -32768);
+    test_wav();
     puts("ok");
 }

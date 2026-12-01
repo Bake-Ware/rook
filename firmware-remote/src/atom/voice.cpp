@@ -1,6 +1,9 @@
 #include "voice.h"
+#include <HTTPClient.h>
 #include <WiFi.h>
+#include <WiFiClientSecure.h>
 #include <esp_random.h>
+#include <math.h>
 #include <algorithm>
 #include <deque>
 #include <memory>
@@ -10,6 +13,7 @@
 #include "mic_dsp.h"
 #include "rc_util.h"
 #include "settings.h"
+#include "wav.h"
 
 namespace voice {
 
@@ -157,6 +161,197 @@ static void record() {
     note(info);
 }
 
+// ---- the speaker ----------------------------------------------------------------
+
+struct Item { std::string text; int hz, ms; };
+static std::deque<Item> queue_;               // under mu
+static volatile uint32_t epoch = 0;           // up by one: what is being said stops, what waits is gone
+static TaskHandle_t say_h;
+enum Saying : uint8_t { QUIET, FETCHING, SPEAKING };
+static volatile Saying saying = QUIET;
+static const size_t QUEUE_MAX = 40;
+
+static bool stopped(uint32_t e) { return e != epoch; }
+
+// The speaker, once nobody is recording. False: told to stop, or it would not open.
+static bool speaker(uint32_t rate, uint32_t e) {
+    while (started && !stopped(e)) vTaskDelay(pdMS_TO_TICKS(20));
+    if (stopped(e) || !audio::lock(3000)) return false;
+    if (stopped(e) || !audio::spk_open(rate)) {
+        audio::unlock();
+        return false;
+    }
+    saying = SPEAKING;
+    return true;
+}
+
+static void speaker_done(bool drain) {
+    audio::spk_close(drain);
+    audio::unlock();
+    saying = QUIET;
+}
+
+static void play_tone(int hz, int ms, uint32_t e) {
+    const uint32_t rate = 24000;
+    if (!speaker(rate, e)) return;
+    int16_t b[64];
+    uint32_t n = rate / 1000 * ms, ramp = rate / 100;
+    for (uint32_t i = 0; i < n && !stopped(e);) {
+        size_t k = std::min<uint32_t>(64, n - i);
+        for (size_t j = 0; j < k; j++, i++) {
+            uint32_t edge = std::min(i, n - i);
+            float a = edge < ramp ? (float)edge / ramp : 1.0f;
+            b[j] = (int16_t)(20000 * a * sinf(6.2831853f * (float)((uint64_t)hz * i % rate) / rate));
+        }
+        if (audio::spk_write(b, k, volume_) < k) break;
+    }
+    speaker_done(!stopped(e));
+}
+
+// One piece of text: the speech server's POST /api/voice (text in, WAV out, as
+// it makes it for the phone app), played as it arrives. "" or why not; again:
+// the server is busy (503), ask once more.
+static std::string fetch_and_play(const std::string& text, uint32_t e, bool& again) {
+    again = false;
+    std::string base = settings::kv("tts_url"), key = settings::kv("tts_key"), vc = settings::kv("tts_voice");
+    while (!base.empty() && base.back() == '/') base.pop_back();
+    bool tls = base.rfind("https://", 0) == 0;
+    if (!tls && base.rfind("http://", 0) != 0) return "no speech server set";
+    if (WiFi.status() != WL_CONNECTED) return "no Wi-Fi";
+    saying = FETCHING;
+    JsonDocument d;
+    d["text"] = text;
+    if (!vc.empty()) d["voice"] = vc;
+    String body;
+    serializeJson(d, body);
+    std::unique_ptr<WiFiClient> c;
+    if (tls) {
+        auto* sc = new WiFiClientSecure();
+        c.reset(sc);
+        sc->setInsecure();                    // the voice server signs its own certificate, as the hub's plugin has it
+        sc->setHandshakeTimeout(15);
+    } else {
+        c.reset(new WiFiClient());
+    }
+    HTTPClient http;
+    http.setReuse(false);
+    http.useHTTP10(true);                     // no chunks: the body is the WAV as it is
+    http.setConnectTimeout(8000);
+    http.setTimeout(40000);                   // it answers once the speech is made (25 s at most)
+    if (!http.begin(*c, (base + "/api/voice").c_str())) return "bad speech server address";
+    http.addHeader("Content-Type", "application/json");
+    if (!key.empty()) http.addHeader("Authorization", (std::string("Bearer ") + key).c_str());
+    int code = http.POST(body);
+    if (stopped(e)) { http.end(); return ""; }
+    if (code != 200) {
+        again = code == 503;
+        std::string why = code < 0 ? std::string("speech server: ") + HTTPClient::errorToString(code).c_str()
+                                   : "speech server: HTTP " + std::to_string(code);
+        http.end();
+        return why;
+    }
+    WiFiClient* in = http.getStreamPtr();
+    wav::Header h;
+    std::unique_ptr<uint8_t[]> buf(new uint8_t[2048]);
+    static int16_t mono[512];                 // (the one task; off its stack, which TLS needs)
+    std::string err;
+    bool open = false;
+    uint32_t left = 0, last = millis();
+    size_t have = 0;                          // bytes in buf not yet played
+    while (!stopped(e)) {
+        int av = in->available();
+        if (av <= 0) {
+            if (!in->connected()) { if (!h.ready || left) err = "the speech broke off"; break; }
+            if (millis() - last > 10000) { err = "the speech stalled"; break; }
+            vTaskDelay(pdMS_TO_TICKS(5));
+            continue;
+        }
+        size_t want = std::min<size_t>(av, 2048 - have);
+        if (h.ready) want = std::min<size_t>(want, left - have);
+        int got = in->read(buf.get() + have, want);
+        if (got <= 0) { vTaskDelay(pdMS_TO_TICKS(5)); continue; }
+        last = millis();
+        have += got;
+        if (!h.ready) {
+            size_t used = h.feed(buf.get(), have);
+            if (h.bad) { err = "the speech is not 16-bit PCM WAV"; break; }
+            memmove(buf.get(), buf.get() + used, have - used);
+            have -= used;
+            if (!h.ready) continue;
+            left = h.data;
+            if (!left) break;
+            have = std::min<size_t>(have, left);
+            if (!speaker(h.rate, e)) { if (!stopped(e)) err = "the speaker did not open"; break; }
+            open = true;
+        }
+        size_t frame = 2 * h.channels, at = 0;
+        while (have - at >= frame && !stopped(e)) {
+            size_t n = std::min<size_t>(512, (have - at) / frame);
+            const uint8_t* p = buf.get() + at;
+            for (size_t i = 0; i < n; i++, p += frame) {
+                int v = (int16_t)(p[0] | p[1] << 8);
+                if (h.channels == 2) v = (v + (int16_t)(p[2] | p[3] << 8)) / 2;
+                mono[i] = (int16_t)v;
+            }
+            if (audio::spk_write(mono, n, volume_) < n) { err = "the speaker stopped taking sound"; break; }
+            at += n * frame;
+        }
+        memmove(buf.get(), buf.get() + at, have - at);
+        have -= at;
+        left -= std::min<uint32_t>(left, (uint32_t)at);
+        if (!err.empty() || left < frame) break;
+    }
+    if (open) speaker_done(!stopped(e));
+    http.end();
+    return err;
+}
+
+static void say_task(void*) {
+    for (;;) {
+        ulTaskNotifyTake(pdTRUE, portMAX_DELAY);
+        for (;;) {
+            Item it;
+            uint32_t e;
+            xSemaphoreTake(mu, portMAX_DELAY);
+            bool any = !queue_.empty();
+            if (any) {
+                it = queue_.front();
+                queue_.pop_front();
+            }
+            e = epoch;
+            xSemaphoreGive(mu);
+            if (!any) break;
+            std::string err;
+            try {
+                if (it.hz) {
+                    play_tone(it.hz, it.ms, e);
+                } else {
+                    bool again = true;
+                    for (int tries = 0; tries < 4 && again && !stopped(e); tries++) {
+                        if (tries) vTaskDelay(pdMS_TO_TICKS(1500));
+                        err = fetch_and_play(it.text, e, again);
+                    }
+                }
+            } catch (...) {
+                err = "out of memory";
+            }
+            if (!err.empty() && !stopped(e)) {
+                note(err);
+                led::fail();
+                hush();                       // the rest of it would fail the same way
+            }
+        }
+        saying = QUIET;
+    }
+}
+
+static void push(const Item& it) {
+    xSemaphoreTake(mu, portMAX_DELAY);
+    if (queue_.size() < QUEUE_MAX) queue_.push_back(it);
+    xSemaphoreGive(mu);
+    xTaskNotifyGive(say_h);
+}
+
 static void mic_task(void*) {
     for (;;) {
         ulTaskNotifyTake(pdTRUE, portMAX_DELAY);
@@ -183,6 +378,7 @@ void begin(rc::Worker* w, void (*log)(const char*, ...)) {
     if (!g.empty()) gain_ = atoi(g.c_str());
     audio::begin();
     xTaskCreatePinnedToCore(mic_task, "mic", 8192, nullptr, 4, &mic_h, 1);
+    xTaskCreatePinnedToCore(say_task, "say", 12288, nullptr, 3, &say_h, 1);
 }
 
 void ready(bool r) { on = r; }
@@ -207,11 +403,13 @@ void button(bool down) {
     xTaskNotifyGive(mic_h);
 }
 
-bool busy() { return started != 0; }
+bool busy() { return started != 0 || saying != QUIET; }
 
 bool mode(led::Mode& m) {
     if (state == LISTENING) m = led::LISTENING;
     else if (state == SENDING) m = led::SENDING;
+    else if (saying == SPEAKING) m = led::SPEAKING;
+    else if (saying == FETCHING) m = led::FETCHING;
     else if (thinking_until && (int32_t)(millis() - thinking_until) < 0) m = led::THINKING;
     else return false;
     return true;
@@ -237,10 +435,24 @@ void heard_chat(const std::string& who, const std::string& text) {
     }
 }
 
-void say(const std::string&) {}
-void hush() {}
-bool tone(int, int, std::string& err) { err = "not in this build"; return false; }
-void reload() {}
+void say(const std::string& text) {
+    for (auto& p : wav::pieces(text)) push({p, 0, 0});
+}
+
+void hush() {
+    xSemaphoreTake(mu, portMAX_DELAY);
+    epoch = epoch + 1;
+    queue_.clear();
+    xSemaphoreGive(mu);
+}
+
+bool tone(int hz, int ms, std::string& err) {
+    if (hz < 100 || hz > 4000 || ms < 20 || ms > 3000) { err = "bad args: hz 100-4000, ms 20-3000"; return false; }
+    push({"", hz, ms});
+    return true;
+}
+
+void reload() { hush(); }
 
 void fill(JsonObject o) {
     o["volume"] = (int)volume_;
