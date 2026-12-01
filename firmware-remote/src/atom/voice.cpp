@@ -185,8 +185,8 @@ static bool speaker(uint32_t rate, uint32_t e) {
     return true;
 }
 
-static void speaker_done(bool drain) {
-    audio::spk_close(drain);
+static void speaker_done() {
+    audio::spk_close();
     audio::unlock();
     saying = QUIET;
 }
@@ -205,7 +205,7 @@ static void play_tone(int hz, int ms, uint32_t e) {
         }
         if (audio::spk_write(b, k, volume_) < k) break;
     }
-    speaker_done(!stopped(e));
+    speaker_done();
 }
 
 // One piece of text: the speech server's POST /api/voice (text in, WAV out, as
@@ -301,7 +301,7 @@ static std::string fetch_and_play(const std::string& text, uint32_t e, bool& aga
         left -= std::min<uint32_t>(left, (uint32_t)at);
         if (!err.empty() || left < frame) break;
     }
-    if (open) speaker_done(!stopped(e));
+    if (open) speaker_done();
     http.end();
     return err;
 }
@@ -457,6 +457,8 @@ void reload() { hush(); }
 void fill(JsonObject o) {
     o["volume"] = (int)volume_;
     o["gain"] = (int)gain_;
+    o["mic_opens"] = audio::mic_opens();
+    o["spk_opens"] = audio::spk_opens();
     if (slot_ >= 0) o["mic_slot"] = (int)slot_;
     xSemaphoreTake(mu, portMAX_DELAY);
     if (!last_info.empty()) o["last"] = last_info;

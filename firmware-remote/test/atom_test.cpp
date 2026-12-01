@@ -9,6 +9,7 @@
 #include <string>
 #include <vector>
 #include "adpcm.h"
+#include "fade.h"
 #include "mic_dsp.h"
 #include "wav.h"
 
@@ -104,6 +105,32 @@ static void test_wav() {
     assert(total == accents.size());
 }
 
+static void test_fade() {
+    for (uint32_t rate : {8000u, 24000u, 48000u})
+        for (int16_t v : {(int16_t)32767, (int16_t)-32768, (int16_t)0}) {
+            Fade f(rate);
+            int prev = 0, step = 32768 / (int)f.length() + 2;       // no sample moves more than a slice of full scale
+            for (size_t i = 0; i < f.length() + 50; i++) {
+                int x = f.in(v);
+                assert(abs(x - prev) <= step);
+                prev = x;
+            }
+            assert(prev == v);
+            for (size_t i = 0; i < f.length(); i++) {
+                int x = f.out(i);
+                assert(abs(x - prev) <= step);
+                prev = x;
+            }
+            assert(prev == 0);
+        }
+    Fade cut(24000);                                                  // stopped while still fading in
+    int last = 0;
+    for (int i = 0; i < 100; i++) last = cut.in(20000);
+    assert(last < 20000 && abs(cut.out(0) - last) < 150 && cut.out(cut.length() - 1) == 0);
+    Fade none(24000);                                                 // opened and closed with nothing said
+    assert(none.out(0) == 0);
+}
+
 int main(int argc, char** argv) {
     if (argc > 1 && !strcmp(argv[1], "frames")) {
         std::vector<int16_t> pcm;
@@ -143,5 +170,6 @@ int main(int argc, char** argv) {
     mic::Cleaner d;
     assert(d.one(30000, 32) == 32767 && d.one(-30000, 32) == -32768);
     test_wav();
+    test_fade();
     puts("ok");
 }

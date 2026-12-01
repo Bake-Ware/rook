@@ -5,7 +5,7 @@
 
 ## Flash (a new board: this blanks its settings)
 
-    esptool.py --chip esp32 --port /dev/ttyUSB0 --baud 460800 write_flash \
+    esptool.py --chip esp32 --port /dev/ttyUSB0 --baud 115200 write_flash \
         --flash_mode dio --flash_freq 40m --flash_size 4MB 0x0 rook-atom-factory.bin
 
 Keeping its settings (NVS is 0x9000-0xdfff):
@@ -44,3 +44,12 @@ certificate is its own and not checked.
 Over serial at 115200, a line each: `status`, `tone`, `say`, `talk` (the
 button), `{"cmd":"set","volume":60,"gain":4}`, `{"cmd":"led","r":0,"g":0,"b":80}`,
 `reboot`, `unenroll`, `factory`.
+
+## A noise from the speaker when it should be silent
+
+At idle nothing uses I2S and the amplifier's three lines (BCLK 19, LRCK 33,
+data 22) are driven low. `{"cmd":"probe"}` over serial answers mic_opens,
+spk_opens (neither moves while it is idle), uptime_s and reset (a short
+uptime: it is restarting, and each restart pops). To find what a noise
+follows: `{"cmd":"probe","radio":false}` turns the radio off,
+`{"cmd":"probe","light":false}` the light, until a restart.

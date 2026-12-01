@@ -14,6 +14,7 @@
 #include <string>
 #include <vector>
 #include "atom_manifest.h"
+#include "audio.h"
 #include "diag.h"
 #include "led.h"
 #include "netplan.h"
@@ -24,7 +25,7 @@
 #include "settings.h"
 #include "voice.h"
 
-#define FW_VERSION "0.1.0"
+#define FW_VERSION "0.1.1"
 #ifndef BUILD_MONIKER
 #define BUILD_MONIKER "unknown"
 #endif
@@ -36,6 +37,7 @@ static rc::Worker worker;
 static bool worker_on = false;
 static volatile int wifi_reason = 0;
 static volatile bool wifi_hold = false;        // a serial scan has the radio
+static int power_step = 0;                     // netplan: transmit power, up a step after a round that failed
 static std::string chat_status;
 static SemaphoreHandle_t mu;
 
@@ -235,6 +237,21 @@ static void handle_line(const std::string& line) {
         cap_set(in.as<JsonObjectConst>(), out["levels"].to<JsonObject>(), err);
     } else if (cmd == "led") {
         cap_led(in.as<JsonObjectConst>(), out["led"].to<JsonObject>(), err);
+    } else if (cmd == "probe") {               // what makes a noise? radio and light off or on, until a restart
+        if (!in["radio"].isNull()) {
+            wifi_hold = !(in["radio"] | true);
+            if (wifi_hold) WiFi.mode(WIFI_OFF);
+            else WiFi.mode(WIFI_STA);
+        }
+        if (!in["light"].isNull()) {
+            if (in["light"] | true) led::release();
+            else led::hold(0, 0, 0, 0);
+        }
+        out["radio"] = WiFi.getMode() != WIFI_OFF;
+        out["mic_opens"] = audio::mic_opens();
+        out["spk_opens"] = audio::spk_opens();
+        out["uptime_s"] = (unsigned)(millis() / 1000);
+        out["reset"] = diag::reset_word();
     } else if (cmd == "ota.keep") {
         ota::confirm();
     } else if (cmd == "factory") {
@@ -289,6 +306,8 @@ static void rook_task(void*) {
 static bool wifi_join() {
     WiFi.disconnect();
     vTaskDelay(pdMS_TO_TICKS(200));
+    // Moderate power, as the other remotes: a full-power burst pulls on the supply the amplifier shares.
+    WiFi.setTxPower((wifi_power_t)netplan::POWER[power_step]);
     int n = WiFi.scanNetworks(false, true, false, 300);
     if (n < 0) return false;
     struct Cand { std::string ssid, pass; int ch, rssi; uint8_t bssid[6]; };
@@ -313,7 +332,8 @@ static bool wifi_join() {
             conf.sta.pmf_cfg.required = false;
             esp_wifi_set_config(WIFI_IF_STA, &conf);
         }
-        WiFi.setTxPower(c.rssi > -45 ? WIFI_POWER_8_5dBm : WIFI_POWER_19_5dBm);
+        WiFi.setTxPower(c.rssi > -45 ? WIFI_POWER_8_5dBm
+                                      : (wifi_power_t)netplan::POWER[netplan::join_step(power_step, c.rssi)]);
         esp_wifi_connect();
         for (int t = 0; t < 150 && WiFi.status() != WL_CONNECTED; t++) vTaskDelay(pdMS_TO_TICKS(100));
         if (WiFi.status() == WL_CONNECTED) return true;
@@ -332,7 +352,9 @@ static void wifi_task(void*) {
             fails = 0;
             next = 0;
         } else if (!wifi_hold && !settings::wifi().empty() && (next == 0 || (int32_t)(millis() - next) >= 0)) {
-            if (wifi_join()) {
+            bool joined = wifi_join();
+            power_step = netplan::power_step_after(power_step, joined);
+            if (joined) {
                 fails = 0;
                 next = 0;
             } else {
@@ -434,6 +456,7 @@ static void button_tick() {
 }
 
 void setup() {
+    audio::silence();                           // before anything draws current or makes noise
     Serial.setRxBufferSize(4096);               // the enrollment bundle arrives as one ~1 KB line
     Serial.begin(115200);
     mu = xSemaphoreCreateMutex();
