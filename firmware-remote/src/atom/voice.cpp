@@ -376,7 +376,6 @@ void begin(rc::Worker* w, void (*log)(const char*, ...)) {
     std::string v = settings::kv("vol"), g = settings::kv("gain");
     if (!v.empty()) volume_ = atoi(v.c_str());
     if (!g.empty()) gain_ = atoi(g.c_str());
-    audio::begin();
     xTaskCreatePinnedToCore(mic_task, "mic", 8192, nullptr, 4, &mic_h, 1);
     xTaskCreatePinnedToCore(say_task, "say", 12288, nullptr, 3, &say_h, 1);
 }

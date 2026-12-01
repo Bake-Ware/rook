@@ -50,6 +50,10 @@ inline int& host_held() {
 inline SemaphoreHandle_t xSemaphoreCreateMutex() { return new HostMutex(); }
 inline SemaphoreHandle_t xSemaphoreCreateRecursiveMutex() { return new HostMutex(); }
 inline int xSemaphoreTake(SemaphoreHandle_t m, uint32_t) {
+    if (!m) {                                 // FreeRTOS asserts here
+        fprintf(stderr, "assert failed: xQueueSemaphoreTake (( pxQueue ))\n");
+        abort();
+    }
     if (m && ((HostMutex*)m)->held++ == 0) host_held()++;
     return 1;
 }

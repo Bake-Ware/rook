@@ -25,7 +25,7 @@
 #include "settings.h"
 #include "voice.h"
 
-#define FW_VERSION "0.1.1"
+#define FW_VERSION "0.1.2"
 #ifndef BUILD_MONIKER
 #define BUILD_MONIKER "unknown"
 #endif
@@ -292,7 +292,7 @@ static void serial_tick() {
 static void rook_task(void*) {
     for (;;) {
         try {
-            if (WiFi.status() == WL_CONNECTED) worker.loop();
+            if (worker_on && WiFi.status() == WL_CONNECTED) worker.loop();
         } catch (...) {
             logf("rook: the band loop was interrupted by an error (heap %u)", (unsigned)ESP.getFreeHeap());
         }
@@ -456,7 +456,7 @@ static void button_tick() {
 }
 
 void setup() {
-    audio::silence();                           // before anything draws current or makes noise
+    audio::begin();                             // the lines low, and the lock made, before anything draws current or makes noise
     Serial.setRxBufferSize(4096);               // the enrollment bundle arrives as one ~1 KB line
     Serial.begin(115200);
     mu = xSemaphoreCreateMutex();

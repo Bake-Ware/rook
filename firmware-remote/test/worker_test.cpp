@@ -201,6 +201,19 @@ static std::string error_of(const std::string& reply) {
 
 int main() {
     make_keys();
+    {   // Not enrolled: begin never ran, and everything the firmware may still call does nothing.
+        // (The Atom, 2026-11-30: on Wi-Fi and not enrolled, loop() took a lock that was not there.)
+        rc::Worker idle;
+        JsonDocument p;
+        p["x"] = 1;
+        for (int i = 0; i < 3; i++) idle.loop();
+        bool sent = idle.emit("remote.button", p.as<JsonObjectConst>()) || idle.emit_now("remote.button", p.as<JsonObjectConst>());
+        if (sent || idle.slow_running() || idle.events_queued() || idle.hub_ok()) {
+            puts("FAIL: a worker that never began did something");
+            return 1;
+        }
+        puts("ok: a worker that never began is inert");
+    }
     rc::Worker w;
     rc::WorkerConfig c;
     c.worker_id = worker_id;

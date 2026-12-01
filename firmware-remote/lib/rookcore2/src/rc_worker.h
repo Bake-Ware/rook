@@ -43,6 +43,8 @@ public:
     // 1003 bytes (32,096 bytes); past that a message never arrives at all.
     static const size_t MAX_REQUEST = 16384;
 
+    // Until begin has returned true (a device not enrolled never calls it), loop,
+    // emit, emit_now and slow_running do nothing: there is no lock, no band.
     // manifest_json must outlive the worker (a constant): it is served from where it is.
     bool begin(const WorkerConfig& cfg, const char* manifest_json, const char* plugin);
     // max: blocking calls only; unset, a "timeout" (s) argument + 30 s, else 120 s.
@@ -123,6 +125,7 @@ private:
     uint8_t secret_[64], pub_[32];
     uint32_t next_hb_ = 0, last_announce_ = 0, calls_ = 0, events_sent_ = 0;
     bool announce_due_ = true, had_contact_ = false;
+    bool begun_ = false;                      // begin returned true
     std::deque<Event> outbox_;
     struct Live { Event e; uint32_t at; };
     std::deque<Live> live_;                   // under lock_

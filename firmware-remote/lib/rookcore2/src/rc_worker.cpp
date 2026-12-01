@@ -86,7 +86,8 @@ bool Worker::begin(const WorkerConfig& cfg, const char* manifest_json, const cha
     band_.log = [this](const char* m) { if (log) log(m); };
     band_.begin(cfg_.psk, cfg_.relay);
     gate.anchor.band = band_.band_hex();
-    return gate.anchor.set;
+    begun_ = gate.anchor.set;
+    return begun_;
 }
 
 void Worker::on(const char* cap, Handler h, bool blocking, MaxTime max) {
@@ -373,6 +374,7 @@ void Worker::unreadable(const uint8_t* data, size_t len, const char* why) {
 // Never throws to its caller (the app's loop): an allocation that fails
 // drops the event and counts it, like one that is too big.
 bool Worker::emit(const char* event, JsonObjectConst payload) {
+    if (!begun_) return false;
     try {
         return emit_one(event, payload);
     } catch (const std::bad_alloc&) {
@@ -442,6 +444,7 @@ bool Worker::make_event(const char* event, JsonObjectConst payload, Event& e) {
 }
 
 bool Worker::emit_now(const char* event, JsonObjectConst payload) {
+    if (!begun_) return false;
     try {
         Live l;
         l.at = millis();
@@ -816,6 +819,7 @@ bool Worker::start_slow_task() {
 }
 
 int Worker::slow_running() {
+    if (!begun_) return 0;
     int n = 0;
     xSemaphoreTake(lock_, portMAX_DELAY);
     for (auto* s : slow_) if (s) n++;
@@ -1005,6 +1009,7 @@ void Worker::handle_request(JsonObjectConst req) {
 // caught here (the batch waits, the announce goes next turn) rather than
 // leaving the task: the memory is checked first, so this is the last resort.
 void Worker::loop() {
+    if (!begun_) return;
     try {
         loop_once();
     } catch (const std::bad_alloc&) {

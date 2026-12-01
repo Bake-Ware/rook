@@ -27,19 +27,22 @@ static void quiet_pins() {
     }
 }
 
-void silence() {
+void begin() {
+    if (mu) return;
+    static StaticSemaphore_t room;            // no heap: it cannot fail
+    mu = xSemaphoreCreateMutexStatic(&room);
     for (int p : {DOUT, BCLK, WS, DIN}) esp_rom_gpio_pad_select_gpio(p);
     quiet_pins();
     gpio_set_direction((gpio_num_t)DIN, GPIO_MODE_INPUT);
 }
 
-void begin() { mu = xSemaphoreCreateMutex(); }
-
 uint32_t mic_opens() { return mic_opens_; }
 uint32_t spk_opens() { return spk_opens_; }
 
-bool lock(uint32_t ms) { return xSemaphoreTake(mu, pdMS_TO_TICKS(ms)) == pdTRUE; }
-void unlock() { xSemaphoreGive(mu); }
+bool lock(uint32_t ms) { return mu && xSemaphoreTake(mu, pdMS_TO_TICKS(ms)) == pdTRUE; }
+void unlock() {
+    if (mu) xSemaphoreGive(mu);
+}
 
 bool mic_open() {
     i2s_config_t c = {};
