@@ -57,7 +57,7 @@ caps:
     on: hub
     risk: admin
     scope: multi-machine
-    effects: [persists]
+    effects: []
     timeout: 5m
     args:
       version: { type: str, doc: "The version workers move to; blank: 0.5." }
