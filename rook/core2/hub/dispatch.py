@@ -763,8 +763,16 @@ def _call_facts(meta: dict, elevate: bool) -> dict:
             "effects": list(meta.get("effects") or ())}
 
 
+# Workers installed before the effect list was trimmed still declare this on their own
+# builtins (worker.update, core.trust.set, core.plugin.install, core.plugin.rollback).
+# It holds nothing, as on the workers that run this core, where those caps declare no
+# effects; without this the update that brings them this core waits for a person on
+# every worker.
+OLD_FLAGS = ("persists",)
+
+
 def _hold_effects(meta: dict) -> list:
-    effects = list(meta.get("effects") or ())
+    effects = [e for e in meta.get("effects") or () if e not in OLD_FLAGS]
     return effects + ["destructive"] if set(effects) - set(rights.EFFECTS) else effects
 
 
