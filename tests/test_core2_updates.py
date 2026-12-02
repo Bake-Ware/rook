@@ -339,6 +339,9 @@ class FakeHub:
         self.calls: list = []
         self.cores = {n: {"running": None, "trial": None, "failed": None} for n in workers}
 
+    def worker_key(self, wid):
+        return f"ed25519:{wid}"
+
     async def note_change(self, who, record):
         if "change" not in self.plugins.plugins:
             return None
