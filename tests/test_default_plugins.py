@@ -97,10 +97,16 @@ class Rig:
 def test_a_new_hub_has_the_default_plugins_and_a_restart_keeps_them(tmp_path):
     hub = Hub(tmp_path / "hub")
     listed = hub.plugins.list()
-    assert [p["name"] for p in listed] == ["access-android", "agents", "agents-claude-code", "app-android", "battery", "calendar", "call", "clipboard-android", "clock", "contact", "file", "hid-android", "location", "media-android", "net", "notification-android", "phone", "screen-android", "shell", "sms", "sound-android", "speech", "ui-android", "worker"]
+    assert [p["name"] for p in listed] == ["access-android", "agents", "agents-claude-code", "app-android", "appliance", "battery", "calendar", "call", "clipboard-android", "clock", "contact", "file", "hid-android", "location", "media-android", "net", "notification-android", "phone", "screen-android", "shell", "sms", "sound-android", "speech", "tv", "tv-roku", "ui-android", "worker"]
     agents = listed[1]
     speech = next(p for p in listed if p["name"] == "speech")
-    assert all(p["worker"] and p["caps"] == [] and not p["site"] for p in listed if p not in (agents, speech))   # worker parts only
+    tvs = {p["name"]: p for p in listed if p["name"] in ("appliance", "tv", "tv-roku")}
+    assert all(p["worker"] and p["caps"] == [] and not p["site"] for p in listed
+               if p not in (agents, speech, *tvs.values()))                       # worker parts only
+    assert tvs["appliance"]["worker"] and "appliance.add" in tvs["appliance"]["caps"]   # but appliance: the registry (T1)
+    assert tvs["tv"]["worker"] and tvs["tv"]["drivers"] == ["tv"]                       # tv: a driver and tv.drive (T1)
+    assert not tvs["tv-roku"]["worker"] and tvs["tv-roku"]["drivers"] == ["tv-roku"]    # tv-roku: a driver alone (T1)
+    assert not any(p["site"] for p in tvs.values())                                     # no page: 0.5 had none (T1)
     assert not speech["worker"] and "voice.stt" in speech["caps"] and speech["site"]  # but speech: the hub's and the site's (V1)
     assert not agents["worker"] and "agent.chat.send" in agents["caps"]               # but agents: the hub's (HA2)
     assert agents["site"]                                                             # and its site part, the dock (HA1)
@@ -109,7 +115,7 @@ def test_a_new_hub_has_the_default_plugins_and_a_restart_keeps_them(tmp_path):
 
     again = Hub(tmp_path / "hub")                       # present: loaded as installed, nothing reinstalled
     assert {p["name"]: p["guid"] for p in again.plugins.list()} == first
-    assert len(list((tmp_path / "hub" / "plugins").iterdir())) == 24
+    assert len(list((tmp_path / "hub" / "plugins").iterdir())) == 27
     again.close()
 
 
@@ -122,15 +128,15 @@ def test_a_plugin_a_person_installed_in_a_defaults_place_is_kept(tmp_path):
     hub.close()
     again = Hub(tmp_path / "hub")
     assert {p["name"]: p["version"] for p in again.plugins.list()} == {"access-android": "0.1.0", "agents": "0.6.3", "agents-claude-code": "0.4.0",
-                                                                     "app-android": "0.2.1", "battery": "0.2.0",
+                                                                     "app-android": "0.2.1", "appliance": "0.1.0", "battery": "0.2.0",
                                                                      "calendar": "0.1.1", "call": "0.1.1",
                                                                      "clipboard-android": "0.1.0", "clock": "0.1.0",
                                                                      "contact": "0.1.1", "file": "0.2.1", "hid-android": "0.1.0",
                                                                      "location": "0.1.0",
                                                                      "media-android": "0.1.0", "net": "0.1.0", "notification-android": "0.2.0",
                                                                      "phone": "0.2.0", "screen-android": "0.1.0", "shell": "9.0.0", "sms": "0.1.2",
-                                                                     "sound-android": "0.1.0", "speech": "0.2.0", "ui-android": "0.1.0",
-                                                                     "worker": "0.1.0"}
+                                                                     "sound-android": "0.1.0", "speech": "0.2.0", "tv": "0.1.0", "tv-roku": "0.1.0",
+                                                                     "ui-android": "0.1.0", "worker": "0.1.0"}
     again.close()
 
 
@@ -139,7 +145,7 @@ def test_a_data_directory_made_before_the_default_plugins_gets_them_on_its_next_
     (tmp_path / "hub").mkdir()
     sqlite3.connect(tmp_path / "hub" / "hub.db").close()
     hub = Hub(tmp_path / "hub")
-    assert [p["name"] for p in hub.plugins.list()] == ["access-android", "agents", "agents-claude-code", "app-android", "battery", "calendar", "call", "clipboard-android", "clock", "contact", "file", "hid-android", "location", "media-android", "net", "notification-android", "phone", "screen-android", "shell", "sms", "sound-android", "speech", "ui-android", "worker"]
+    assert [p["name"] for p in hub.plugins.list()] == ["access-android", "agents", "agents-claude-code", "app-android", "appliance", "battery", "calendar", "call", "clipboard-android", "clock", "contact", "file", "hid-android", "location", "media-android", "net", "notification-android", "phone", "screen-android", "shell", "sms", "sound-android", "speech", "tv", "tv-roku", "ui-android", "worker"]
     hub.close()
 
 
@@ -202,7 +208,7 @@ async def serves(tmp_path):
                 assert record[cap_name]["description"] == cap.description
                 assert record[cap_name]["schema"] == cap.schema
                 assert record[cap_name]["returns"] == ("stream" if cap.opens_stream else "result")
-        assert {p["name"] for p in rig.hub.get_worker(rig.guid)["plugins"]} == {"access-android", "agents-claude-code", "app-android", "battery", "calendar", "call", "clipboard-android", "clock", "contact", "file", "hid-android", "location", "media-android", "net", "notification-android", "phone", "screen-android", "shell", "sms", "sound-android", "ui-android", "worker"}
+        assert {p["name"] for p in rig.hub.get_worker(rig.guid)["plugins"]} == {"access-android", "agents-claude-code", "app-android", "appliance", "battery", "calendar", "call", "clipboard-android", "clock", "contact", "file", "hid-android", "location", "media-android", "net", "notification-android", "phone", "screen-android", "shell", "sms", "sound-android", "tv", "ui-android", "worker"}
 
         # shell.exec: argv with no shell; cmd in sh, with a pipe; the code; stdin; env; cwd.
         assert await rig.ok("shell.exec", argv=["echo", "a b", "$HOME"]) == \
@@ -437,13 +443,13 @@ async def older_core(tmp_path, monkeypatch):
         made = [r for r in after["records"] if r[3] == "agent"]          # the house agent, made at that start (HA2)
         assert len(made) == 1 and dict(after, records=[r for r in after["records"] if r[3] != "agent"]) == before
         rows = plugin_rows(data)
-        assert len(list((data / "plugins").iterdir())) == 24   # one copy per plugin: shell 0.1.0's is gone
+        assert len(list((data / "plugins").iterdir())) == 27   # one copy per plugin: shell 0.1.0's is gone
 
         # A second start with nothing new changes nothing.
         hub = Hub(data, vault_key_file=key)
         hub.close()
         assert plugin_rows(data) == rows and kept(data) == after
-        assert len(list((data / "plugins").iterdir())) == 24
+        assert len(list((data / "plugins").iterdir())) == 27
     finally:
         worker.stop()
         await asyncio.wait_for(asyncio.gather(task, return_exceptions=True), 30)
@@ -483,6 +489,7 @@ RECORDED = {
     "app-android": {"0.1.0": "186e318f162c98e13f358d4f3bd568c0de8923038b93a987967d3e47e16be06c",   # the phone's apps (AP2)
                     "0.2.0": "0a908a78c34f3fcf29e22e7af0b664e1482dd88ca3b53dbe6d22fdc4d1e2b0c0",   # screen: true reads the screen (AP5)
                     "0.2.1": "07e43ed16a9d61ec5370afa8ed7487b7536219f5bfb18fc43f35ab7e66823cfc"},   # every app, and why one cannot open, before the first unlock (AP8)
+    "appliance": {"0.1.0": "b5f2b25f6fcb8a9e89e04b1b472fae9b182ac81d699444369f99b51fff782170"},   # the appliance registry: add, list, remove, discover (T1)
     "battery": {"0.1.0": "eb0cab1ebe8c526ac06b274905516c07cff649a18cf65c61f7708e31641cdd5a",
                 "0.2.0": "51134f64c5cc2d0ec08126c0ca81b967deb2010763506f930c791f8c5e0f8a53"},   # the phone's battery (AP2)
     "calendar": {"0.1.0": "8ed79a12329783b54e293365758b4e20bd4f652b6a5fd964d0d69b4ea27aebe5",   # AP3
@@ -517,6 +524,8 @@ RECORDED = {
     "sound-android": {"0.1.0": "bd87cf134638d18ae8e91520805709e32ad19fbdd4aa43cd15439d6c962d88e3"},   # AP2
     "speech": {"0.1.0": "d6d51352d71f1a7cd7205f7e78796b796fc028d26cfff11417343a1303b2aa0b",   # voice: stt, tts, voices, the dock's mic (V1)
                "0.2.0": "6ed698387ebe1ee9dc417813b3b7b6bee814ea24c5c54eba817fc9b88492a5ff"},   # the mic is a toggle: tap to start, tap to send (V2)
+    "tv": {"0.1.0": "789d7de1e5fb97b718d3c5d8b2d80201ccafb7029e2082cef054412e9b995537"},   # LG webOS TVs as appliances: 0.5's tv driver and its worker part tv.drive (T1)
+    "tv-roku": {"0.1.0": "563bcb4e968a29da5c54679d8406dd6ed1eba4d79a5adb7f310040c9ca29b78a"},   # Roku players and TVs as appliances, over ECP by net.http (T1)
     "ui-android": {"0.1.0": "08679bb6e1d711a96d0899a8879f850f9b8d4518067eadfaf080c91342152d9e"},   # the screen by its labels (AP5)
     "worker": {"0.1.0": "451d156a0e1d8df3db76493f3626f89bba69e4cff287ccab8ad84abac1444dc0"},
 }
@@ -669,11 +678,12 @@ async def before_brief_54(tmp_path, monkeypatch):
     host, port = await hub.serve("127.0.0.1", 0)
     alice = hub.auth.create_user("Alice", "a password")["guid"]
     assert {p["name"]: p["version"] for p in hub.plugins.list()} == {
-        "access-android": "0.1.0", "agents": "0.6.3", "agents-claude-code": "0.4.0", "app-android": "0.2.1", "battery": "0.2.0",
-        "calendar": "0.1.1", "call": "0.1.1", "clipboard-android": "0.1.0", "clock": "0.1.0", "contact": "0.1.1",
+        "access-android": "0.1.0", "agents": "0.6.3", "agents-claude-code": "0.4.0", "app-android": "0.2.1", "appliance": "0.1.0",
+        "battery": "0.2.0", "calendar": "0.1.1", "call": "0.1.1", "clipboard-android": "0.1.0", "clock": "0.1.0", "contact": "0.1.1",
         "file": "0.1.0", "hid-android": "0.1.0", "location": "0.1.0", "media-android": "0.1.0", "net": "0.1.0",
         "notification-android": "0.2.0", "phone": "0.2.0", "screen-android": "0.1.0", "shell": "0.2.0", "sms": "0.1.2",
-        "sound-android": "0.1.0", "speech": "0.2.0", "ui-android": "0.1.0", "worker": "0.1.0"}
+        "sound-android": "0.1.0", "speech": "0.2.0", "tv": "0.1.0", "tv-roku": "0.1.0", "ui-android": "0.1.0",
+        "worker": "0.1.0"}
     worker = Worker(tmp_path / "box", f"http://{host}:{port}", name="box", macs=[], knock_every=0.02)
     task = asyncio.create_task(worker.run())
     try:
