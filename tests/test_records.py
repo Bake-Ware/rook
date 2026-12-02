@@ -36,6 +36,7 @@ def test_records(tmp_path):
         assert taken.value.message["code"] == "type_taken" and taken.value.message["next"]
         assert records.list_types(hub) == [{"type": "agent", "plugin": "agents"},           # the house agent (HA2)
                                            {"type": "agent-session", "plugin": "agents"},
+                                           {"type": "appliance", "plugin": "appliance"},      # the appliances (T1)
                                            {"type": "blob", "plugin": "core"}, {"type": "config", "plugin": "core"},
                                            {"type": "note", "plugin": "notes"}]
 
@@ -123,6 +124,7 @@ def test_records(tmp_path):
         assert [r["guid"] for r in records.unlinked_blobs(hub)] == [photo["guid"], manual["guid"]]
         assert records.list_types(hub) == [{"type": "agent", "plugin": "agents"},           # the house agent (HA2)
                                            {"type": "agent-session", "plugin": "agents"},
+                                           {"type": "appliance", "plugin": "appliance"},      # the appliances (T1)
                                            {"type": "blob", "plugin": "core"}, {"type": "config", "plugin": "core"},
                                            {"type": "note", "plugin": "notes"}]
     finally:

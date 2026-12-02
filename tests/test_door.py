@@ -110,8 +110,8 @@ async def scenario(tmp_path):
             moniker = approved["approved"]["moniker"]
             await eventually(lambda: first.identity)
             await eventually(lambda: hub.get_worker(moniker)["online"])
-            ALL = ["agents-claude-code.turn", "battery.status", "demo.echo", "file.list", "file.read", "file.search", "file.stat", "file.write",
-                   "net.http", "net.tcp", "net.udp", "shell.env", "shell.exec", "shell.open", "shell.which", "worker.ping"]
+            ALL = ["agents-claude-code.turn", "appliance.discover", "battery.status", "demo.echo", "file.list", "file.read", "file.search", "file.stat", "file.write",
+                   "net.http", "net.tcp", "net.udp", "shell.env", "shell.exec", "shell.open", "shell.which", "tv.drive", "worker.ping"]
             await eventually(lambda: [c["name"] for c in hub.get_worker(moniker)["caps"]] == ALL)   # PL7
             failed, listing = await tool(session, "workers")
             [w] = listing["workers"]
@@ -136,6 +136,7 @@ async def scenario(tmp_path):
                 "agent.chat.read", "agent.chat.send", "agent.dream", "agent.list", "agent.look",   # the agents plugin (HA2;
                 "agent.memory.misses", "agent.memory.pin", "agent.memory.search", "agent.memory.show",  # look and setup:
                 "agent.memory.unpin", "agent.setup", "agent.site", "agent.skill",                  # HA3; memory: MEM5)
+                "appliance.add", "appliance.list", "appliance.remove",                             # the appliance plugin (T1)
                 "speech.status", "speech.voices", "voice.stt", "voice.tts"]                        # the speech plugin (V1)
             failed, matched = await tool(session, "caps", match="join")
             assert [(g["worker"], [c["name"] for c in g["caps"]]) for g in matched["caps"]] == [

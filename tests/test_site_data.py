@@ -205,6 +205,7 @@ async def scenario(tmp_path):
             status, reply = await ask(client, "GET", base + "/api/record-types")
             assert reply["types"] == [{"type": "agent", "plugin": "agents", "count": 1},      # the house agent (HA2)
                                       {"type": "agent-session", "plugin": "agents", "count": 0},
+                                      {"type": "appliance", "plugin": "appliance", "count": 0},   # T1
                                       {"type": "blob", "plugin": "core", "count": 2},
                                       {"type": "config", "plugin": "core", "count": 2},   # desk's and nas's (CF1)
                                       {"type": "note", "plugin": "notes", "count": 2}]
