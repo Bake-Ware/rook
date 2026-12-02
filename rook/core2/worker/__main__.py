@@ -137,8 +137,16 @@ def main(argv=None) -> int:
         boot.select(cfg.data)             # may exec into another core and not return
     except Exception as e:                # a broken core folder or state: run what is here, never not at all
         print(f"worker: core release not switched: {type(e).__name__}: {e}", file=sys.stderr)
+    switch = None
+    if sys.platform == "linux":
+        from .switch import Switch
+        switch = Switch(cfg.data, cfg.name)
+        try:
+            switch.resume()               # may exec into the other code line and not return
+        except Exception as e:
+            print(f"worker: not switched to {switch.current()}: {type(e).__name__}: {e}", file=sys.stderr)
     try:
-        asyncio.run(serve(Worker(cfg, config_path=Path(args.config).resolve())))
+        asyncio.run(serve(Worker(cfg, config_path=Path(args.config).resolve(), switch=switch)))
     except KeyboardInterrupt:
         pass
     except (OSError, ValueError, RuntimeError) as e:     # a bad anchor, an unwritable data folder

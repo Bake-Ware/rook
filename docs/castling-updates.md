@@ -168,6 +168,11 @@ nothing changes in how far it trusts the hub.
 The app runs this check in 0.5 mode as in 0.4 (`check_update` in
 `desktop/src-tauri/src/lib.rs`).
 
+## Moving to the other code line
+
+`update.want` and `GET /worker/version` move workers to the new code and back:
+docs/castling-switch-version.md.
+
 ## Not here (yet)
 
 - The hub updating itself from a release (0.4's `apply_hub`): its deploy does
