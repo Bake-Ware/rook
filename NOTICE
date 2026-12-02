@@ -56,3 +56,25 @@ ZXing Android Embedded 4.3.0 (com.journeyapps:zxing-android-embedded), Copyright
 ZXing core 3.4.1 (com.google.zxing:core), Copyright (C) ZXing authors
 Kotlin standard library 2.1.20 and kotlinx.coroutines 1.8.1, Copyright JetBrains s.r.o. and
   Kotlin Programming Language contributors
+
+The firmware (firmware/) bundles these libraries, compiled into every build of it. Each keeps
+its own licence; the licence text sits next to the files.
+
+Monocypher 4.0.2
+  firmware/rookcore/third_party/monocypher/ (monocypher.c, monocypher.h, monocypher-ed25519.c,
+  monocypher-ed25519.h)
+  Copyright (c) 2017-2023, Loup Vaillant; (c) 2017-2019, Michael Savage; (c) 2017-2023, Fabio Scotoni
+  BSD 2-Clause or CC0 1.0, at your choice: firmware/rookcore/third_party/monocypher/LICENCE.md
+  Source: the 4.0.2 release (github.com/LoupVaillant/Monocypher tag 4.0.2, src/ and
+  src/optional/), unmodified (monocypher.c sha256
+  02174117935699d418443c75a558a287deb06ef8cf7c1adced61d9047d2f323d)
+
+ArduinoJson 7.4.2
+  firmware/rookcore/third_party/arduinojson/ArduinoJson-v7.4.2.h
+  Copyright (c) 2014-2025, Benoit BLANCHON
+  MIT License: firmware/rookcore/third_party/arduinojson/LICENSE.txt
+  Source: the single-header release ArduinoJson-v7.4.2.h, unmodified
+  (sha256 a05ac98f4481d2398c103ca5ffcce8e2fcd7fa2fa1d8d9f38d5757454f448d97)
+
+The remote's build (firmware/remote) also links Adafruit SSD1306 and Adafruit GFX (BSD
+licence), fetched by PlatformIO at build time; neither is kept in this repository.

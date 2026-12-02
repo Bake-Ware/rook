@@ -1,0 +1,13 @@
+{
+  "name": "rookcore",
+  "version": "1.0.0",
+  "description": "A Rook Core worker for small devices: crypto, the Telesthete link, HTTP and WebSocket, the worker (firmware/README.md).",
+  "license": "Apache-2.0",
+  "frameworks": "*",
+  "platforms": "*",
+  "build": {
+    "srcDir": ".",
+    "includeDir": "src",
+    "srcFilter": ["+<src/*.cpp>", "+<third_party/monocypher/*.c>"]
+  }
+}
