@@ -96,7 +96,7 @@ Verdicts: **same**, **improved**, **missing** (0.5 does it and core cannot), **b
 | 39 | Read one worker's status | `worker.status` | Covered by `workers` (row 3) | improved | |
 | 40 | Read the worker's own log of calls | `worker.log` | No | not in plan | inventory CAP-13 |
 | 41 | Restart a worker | `worker.restart` | No | not in plan | inventory CAP-12 |
-| 42 | Update a worker | `worker.update`, rollouts | No | missing (U2 to U9; no brief this round) | |
+| 42 | Update a worker | `worker.update`, rollouts | Yes, Linux | the hub's `worker` setting; a worker moves itself to it (brief M2, docs/switchover.md). No signing, rollout or window yet (U3, U7, U9) | |
 | 43 | Install a plugin from a URL | n/a | `plugin.install url=…`: a zip or tar archive of the plugin's folder, downloaded with no time or size limit; the Settings page takes a URL too | improved (brief 61) | `test_install_a_plugin_from_a_url`: a tar.gz with a top folder and a zip with `plugin.json` at its top both install and serve their cap at once; a 404 and a page that is not an archive are refused with what to do |
 | 44 | Opt a worker out of plugins | n/a | `worker.plugins worker=… receive=false` | improved | Out: the caps list went empty; back in: all 7 caps returned within 1 s |
 | 45 | Find a stream | `stream.list` (kind, open), `stream.get`, `stream.search` | `stream` actions `list` (open filter) and `search` (`query` in title, description, cap, worker or opener, any case; `worker`, `open`) | same (brief 61) | `test_stream_search` |
@@ -159,7 +159,7 @@ One line each: what 0.5 does, then what core does.
 - Built by brief 59, kept here as found: terminal and process exit code (row 15); signals to a pipe stream (row 14); stop a running call or job (row 28, Found waits 1); run a job now (row 27); change a job (row 29).
 - Closed by brief 60: the webhook token is minted (row 30), agents mint, list and revoke tokens (row 32), the start command joins with a join token (row 33), and `users.list` lists users over the door (row 50).
 - Built by brief 61: replace and delete a secret (row 56), stream search (row 45), hub settings as an agent (row 48), backups as an agent (row 53), plugin from a URL (row 43), the heartbeat interval (row 59).
-- Worker update: 0.5 `worker.update`; core none. Bake has updates on hold (RULES.md, 19 November), so it is not built (row 42).
+- Worker update: 0.5 `worker.update`; core had none while Bake had updates on hold (RULES.md, 19 November). Since 30 November a Linux worker moves itself to the version its hub wants (row 42, brief M2).
 - New default plugins never reach an existing hub: `install_defaults` runs only when a data directory is new (`hub/rook_hub/__init__.py:216`, `hub/rook_hub/plugins.py:266`). A hub made before brief 41 keeps only `net` and `shell` after it upgrades: the beta's `plugin.list` shows only those two after the redeploy, and a local data directory made on 7b0d7608 and opened on aaab7fcc lists `net` and `shell`. So the file, env and health caps (rows 36 to 38) are not on the beta. 0.5 had no such case: its worker caps came from manifests it shipped. Getting them there means a `plugin.install` of each folder on the beta's disk, which is not this brief's to do.
 - Next steps on `cap_failed` (rows 11, 38): fixed by pull request 433 (the next step points at the reason, or at another worker) and brief 54 (a big result is pieces, not refused); checked again in brief 61.
 - The beta's Cloudflare refuses Python's default User-Agent with error 1010 (see The beta run); a deployment matter, not core.

@@ -14,7 +14,7 @@ from aiohttp import web
 
 from rook_protocol import ProtocolError, decode, encode
 
-from . import door, events, link, site
+from . import door, events, link, site, updates
 from .errors import error
 
 
@@ -52,7 +52,7 @@ class Turns:
 
 # Paths whose answers are data, not the site's files: never kept by a browser or a proxy (brief 66).
 # /band is the workers' carrier (a WebSocket), not a file of the site either.
-API_PATHS = ("/api/", "/mcp", "/knock", "/link", "/webhook", "/band")
+API_PATHS = ("/api/", "/mcp", "/knock", "/link", "/webhook", "/band", "/worker/")
 # The phone app's page and APK (brief AP6): the APK is stamped per request with the address it was asked
 # at, and Cloudflare keeps .apk files by their extension, so neither is kept anywhere.
 PHONE_APP = ("/app", "/app/rook.apk")
@@ -118,6 +118,7 @@ def app(hub):
     application.on_response_prepare.append(cache_header)
     application.router.add_post("/knock", knock)
     link.add_routes(application, hub)
+    updates.add_routes(application, hub)
     door.add_routes(application, hub)
     events.add_routes(application, hub)
     site.add_routes(application, hub)

@@ -1,0 +1,42 @@
+#!/bin/sh
+# Make this build ready to start: Python 3.12 and the worker's packages, all under the versions folder
+# (brief M2). Run by the worker that will hand over to it, which keeps working meanwhile. Safe to run again.
+set -eu
+here=$(cd "$(dirname "$0")" && pwd)
+tools=$ROOK_VERSIONS/.tools UV_VERSION=0.12.24
+case $(uname -m) in
+    x86_64|amd64) triple=x86_64-unknown-linux-gnu ;;
+    aarch64|arm64) triple=aarch64-unknown-linux-gnu ;;
+    *) echo "this build of the worker covers x86_64 and aarch64; this machine is $(uname -m)" >&2; exit 1 ;;
+esac
+if ldd --version 2>&1 | grep -qi musl; then echo "this build of the worker needs a glibc Linux; this one uses musl" >&2; exit 1; fi
+mkdir -p "$tools"
+uv=$tools/uv
+if ! "$uv" --version 2>/dev/null | grep -q "^uv $UV_VERSION\b"; then
+    if uv --version 2>/dev/null | grep -q "^uv $UV_VERSION\b"; then
+        cp "$(command -v uv)" "$uv.new"
+    else
+        url=https://github.com/astral-sh/uv/releases/download/$UV_VERSION/uv-$triple.tar.gz
+        if command -v curl >/dev/null; then curl -fsSL -o "$tools/uv.tar.gz" "$url"
+        elif command -v wget >/dev/null; then wget -q -O "$tools/uv.tar.gz" "$url"
+        else python3 -c 'import sys, urllib.request; open(sys.argv[2], "wb").write(urllib.request.urlopen(sys.argv[1]).read())' "$url" "$tools/uv.tar.gz"
+        fi
+        tar -xzf "$tools/uv.tar.gz" -C "$tools" --strip-components=1 "uv-$triple/uv"
+        mv "$uv" "$uv.new"
+        rm -f "$tools/uv.tar.gz"
+    fi
+    mv "$uv.new" "$uv"
+fi
+export UV_PYTHON_INSTALL_DIR="$tools/python" UV_CACHE_DIR="$tools/cache" UV_PYTHON_PREFERENCE=only-managed
+export UV_NO_CONFIG=1 UV_LINK_MODE=copy UV_NO_PROGRESS=1
+unset PYTHONPATH PYTHONHOME VIRTUAL_ENV
+if ! "$here/venv/bin/python" -c 'import sys; sys.exit(sys.version_info[:2] != (3, 12))' 2>/dev/null; then
+    rm -rf "$here/venv"
+    "$uv" venv -q --python 3.12 "$here/venv"
+fi
+# The worker's lines of requirements.txt; Telesthete as GitHub's archive of its pinned commit, so no git is needed.
+sed -n -E -e '/^(PyNaCl|websockets)[<>=!~ ]/Ip' \
+    -e 's#^telesthete @ git\+https://github\.com/([^/]+)/([^@]+)\.git@([0-9a-fA-F]+).*#telesthete @ https://github.com/\1/\2/archive/\3.tar.gz#p' \
+    "$here/src/requirements.txt" > "$here/requirements-worker.txt"
+"$uv" pip install -q --python "$here/venv/bin/python" -r "$here/requirements-worker.txt"
+PYTHONPATH=$here/src/protocol/python:$here/src/core/python "$here/venv/bin/python" -c 'import rook_worker, rook_start'

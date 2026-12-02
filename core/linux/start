@@ -1,0 +1,14 @@
+#!/bin/sh
+# Start this build of the Rook worker in place of the one that was running (brief M2): same process, same
+# unit, and the same key, copied into this worker's state the first time. Nothing of ROOK_* goes further.
+here=$(cd "$(dirname "$0")" && pwd) || exit 1
+state=${ROOK_STATE:-$ROOK_VERSIONS/.state}
+mkdir -p "$state" && chmod 700 "$state" || exit 1
+if [ ! -s "$state/key" ]; then
+    (umask 077 && cp "$ROOK_KEY" "$state/key.new" && chmod 600 "$state/key.new" && mv "$state/key.new" "$state/key") || exit 1
+fi
+set -- "$ROOK_HUB_URL" --state "$state" --versions "$ROOK_VERSIONS" --name "$ROOK_NAME"
+unset ROOK_HUB_URL ROOK_KEY ROOK_NAME ROOK_VERSIONS ROOK_STATE PYTHONHOME VIRTUAL_ENV
+PYTHONPATH=$here/src/protocol/python:$here/src/core/python
+export PYTHONPATH
+exec "$here/venv/bin/python" -m rook_worker "$@"
