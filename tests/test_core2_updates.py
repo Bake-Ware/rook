@@ -338,6 +338,9 @@ class FakeHub:
         self.calls: list = []
         self.cores = {n: {"running": None, "trial": None, "failed": None} for n in workers}
 
+    def worker_key(self, wid):
+        return f"ed25519:{wid}"
+
     async def call_as(self, who, cap, args, target=None, **kw):
         self.calls.append((cap, target, who.person))
         if cap == "worker.update":

@@ -6,6 +6,7 @@ on the new core stops the rollout (and has already rolled itself back).
     update.rollout  {version?, source?, canary?, workers?, batch?, gate?}   returns once it started
     update.status   {}                            releases, the rollout, each worker's core
     update.history  {limit?}                      what happened, newest first
+    update.want     {version?, url?, sha256?, file?}   the code line workers move to (docs/castling-switch-version.md)
 
 ``update.rollout`` signs the release it needs (the code this hub runs, or a
 checkout on the hub machine) unless the hub already holds that version, so
@@ -28,6 +29,7 @@ import asyncio
 import json
 import logging
 import secrets
+import shutil
 import threading
 import time
 import urllib.request
@@ -38,6 +40,7 @@ from rook.kit.ctx import Caller as KitCaller, KitError
 from rook.core2 import release
 from rook.core2.builtin import UPDATE
 from rook.core2.transport.conn import BULK_MAX
+from rook.core2.worker.switch import VERSION as SWITCH_VERSION
 
 log = logging.getLogger("rook.hub.updates")
 
@@ -53,6 +56,7 @@ class Updates:
         self.hub = hub
         self.releases = Path(hub.data) / "releases"
         self.folder = Path(hub.data) / "updates"
+        self.artefact = self.folder / "worker.tar.gz"       # GET /worker/artefact
         self.task: asyncio.Task | None = None
         self.rollout_state: dict | None = self._read(self.folder / "rollout.json")
         if (self.rollout_state or {}).get("status") == "running":      # the hub stopped mid-rollout
@@ -182,6 +186,36 @@ class Updates:
             out.append(row)
         return out
 
+    # -- the version workers move to (docs/castling-switch-version.md) ---------------
+
+    def wanted(self) -> dict:
+        """``GET /worker/version``. Nothing set: this code line."""
+        return self._read(self.folder / "wanted.json") or {"version": SWITCH_VERSION, "url": "", "sha256": ""}
+
+    def announced(self) -> dict:
+        """The hub announce's field, only when a version was set."""
+        got = self._read(self.folder / "wanted.json")
+        return {"worker_version": got["version"]} if got else {}
+
+    async def want(self, ctx, version: str | None = None, url: str | None = None, sha256: str | None = None,
+                   file: str | None = None) -> dict:
+        """Set what ``GET /worker/version`` answers and tell the linked workers;
+        no version: 0.5 again. ``file`` is served as ``/worker/artefact``."""
+        self._owner(ctx)
+        if not version:
+            (self.folder / "wanted.json").unlink(missing_ok=True)
+        else:
+            if file:
+                self.folder.mkdir(parents=True, exist_ok=True, mode=0o700)
+                tmp = self.artefact.with_name("worker.tar.gz.tmp")
+                await asyncio.to_thread(shutil.copyfile, Path(file).expanduser(), tmp)
+                tmp.replace(self.artefact)
+                url, sha256 = "/worker/artefact", await asyncio.to_thread(release.sha256_file, self.artefact)
+            self._write(self.folder / "wanted.json", {"version": version, "url": url or "", "sha256": sha256 or ""})
+        self._history({"event": "wanted", **self.wanted(), "by": ctx.caller.person, "agent": ctx.caller.agent})
+        await self.hub._announce_hub()
+        return self.wanted()
+
     def _holds(self, version: str | None) -> bool:
         return bool(version) and any(m.get("version") == version for m in self._held())
 
@@ -240,7 +274,9 @@ class Updates:
         ro = self.rollout_state
         version = (ro or {}).get("version") or ""
         return {"releases": self._held(), "rollout": ro,
-                "workers": [{k: v for k, v in r.items() if k != "skip"} for r in self._workers(version)]}
+                "wanted": self.wanted(),
+                "workers": [{**{k: v for k, v in r.items() if k != "skip"}, "key": self.hub.worker_key(r["id"])}
+                            for r in self._workers(version)]}
 
     async def history(self, ctx, limit: int = 50) -> dict:
         lines = []
@@ -396,5 +432,5 @@ def install(hub) -> Updates:
     """Register the builtin ``update`` plugin on the hub node."""
     up = Updates(hub)
     hub.plugins.add_builtin(UPDATE, {"update.rollout": up.rollout, "update.status": up.status,
-                                       "update.history": up.history})
+                                       "update.history": up.history, "update.want": up.want})
     return up

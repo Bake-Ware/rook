@@ -2,7 +2,7 @@
 # Implemented by the hub (rook.core2.hub.updates).
 manifest: 1
 plugin: update
-version: 0.5.0
+version: 0.5.1
 title: Updates
 doc: Signed core releases rolled out to the band's workers.
 package: core
@@ -48,4 +48,20 @@ caps:
     idempotent: true
     args:
       limit: { type: int, default: 50, min: 1, max: 500 }
+    result: { type: map }
+  want:
+    doc: >-
+      The code line the band's workers move to by themselves: what GET /worker/version answers,
+      and the hub announce names. No version: 0.5, this line. Workers that hear another version
+      fetch it, stop and start it in their own place. Not a core release (update.rollout). Owners.
+    on: hub
+    risk: admin
+    scope: multi-machine
+    effects: []
+    timeout: 5m
+    args:
+      version: { type: str, doc: "The version workers move to; blank: 0.5." }
+      url: { type: str, doc: "Where the version's tar.gz is; may be relative to the hub's address." }
+      sha256: { type: str, doc: The tar.gz's SHA-256. }
+      file: { type: str, doc: "Instead of url and sha256: a tar.gz on the hub machine, served by this hub." }
     result: { type: map }

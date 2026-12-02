@@ -35,6 +35,7 @@ CAPS = {
                     "timeout": "1s"},
     "mail.send": {"risk": "write", "scope": "external", "effects": ["sends_as"]},
     "odd.thing": {"risk": "write", "scope": "local", "effects": ["teleports"]},
+    "old.update": {"risk": "admin", "scope": "self", "effects": ["persists"]},     # an older worker's worker.update
     "vault.show": {"risk": "read", "scope": "self", "effects": ["sensitive"],
                    "result": {"type": "map", "of": {"type": "secret"}}},
     "screen.grab": {"risk": "read", "scope": "local", "effects": ["sensitive"],
@@ -539,6 +540,11 @@ def test_hard_stops_hold(hub, cap, reason):
     assert released["decision"] == "released" and released["by"] == "person:bake"
     assert released["call"] == out["id"] and released["ok"] is True
     assert run(hub.release(out["hold"], "person:bake", present=True))["error"].startswith("unknown hold")
+
+
+def test_an_older_workers_persists_flag_holds_nothing(hub):
+    out, _ = call(hub, BAKE, "old.update")
+    assert out["ok"] and not out.get("held")
 
 
 def test_sensitive_without_a_secret_is_not_a_hard_stop(hub):
