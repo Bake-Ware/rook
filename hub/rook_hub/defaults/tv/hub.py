@@ -40,8 +40,8 @@ def _args(required=(), **properties):
     return {"type": "object", "additionalProperties": False, "required": list(required), "properties": properties}
 
 
-_WAIT = {"type": "integer", "minimum": 0, "description": "Seconds to wait for it to answer as on (default 20; "
-                                                         "0 only sends)."}
+_WAIT = {"type": "integer", "minimum": 0, "description": "Your bound, in seconds, on waiting for it to answer as "
+                                                         "on; not given: until it is on; 0 only sends."}
 
 CAPS = {
     "tv.status": ("Live state: {on, power, app, app_id, volume, muted, screen, sound_output, reachable, paired, "
@@ -79,15 +79,16 @@ CAPS = {
     "tv.screen.off": ("Turn just the screen off; sound keeps playing.", _NONE),
     "tv.power.off": ("Turn the TV off; already off is not an error (force changes nothing).",
                      _args(force={"type": "boolean"})),
-    "tv.power.on": ("Turn the TV on with Wake-on-LAN and wait up to wait seconds for it to answer, resending "
-                    "meanwhile; needs its MAC (mac, or learned by tv.status) and its Turn on via Wi-Fi setting.",
+    "tv.power.on": ("Turn the TV on with Wake-on-LAN and wait for it to answer, resending meanwhile: until it is "
+                    "on, or up to wait seconds when given; needs its MAC (mac, or learned by tv.status) and its Turn on via Wi-Fi setting.",
                     _args(wait=_WAIT)),
     "tv.power.toggle": ("A remote's power button: off when the TV answers as on, else on as tv.power.on does.",
                         _args(wait=_WAIT)),
     "tv.pair": ("Pair with the TV again: without key it shows an \"allow this device?\" prompt a person accepts with "
                 "the remote; with key, check a key paired elsewhere. The key goes to the vault.",
                 _args(key={"type": "string"}, timeout={"type": "integer", "minimum": 1,
-                                                       "description": "Seconds to wait for the prompt (default 60)."})),
+                                                       "description": "Your bound, in seconds, on waiting for the "
+                                                                      "prompt; not given: until the TV answers."})),
 }
 
 

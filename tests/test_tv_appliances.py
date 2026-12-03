@@ -169,6 +169,49 @@ def drive(tv, cap, args=None, *, key=KEY, mac=None, learned=None, up=True, timeo
     return got
 
 
+class Clock:
+    """A clock that a module's sleeps move on, so a wait far past any old default runs in no time."""
+
+    def __init__(self, real):
+        self.now, self.real = 0.0, real
+
+    def install(self, monkeypatch, module):
+        clock, real = self, self.real
+
+        class Time:
+            @staticmethod
+            def monotonic():
+                return clock.now
+
+        class Loop:
+            @staticmethod
+            def time():
+                return clock.now
+
+        class Shim:
+            def __getattr__(self, name):
+                return getattr(real, name)
+
+            @staticmethod
+            async def sleep(seconds):
+                clock.now += seconds
+                await real.sleep(0.001)
+
+            @staticmethod
+            def get_running_loop():
+                return Loop()
+        monkeypatch.setattr(module, "asyncio", Shim())
+        if hasattr(module, "time"):
+            monkeypatch.setattr(module, "time", Time())
+
+
+def later(seconds, change):
+    """Change a fake's state after a while, from a thread the test never waits for."""
+    timer = threading.Timer(seconds, change)
+    timer.daemon = True
+    timer.start()
+
+
 def sent(tv, uri):
     return [p for u, p in tv.seen if u == uri]
 
@@ -181,7 +224,7 @@ def tv():
 # -- pairing
 
 def test_pair_with_the_prompt(tv):
-    assert drive(tv, "tv.pair", {"timeout": 10}, key=None) == {"paired": True, "settings": {"client_key": "new-key"}}
+    assert drive(tv, "tv.pair", {}, key=None) == {"paired": True, "settings": {"client_key": "new-key"}}
 
 
 def test_pair_with_a_key_from_elsewhere(tv):
@@ -191,7 +234,42 @@ def test_pair_with_a_key_from_elsewhere(tv):
 def test_pair_refused(tv):
     tv.prompt = "deny"
     with pytest.raises(Error, match="pairing refused"):
-        drive(tv, "tv.pair", {"timeout": 10}, key=None)
+        drive(tv, "tv.pair", {}, key=None)
+
+
+def test_pair_without_a_timeout_waits_until_the_tv_answers_or_the_link_drops(tv):
+    """No timeout of ours: nobody at the TV, and the pairing still waits; it ends when the link does."""
+    tv.prompt = "ignore"
+
+    async def body():
+        server = await serve(tv.handler, "127.0.0.1", 0)
+        tv.port = server.sockets[0].getsockname()[1]
+        pairing = asyncio.create_task(TV.drive({"appliance": {"host": "127.0.0.1", "port": tv.port, "name": "den-tv"},
+                                                "cap": "tv.pair", "args": {}}))
+        try:
+            await asyncio.sleep(3)
+            assert not pairing.done()                   # still waiting for a person, after longer than a bound would be
+            for conn in list(server.connections):       # the TV goes away
+                await conn.close()
+            return await pairing
+        finally:
+            server.close()
+            await server.wait_closed()
+    got = asyncio.run(asyncio.wait_for(body(), 20))
+    assert got["failed"]["code"] == "device_unreachable", got
+
+
+def test_pair_given_no_timeout_puts_no_bound_on_the_prompt(tv, monkeypatch):
+    bounds = []
+    real = TV.Session.connect
+
+    async def spy(self, client_key, prompt=False, prompt_timeout=None):
+        bounds.append(prompt_timeout)
+        return await real(self, client_key, prompt, prompt_timeout)
+    monkeypatch.setattr(TV.Session, "connect", spy)
+    drive(tv, "tv.pair", {}, key=None)
+    drive(tv, "tv.pair", {"timeout": 7}, key=None)
+    assert bounds == [None, 7]
 
 
 def test_pair_nobody_answers_within_the_callers_timeout(tv):
@@ -454,8 +532,50 @@ def test_power_on(tv, wol):
     data, _ = sock.recvfrom(1024)
     assert data == b"\xff" * 6 + bytes.fromhex("aabbccddeeff") * 16
     tv.power = "Suspend"
-    with pytest.raises(Error, match="did not come on within 1 s"):
+    with pytest.raises(Error, match="did not come on within 1 s"):        # a wait the caller gave is theirs
         drive(tv, "tv.power.on", {"wait": 1}, mac="AA:BB:CC:DD:EE:FF")
+
+
+def test_power_on_without_a_wait_keeps_waking_until_the_tv_is_on(tv, wol, monkeypatch):
+    """No wait of ours: it keeps sending Wake-on-LAN and asking until the TV answers as on."""
+    sock, table = wol
+    monkeypatch.setattr(TV, "WAKE_EVERY", 0.2)
+    tv.power = "Suspend"
+    later(3, lambda: setattr(tv, "power", "Active"))
+    got = drive(tv, "tv.power.on", {}, mac="AA:BB:CC:DD:EE:FF")
+    assert got["ok"] and got["on"] is True and got["waited"] >= 2.5, got
+    packets = 0
+    sock.settimeout(0.2)
+    try:
+        while sock.recvfrom(1024):
+            packets += 1
+    except OSError:
+        pass
+    assert packets > 3                                                   # woken again and again meanwhile
+    tv.power = "Suspend"
+    later(2, lambda: setattr(tv, "power", "Active"))
+    got = drive(tv, "tv.power.toggle", {}, mac="AA:BB:CC:DD:EE:FF")     # the toggle's on is the same
+    assert got["on"] is True and got["waited"] >= 1.5, got
+
+
+def test_power_on_without_a_wait_outlasts_any_default(tv, wol, monkeypatch):
+    """A TV that takes 300 s (on a clock the waits move) is still waited for: no 20 s of ours."""
+    Clock(asyncio).install(monkeypatch, TV)
+    asks = []
+    answer = tv.answer
+
+    def slow(uri, payload):
+        if uri.removeprefix("ssap://") == TV.POWER_STATE:
+            asks.append(1)
+            if len(asks) > 150:                 # 150 asks, WAKE_EVERY (2 s) apart: 300 s
+                tv.power = "Active"
+        return answer(uri, payload)
+    tv.answer = slow
+    tv.power = "Suspend"
+    for cap in ("tv.power.on", "tv.power.toggle"):
+        tv.power, asks[:] = "Suspend", []
+        got = drive(tv, cap, {}, mac="AA:BB:CC:DD:EE:FF", timeout=120)
+        assert got["on"] is True and got["waited"] >= 290, (cap, got)
 
 
 def test_power_on_with_learned_macs_and_the_arp_table(tv, wol):
@@ -536,7 +656,10 @@ class FakeRoku(BaseHTTPRequestHandler):
         if s.refuse:
             return self.reply(403)
         if self.path == "/keypress/PowerOn":
-            s.power = "PowerOn"
+            if s.slow:                                  # it takes its time coming on
+                later(s.slow, lambda: setattr(s, "power", "PowerOn"))
+            else:
+                s.power = "PowerOn"
         if self.path == "/keypress/PowerOff":
             s.power = "Ready"
         if self.path == "/keypress/Play":
@@ -547,7 +670,7 @@ class FakeRoku(BaseHTTPRequestHandler):
 @pytest.fixture
 def roku():
     srv = ThreadingHTTPServer(("127.0.0.1", 0), FakeRoku)
-    srv.seen, srv.power, srv.player, srv.refuse = [], "PowerOn", "play", False
+    srv.seen, srv.power, srv.player, srv.refuse, srv.slow = [], "PowerOn", "play", False, 0
     threading.Thread(target=srv.serve_forever, kwargs={"poll_interval": 0.05}, daemon=True).start()
     yield srv
     srv.shutdown()
@@ -608,6 +731,34 @@ def test_roku_sound_media_power(roku):
     assert roku_cap(roku, "tv-roku.power.off") == {"ok": True} and roku.power == "Ready"
     assert roku_cap(roku, "tv-roku.power.off")["already_off"] is True
     assert roku_cap(roku, "tv-roku.power.on", wait=5)["on"] is True and roku.power == "PowerOn"
+
+
+def test_roku_power_on_without_a_wait_waits_until_it_is_on(roku):
+    """No wait of ours: a Roku slow to come on is waited for; a wait the caller gives is theirs."""
+    roku.power, roku.slow = "Ready", 3.0
+    got = roku_cap(roku, "tv-roku.power.on")
+    assert got["on"] is True and got["waited"] >= 2.5, got
+    roku.power, roku.slow = "Ready", 30.0
+    with pytest.raises(Error, match="did not come on within 1 s"):
+        roku_cap(roku, "tv-roku.power.on", wait=1)
+    assert roku_cap(roku, "tv-roku.power.on", wait=0) == {"ok": True}    # 0 only sends
+
+
+def test_roku_power_on_without_a_wait_outlasts_any_default(roku, monkeypatch):
+    """A Roku that takes 300 s (on a clock the waits move) is still waited for: no 15 s of ours."""
+    Clock(asyncio).install(monkeypatch, ROKU)
+    roku.power, roku.slow = "Ready", 30.0
+    polls = []
+    power = ROKU._power
+
+    async def counted(r):
+        polls.append(1)
+        if len(polls) > 300:                    # 300 asks, 1 s apart
+            roku.power = "PowerOn"
+        return await power(r)
+    monkeypatch.setattr(ROKU, "_power", counted)
+    got = roku_cap(roku, "tv-roku.power.on")
+    assert got["on"] is True and got["waited"] >= 290, got
 
 
 def test_roku_refusing_ecp_says_how_to_allow_it(roku):

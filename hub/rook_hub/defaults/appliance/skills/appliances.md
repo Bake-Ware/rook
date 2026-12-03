@@ -39,7 +39,8 @@ The `tv` and `roku` skills list each kind's caps in full.
    - `band`: that worker's band (the `workers` tool shows it). With it, any worker on the band can carry
      the appliance's calls; without it, only `worker` can, for good.
    - An LG TV pairs during `appliance.add`: **tell the person first** to look at the TV and accept the
-     "allow this device?" prompt with the TV's remote; `pair: {timeout: 120}` gives them longer. A key
+     "allow this device?" prompt with the TV's remote. It waits until they accept or refuse; `pair: {timeout: 120}`
+     is a bound of your own if you want one. A key
      paired elsewhere: keep it with `secret.create` and give `settings: {client_key: "<its vault name>"}`.
    - An LG TV's `settings.mac` (its Wi-Fi MAC, for Wake-on-LAN) is optional: `tv.status` learns it while
      the TV is on.

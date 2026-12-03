@@ -21,7 +21,9 @@ delegate), and the hub's `tv` driver sends each call to this cap through the dev
 error. A failed call (an exception) means this worker could not carry it, so the route may try another.
 
 Nothing of ours bounds a call (Bake, 17 November): no connect or request timeout, no size cap, no
-retry count. `wait` (tv.power.on, tv.power.toggle) and `timeout` (tv.pair) are the caller's.
+retry count, and no default wait. `wait` (tv.power.on, tv.power.toggle) and `timeout` (tv.pair) are the
+caller's own bound when given; not given, pairing waits until the TV answers or the link drops, and power on
+keeps waking and asking until the TV is on.
 The remote's pointer socket is kept open between presses, as 0.5 kept it, until the TV closes it.
 Standard library only."""
 
@@ -786,7 +788,9 @@ async def _on(tv):
         return (await c.request(POWER_STATE)).get("state") in ON_STATES
 
 
-async def power_on(tv, wait=20):
+async def power_on(tv, wait=None):
+    """Wake-on-LAN, then wait for the TV to answer as on, resending meanwhile: until it is on when
+    ``wait`` is None, up to ``wait`` seconds (the caller's) when given; 0 only sends."""
     try:
         if await _on(tv):
             return {"ok": True, "on": True, "already_on": True}
@@ -801,21 +805,25 @@ async def power_on(tv, wait=20):
                      code="no_mac")
     sent = await asyncio.to_thread(_send_wol, tv, macs)
     out = {"macs": macs, "sent_to": sent}
-    if not wait:
+    if wait == 0:
         return {"ok": bool(sent), **out}
     start = time.monotonic()
-    end = start + wait
-    while time.monotonic() < end:
+    end = None if wait is None else start + wait     # None: no end of ours
+
+    def going():
+        return end is None or time.monotonic() < end
+    while going():
         try:
-            if await asyncio.wait_for(_on(tv), max(0.1, end - time.monotonic())):
+            check = _on(tv)
+            if await (check if end is None else asyncio.wait_for(check, max(0.1, end - time.monotonic()))):
                 return {"ok": True, "on": True, "waited": round(time.monotonic() - start, 1), **out}
         except NotPaired:
             raise Failed(f"{tv.name} came on but is not paired: run tv.pair",
                          "Call tv.pair while someone is at the TV.", code="not_paired") from None
         except Exception:
             pass
-        await asyncio.sleep(min(WAKE_EVERY, max(0.0, end - time.monotonic())))
-        if time.monotonic() < end:
+        await asyncio.sleep(WAKE_EVERY if end is None else min(WAKE_EVERY, max(0.0, end - time.monotonic())))
+        if going():
             await asyncio.to_thread(_send_wol, tv, macs)
     raise Failed(f"{tv.name} did not come on within {wait} s (Wake-on-LAN sent to {', '.join(macs)}): "
                  "check the TV's Turn on via Wi-Fi (Mobile TV On) setting under Settings > General > "
@@ -823,7 +831,7 @@ async def power_on(tv, wait=20):
                  "Check that setting on the TV, or wait longer (wait).", code="not_on", retry=True)
 
 
-async def power_toggle(tv, wait=20):
+async def power_toggle(tv, wait=None):
     """One button for both: off when the TV answers as on, else on."""
     try:
         on = await _on(tv)
@@ -836,9 +844,9 @@ async def power_toggle(tv, wait=20):
     return await power_on(tv, wait)
 
 
-async def pair(tv, key=None, timeout=60):
-    """Without ``key`` the TV shows its prompt and this waits `timeout` seconds for a person to accept
-    it; with one, check a key paired elsewhere. Either way the result's ``settings.client_key`` is
+async def pair(tv, key=None, timeout=None):
+    """Without ``key`` the TV shows its prompt and this waits for a person to accept or refuse it: until
+    the TV answers or the link drops, or `timeout` seconds when the caller gives one; with one, check a key paired elsewhere. Either way the result's ``settings.client_key`` is
     what onboarding keeps in the vault as the appliance's client_key."""
     c = Session(tv)
     try:
@@ -877,9 +885,9 @@ OPS = {
     "tv.screen.on": lambda tv, a: screen_on(tv),
     "tv.screen.off": lambda tv, a: screen_off(tv),
     "tv.power.off": lambda tv, a: power_off(tv, a.get("force", False)),
-    "tv.power.on": lambda tv, a: power_on(tv, a.get("wait", 20)),
-    "tv.power.toggle": lambda tv, a: power_toggle(tv, a.get("wait", 20)),
-    "tv.pair": lambda tv, a: pair(tv, a.get("key"), a.get("timeout", 60)),
+    "tv.power.on": lambda tv, a: power_on(tv, a.get("wait")),
+    "tv.power.toggle": lambda tv, a: power_toggle(tv, a.get("wait")),
+    "tv.pair": lambda tv, a: pair(tv, a.get("key"), a.get("timeout")),
 }
 
 

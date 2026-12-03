@@ -18,7 +18,7 @@ HTTP on port 8060 with no pairing; a worker on its network sends each request.
 | `tv-roku.sound.set` | `step` (+3, -2) and/or `mute` (a toggle). No volume level over ECP. |
 | `tv-roku.media.play` / `pause` | Play or pause; nothing when it already is. |
 | `tv-roku.media.seek` | The remote's skip, by the sign of `by`. |
-| `tv-roku.power.on` | A Roku TV on, waiting up to `wait` s (15) to say so; it answers in standby only with Fast TV start on (Settings > System > Power). |
+| `tv-roku.power.on` | A Roku TV on, waiting until it says so, or up to `wait` s when you give one (`wait: 0` only sends); it answers in standby only with Fast TV start on (Settings > System > Power). |
 | `tv-roku.power.off` | A Roku TV to standby; already off is not an error. |
 
 The shared names `app.launch`, `hid.key`, `hid.type`, `sound.set`, `media.play`, `media.pause`,

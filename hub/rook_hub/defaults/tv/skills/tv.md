@@ -24,9 +24,9 @@ network. A TV that is off answers `tv.status` with `on: false`, never an error.
 | `tv.screen.capture` | What the TV shows, as a JPEG `{data, mime, name}`. Protected video may be black. |
 | `tv.screen.off` / `tv.screen.on` | Just the panel; sound keeps playing. |
 | `tv.power.off` | Off. Already off is not an error. |
-| `tv.power.on` | Wake-on-LAN, then waits up to `wait` s (20 when not given) for it to answer. Needs a MAC (the TV's `mac` setting, or learned by `tv.status` while it was on) and the TV's "Turn on via Wi-Fi" setting. |
+| `tv.power.on` | Wake-on-LAN, then waits for it to answer, waking it again meanwhile: until it is on, or up to `wait` s when you give one (`wait: 0` only sends). Needs a MAC (the TV's `mac` setting, or learned by `tv.status` while it was on) and the TV's "Turn on via Wi-Fi" setting. |
 | `tv.power.toggle` | A remote's power button: off when on, else on as `tv.power.on`. |
-| `tv.pair` | Pair again (a TV that forgot its key): someone accepts the prompt on the TV within `timeout` s (60). The key goes to the vault. |
+| `tv.pair` | Pair again (a TV that forgot its key): someone accepts the prompt on the TV; it waits until the TV answers (accepted or refused), or up to `timeout` s when you give one. The key goes to the vault. |
 
 The shared names `notification.post`, `app.launch`, `sound.set`, `media.play`, `media.pause`,
 `media.stop`, `media.seek`, `hid.key`, `hid.type`, `screen.on`, `screen.capture` and `power.off` reach

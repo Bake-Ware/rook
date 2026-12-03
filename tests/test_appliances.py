@@ -64,7 +64,7 @@ async def scenario(tmp_path):
     server = await serve(tv.handler, "127.0.0.1", 0)
     tv.port = server.sockets[0].getsockname()[1]
     roku = ThreadingHTTPServer(("127.0.0.1", 0), FakeRoku)
-    roku.seen, roku.power, roku.player, roku.refuse = [], "PowerOn", "play", False
+    roku.seen, roku.power, roku.player, roku.refuse, roku.slow = [], "PowerOn", "play", False, 0
     threading.Thread(target=roku.serve_forever, kwargs={"poll_interval": 0.05}, daemon=True).start()
     running = {}
 
@@ -104,7 +104,7 @@ async def scenario(tmp_path):
             # 1. Onboard the TV from X, on band Home: it pairs first (the fake TV's person accepts).
             failed, added = await call("hub", "appliance.add", "onboard the living room TV", name="living-room-tv",
                                        plugin="tv", worker=x["moniker"], band=home["moniker"], host="127.0.0.1",
-                                       port=tv.port, pair={"timeout": 10})
+                                       port=tv.port, pair={})
             assert not failed, added
             assert added["added"] is True and added["paired"] == {"paired": True}
             lr = added["appliance"]
@@ -152,7 +152,7 @@ async def scenario(tmp_path):
             tv.prompt = "deny"
             failed, refused = await call("hub", "appliance.add", "onboard the bedroom TV", name="bedroom-tv",
                                          plugin="tv", worker={"x": x, "y": y}[other]["moniker"],
-                                         band=home["moniker"], host="127.0.0.1", port=tv.port, pair={"timeout": 10})
+                                         band=home["moniker"], host="127.0.0.1", port=tv.port, pair={})
             assert failed and "Pairing bedroom-tv failed" in refused and "pairing refused" in refused
             failed, listed = await call("hub", "appliance.list", "list the appliances")
             assert [a["name"] for a in listed["appliances"]] == ["living-room-tv"] and len(await devices()) == 1
@@ -179,7 +179,7 @@ async def scenario(tmp_path):
 
             # 6. tv.pair on the TV: a new key, into the vault under the same name, never in the journal.
             tv.new_key = "lg-key-after-a-factory-reset"
-            failed, paired = await call(moniker, "tv.pair", "pair the TV again", timeout=10)
+            failed, paired = await call(moniker, "tv.pair", "pair the TV again")
             assert not failed and paired == {"paired": True, "secret": "appliance.living-room-tv.client_key"}
             assert not journal_holds("lg-key-after-a-factory-reset")
             tv.keys = {"lg-key-after-a-factory-reset"}               # the old key no longer works

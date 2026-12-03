@@ -245,7 +245,7 @@ async def power_off(r, args):
 
 
 async def power_on(r, args):
-    wait = args.get("wait", 15)
+    wait = args.get("wait")       # not given: no end of ours, until it is on; given: the caller's bound
     try:
         if await _power(r) in ON_MODES:
             return {"ok": True, "on": True, "already_on": True}
@@ -256,7 +256,7 @@ async def power_on(r, args):
     await _key(r, "PowerOn")
     loop = asyncio.get_running_loop()
     start = loop.time()
-    while loop.time() - start < wait:
+    while wait is None or loop.time() - start < wait:
         await asyncio.sleep(1.0)
         try:
             if await _power(r) in ON_MODES:
@@ -304,10 +304,11 @@ CAPS = {
     "tv-roku.media.seek": (seek, "The remote's skip: forward when by is blank or positive, back when negative (ECP "
                                  "has no position seek).",
                            _args(by={"type": "integer", "description": "Seconds; only the sign counts."})),
-    "tv-roku.power.on": (power_on, "Turn a Roku TV on and wait up to wait seconds for it to say so; it answers in "
-                                   "standby only with Fast TV start on.",
+    "tv-roku.power.on": (power_on, "Turn a Roku TV on and wait for it to say so: until it is on, or up to wait "
+                                   "seconds when given; it answers in standby only with Fast TV start on.",
                          _args(wait={"type": "integer", "minimum": 0,
-                                     "description": "Seconds to wait (default 15; 0 only sends)."})),
+                                     "description": "Your bound, in seconds; not given: until it is on; 0 only "
+                                                    "sends."})),
     "tv-roku.power.off": (power_off, "Turn a Roku TV off (to standby); already off is not an error (force changes "
                                      "nothing).", _args(force={"type": "boolean"})),
 }

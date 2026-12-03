@@ -489,7 +489,7 @@ RECORDED = {
     "app-android": {"0.1.0": "186e318f162c98e13f358d4f3bd568c0de8923038b93a987967d3e47e16be06c",   # the phone's apps (AP2)
                     "0.2.0": "0a908a78c34f3fcf29e22e7af0b664e1482dd88ca3b53dbe6d22fdc4d1e2b0c0",   # screen: true reads the screen (AP5)
                     "0.2.1": "07e43ed16a9d61ec5370afa8ed7487b7536219f5bfb18fc43f35ab7e66823cfc"},   # every app, and why one cannot open, before the first unlock (AP8)
-    "appliance": {"0.1.0": "b5f2b25f6fcb8a9e89e04b1b472fae9b182ac81d699444369f99b51fff782170"},   # the appliance registry: add, list, remove, discover (T1)
+    "appliance": {"0.1.0": "5efebf1cd08211d5009998a46d2437a607e5ec96c31303dcabfa344500811fe1"},   # the appliance registry: add, list, remove, discover (T1)
     "battery": {"0.1.0": "eb0cab1ebe8c526ac06b274905516c07cff649a18cf65c61f7708e31641cdd5a",
                 "0.2.0": "51134f64c5cc2d0ec08126c0ca81b967deb2010763506f930c791f8c5e0f8a53"},   # the phone's battery (AP2)
     "calendar": {"0.1.0": "8ed79a12329783b54e293365758b4e20bd4f652b6a5fd964d0d69b4ea27aebe5",   # AP3
@@ -524,8 +524,8 @@ RECORDED = {
     "sound-android": {"0.1.0": "bd87cf134638d18ae8e91520805709e32ad19fbdd4aa43cd15439d6c962d88e3"},   # AP2
     "speech": {"0.1.0": "d6d51352d71f1a7cd7205f7e78796b796fc028d26cfff11417343a1303b2aa0b",   # voice: stt, tts, voices, the dock's mic (V1)
                "0.2.0": "6ed698387ebe1ee9dc417813b3b7b6bee814ea24c5c54eba817fc9b88492a5ff"},   # the mic is a toggle: tap to start, tap to send (V2)
-    "tv": {"0.1.0": "789d7de1e5fb97b718d3c5d8b2d80201ccafb7029e2082cef054412e9b995537"},   # LG webOS TVs as appliances: 0.5's tv driver and its worker part tv.drive (T1)
-    "tv-roku": {"0.1.0": "563bcb4e968a29da5c54679d8406dd6ed1eba4d79a5adb7f310040c9ca29b78a"},   # Roku players and TVs as appliances, over ECP by net.http (T1)
+    "tv": {"0.1.0": "4a9ccc249e1f2bcd95bbf158a0c221b0e6d0fccaef438f6cd00cde71b02b6ef8"},   # LG webOS TVs as appliances: 0.5's tv driver and its worker part tv.drive (T1)
+    "tv-roku": {"0.1.0": "8e1e7a802f81dd1318602da0ee76e84fd92832c4710e51b87f12cc1f0a20b711"},   # Roku players and TVs as appliances, over ECP by net.http (T1)
     "ui-android": {"0.1.0": "08679bb6e1d711a96d0899a8879f850f9b8d4518067eadfaf080c91342152d9e"},   # the screen by its labels (AP5)
     "worker": {"0.1.0": "451d156a0e1d8df3db76493f3626f89bba69e4cff287ccab8ad84abac1444dc0"},
 }
