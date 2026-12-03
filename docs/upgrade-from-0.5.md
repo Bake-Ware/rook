@@ -257,3 +257,9 @@ Never touch `rook-core-worker`.
 machines have none there); GPU busy and VRAM only for NVIDIA (nvidia-smi), as AMD's come from Linux's
 /sys; signals are what Windows has: `KILL` ends the command and everything it started, `INT` is Ctrl-C (typed,
 on a terminal), `TERM`, `HUP` and `QUIT` are Ctrl-Break, which a program may handle or not.
+
+**PowerShell's own ways.** Windows PowerShell 5.1 can drop output it is still laying out as a table (and the
+errors after it) when the command ends with `exit`: end with `| Out-String` before `exit`, or leave `exit`
+out (the code is then 0, or 1 after an error). cmd.exe expands `%VAR%` when it reads the line, so a
+variable `set` on the same line is not seen there. A Python run by the command writes to a pipe in the
+machine's code page unless told otherwise (`-X utf8`, or `env: {"PYTHONUTF8": "1"}`).
