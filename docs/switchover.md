@@ -32,7 +32,12 @@ same act in both directions. How it works is in `core/python/rook_switch.py`; th
 ## The flip
 
 1. Start the sweep, on any machine: `python3 deploy/move/approve_moved.py https://<new hub> --workers workers.json --watch`.
-   It approves exactly the knocks whose key is in the file, and names the others.
+   It approves exactly the knocks whose key is in the file, and names the others. Every line starts with the UTC
+   time; it prints a line whenever the knocking or approved workers change, and a heartbeat line every minute. A
+   request the hub does not answer within 30 s, or that fails, is printed and tried again at the next look; while
+   watching nothing else stops it. So a log silent for more than a minute means the sweep is stuck: `kill -USR1
+   <pid>` prints where it is. (At the first flip test one request with no timeout never returned and the sweep was
+   silent for 20 minutes.)
 2. DNS, both names, together:
    - `castling.bakeforge.com` → the NEW hub (HTTPS).
    - `castling-relay.bakeforge.com` → an address where nothing answers as the relay. This is what makes the live link

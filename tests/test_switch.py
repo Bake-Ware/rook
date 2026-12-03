@@ -272,6 +272,77 @@ def test_a_key_put_there_before_its_first_knock_takes_the_knocks_link_key(tmp_pa
     hub.close()
 
 
+def test_a_watching_sweep_outlives_a_request_that_never_returns(tmp_path):
+    """Brief M4: at the first flip test the watching sweep sat in one request for 20 minutes and printed
+    nothing. Here the hub's first answer never comes and its second is a 500: the sweep says so, looks
+    again, approves both workers as they knock, and its log shows a line a beat while it waits."""
+    asyncio.run(stalled_sweep(tmp_path))
+
+
+async def stalled_sweep(tmp_path):
+    hub = Hub(tmp_path / "hub", clock=Clock())
+    host, port = await hub.serve("127.0.0.1", 0)
+    alice = hub.auth.create_user("Alice", "a password")
+    signing = {name: SigningKey.generate() for name in ("forge", "anvil", "stranger")}
+    keys = {name: s.verify_key.encode().hex() for name, s in signing.items()}
+
+    def knock(name):
+        hub.knock({"type": "knock", "protocol": 1, "name": name, "key": keys[name], "macs": [], "caps": [],
+                   **link_fields(signing[name])})
+    knock("forge")
+    knock("stranger")
+    (tmp_path / "workers.json").write_text(json.dumps(
+        [{"name": n, "key": "ed25519:" + base64.b64encode(bytes.fromhex(keys[n])).decode()} for n in ("forge", "anvil")]))
+    seen, never = [], asyncio.Event()
+
+    async def front(request):           # the hub, as reached through a path that fails twice
+        seen.append(request.path)
+        if len(seen) == 1:
+            await never.wait()          # no answer, ever
+        if len(seen) == 2:
+            return aiohttp.web.Response(status=500, text="the edge had a bad moment")
+        async with aiohttp.ClientSession() as session, session.post(
+                f"http://{host}:{port}{request.path}", data=await request.read(), headers=request.headers) as r:
+            return aiohttp.web.Response(body=await r.read(), status=r.status, content_type=r.content_type)
+    app = aiohttp.web.Application()
+    app.router.add_post("/mcp", front)
+    runner = aiohttp.web.AppRunner(app)
+    await runner.setup()
+    site = aiohttp.web.TCPSite(runner, "127.0.0.1", 0)
+    await site.start()
+    front_port = site._server.sockets[0].getsockname()[1]
+    process = await asyncio.create_subprocess_exec(
+        sys.executable, str(ROOT / "deploy" / "move" / "approve_moved.py"), f"http://127.0.0.1:{front_port}",
+        "--workers", str(tmp_path / "workers.json"), "--watch", "--every", "0.2", "--timeout", "1", "--beat", "1",
+        env=dict(os.environ, ROOK_TOKEN=hub.auth.mint("agent", user=alice["guid"])),
+        stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.STDOUT)
+    for _ in range(200):
+        if [w["name"] for w in hub.list_workers()] == ["forge"]:
+            break
+        await asyncio.sleep(0.05)
+    await asyncio.sleep(1.5)            # a beat with nothing new
+    knock("anvil")
+    out = (await asyncio.wait_for(process.communicate(), 60))[0].decode()
+    assert process.returncode == 0, out
+    lines = [line.split(" ", 1) for line in out.splitlines()]
+    assert all(len(t) == 9 and t.endswith("Z") for t, _ in lines), out
+    said = [text for _, text in lines]
+    events = [t for t in said if not t.startswith("watching: ")]
+    assert events[0].startswith("no good answer from the hub: TimeoutError: timed out; looking again"), out
+    assert events[1].startswith("no good answer from the hub: HTTPError: HTTP Error 500"), out
+    assert any(t.startswith("approved forge ") for t in said) and any(t.startswith("approved anvil ") for t in said)
+    assert "knocking: stranger (not in the file). approved: forge. not here yet: 1" in said, out
+    assert any(t.startswith("watching: 1 of the file's 2 approved by this sweep, last answer from the hub ")
+               for t in said), out
+    assert said[-1] == "2 approved now; not here yet: none"
+    assert sorted(w["name"] for w in hub.list_workers()) == ["anvil", "forge"]
+    assert [k["name"] for k in hub.list_pending()] == ["stranger"]
+    never.set()
+    await runner.cleanup()
+    await hub.stop_serving()
+    hub.close()
+
+
 def test_the_sweep_approves_the_live_hubs_workers_and_no_one_else(tmp_path):
     asyncio.run(sweep(tmp_path))
 
@@ -297,7 +368,7 @@ async def sweep(tmp_path):
     out = (await process.communicate())[0].decode()
     assert process.returncode == 0, out
     assert "approved forge" in out and f"left knocking: stranger {keys['stranger']}" in out
-    assert out.splitlines()[-1] == "1 approved now; not here yet: anvil"
+    assert out.splitlines()[-1].split(" ", 1)[1] == "1 approved now; not here yet: anvil"
     assert [w["name"] for w in hub.list_workers()] == ["forge"] and hub.list_workers()[0]["owner"] == alice["guid"]
     assert [k["name"] for k in hub.list_pending()] == ["stranger"]
     await hub.stop_serving()

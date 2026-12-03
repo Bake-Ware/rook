@@ -119,12 +119,17 @@ The same command with a newer `REF` and no `HUB`/`--code`. Through the **old** w
 Through the **new** worker itself, detach it, because the install stops the worker that runs it:
 
 ```
-systemd-run --collect --unit rook-core-update sh -c 'curl -fsSL URL | bash -s -- --ref REF'          # root
-systemd-run --user --collect --unit rook-core-update sh -c 'curl -fsSL URL | bash -s -- --ref REF'   # user
-setsid nohup sh -c 'curl -fsSL URL | bash -s -- --ref REF' >/tmp/rook-core-update.log 2>&1 </dev/null &   # no systemd
+systemd-run --collect --unit rook-core-update -p StandardOutput=append:/tmp/rook-core-update.log \
+    -p StandardError=append:/tmp/rook-core-update.log sh -c 'curl -fsSL URL | bash -s -- --ref REF'          # root
+systemd-run --user --collect --unit rook-core-update -p StandardOutput=append:/tmp/rook-core-update.log \
+    -p StandardError=append:/tmp/rook-core-update.log sh -c 'curl -fsSL URL | bash -s -- --ref REF'          # user
+setsid nohup sh -c 'curl -fsSL URL | bash -s -- --ref REF' >>/tmp/rook-core-update.log 2>&1 </dev/null &   # no systemd
 ```
 
-Then read `journalctl [--user] -u rook-core-update` (or the log) for `Done:`, and check step 4.
+Then read `/tmp/rook-core-update.log` for `Done:`, and check step 4. Never `journalctl` (or `systemctl status`,
+which reads the journal) on bakenetus or bakenetcanada: those micro VMs stall on it, and bakenetus carries the live
+hub and the relay (on 2 Dec it took the band down twice). There, the log file above and `systemctl show <unit> -p
+ActiveState,SubState,MainPID,NRestarts` are what to look at.
 
 ## Not covered
 
