@@ -12,8 +12,14 @@ rook/plugins/battery-android): BatteryManager for percent and charging, the stic
 ACTION_BATTERY_CHANGED broadcast for the rest, so the reply also has charging, plugged and temp_c
 (when the phone reports it), and status is Android's word (charging, discharging, not charging, full,
 unknown). An app cannot read /sys/class/power_supply there. The app is told apart by Chaquopy's
-`java` module, which imports nowhere else. On any other system the cap answers that it is not built
-there yet (W5). Nothing waits on a bound: upower runs until it answers."""
+`java` module, which imports nowhere else.
+
+On Windows (brief W1), from GetSystemPowerStatus, status in upower's words: charging, discharging,
+fully-charged (on mains at 100 %) or pending-charge (on mains, not charging). A machine with no
+battery answers that it has none, as on Linux.
+
+On any other system the cap answers that it is not built there yet (W5). Nothing waits on a bound:
+upower runs until it answers."""
 
 import asyncio
 import glob
@@ -38,6 +44,8 @@ async def status(args):
         raise ValueError(f"battery.status takes no argument {', '.join(extra)}; it takes none")
     if jclass is not None:
         return await asyncio.to_thread(_android)
+    if sys.platform == "win32":
+        return _windows()
     if not sys.platform.startswith("linux"):
         raise ValueError(f"battery.status is not built for {sys.platform} workers yet; call it on a Linux worker")
     found = await _upower()
@@ -75,6 +83,31 @@ def _sysfs():
             continue
         return {"percent": percent, "status": state}
     return None
+
+
+def _windows():
+    """The machine's battery, from GetSystemPowerStatus."""
+    import ctypes
+
+    class Status(ctypes.Structure):
+        _fields_ = [("ACLineStatus", ctypes.c_ubyte), ("BatteryFlag", ctypes.c_ubyte), ("BatteryLifePercent", ctypes.c_ubyte),
+                    ("SystemStatusFlag", ctypes.c_ubyte), ("BatteryLifeTime", ctypes.c_ulong),
+                    ("BatteryFullLifeTime", ctypes.c_ulong)]
+
+    status = Status()
+    if not ctypes.windll.kernel32.GetSystemPowerStatus(ctypes.byref(status)):
+        raise ValueError("Windows did not say how its battery is (GetSystemPowerStatus failed)")
+    if status.BatteryFlag & 128 or status.BatteryFlag == 255 or status.BatteryLifePercent > 100:
+        raise ValueError("this worker has no battery: Windows reports none; call battery.status on a worker with "
+                         "a battery, such as a laptop")
+    percent = float(status.BatteryLifePercent)
+    if status.BatteryFlag & 8:
+        state = "charging"
+    elif status.ACLineStatus != 1:
+        state = "discharging"
+    else:
+        state = "fully-charged" if percent >= 100 else "pending-charge"
+    return {"percent": percent, "status": state}
 
 
 ANDROID_STATUS = {1: "unknown", 2: "charging", 3: "discharging", 4: "not charging", 5: "full"}   # BATTERY_STATUS_*

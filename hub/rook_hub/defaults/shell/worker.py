@@ -6,8 +6,21 @@ S1, S2) and WRK4-070 (the shell model).
 
 The shell model: `cmd` is a string run by a shell, `/bin/sh -c` unless `shell` names
 another: sh, bash or powershell (PowerShell 7, `pwsh`). `argv` is a list run with no
-shell at all. Only Linux and macOS are built: on Windows each cap but shell.env answers
-that it is not built there yet (W5).
+shell at all.
+
+On Windows (brief W1) `cmd` runs in Windows PowerShell (powershell.exe, which every Windows
+has) unless `shell` names another: cmd (cmd.exe), or sh and bash where they are installed (Git
+for Windows, WSL). PowerShell is given the command as one argument (-Command), with
+-ExecutionPolicy Bypass, so a script it runs is not refused by the machine's policy
+(-EncodedCommand would make its errors CLIXML). cmd.exe reads its code page once, when it
+starts, so a cmd.exe that has set it to UTF-8 starts the one that runs the command, which it
+takes from the variable ROOK_CMD as written: no cmd.exe parses it but that one. `argv[0]` is looked up on PATH as Windows looks up a typed name (PATHEXT: .exe, .cmd,
+.bat ...). Every command runs with no console window and in a job object of its own, which is
+how Windows ends a command and everything it started. shell.open's terminal is a Windows pseudo
+console (ConPTY, Windows 10 1809 and later). Windows has no signals: KILL ends the job; INT on a
+terminal is Ctrl-C typed there; INT on pipes is a Ctrl-C event, and TERM, HUP and QUIT a
+Ctrl-Break event, sent to the command's console, which a program may handle as it handles those
+keys. A command it ends has exit code 1.
 
 Nothing here bounds a command: no timeout, no size cap, no list of what may run.
 The plan defers all of that (Build rules). shell.exec's output is sent as the command
@@ -33,6 +46,7 @@ import signal
 import subprocess
 import sys
 import tempfile
+import threading
 
 from rook_protocol import MAX_STREAM_DATA
 from rook_worker import PIECE, Cap, Text
@@ -45,6 +59,10 @@ SAME_SHELL = {"pwsh": "powershell", "pwsh.exe": "powershell", "powershell.exe": 
 # records, UTF-8 output, and the exit code of the last command.
 PS_BEFORE = "$ProgressPreference = 'SilentlyContinue'\n[Console]::OutputEncoding = [Text.UTF8Encoding]::new($false)\n"
 PS_AFTER = "\nif ($?) { exit 0 } elseif ($LASTEXITCODE) { exit $LASTEXITCODE } else { exit 1 }"
+# The cmd.exe that sets the code page to UTF-8 (as PowerShell is told to above), then starts the one that runs
+# ROOK_CMD: !ROOK_CMD! is put in after this line is parsed (/v:on), so only that one reads the command.
+CMD_UTF8 = 'cmd /d /v:on /s /c "chcp 65001>nul & cmd /d /s /c "!ROOK_CMD!""'
+NO_WINDOW = 0x08000000               # CREATE_NO_WINDOW: a console program with no console window
 _running = set()   # each open terminal's task, and each stdin being fed, kept until it ends
 
 
@@ -52,8 +70,6 @@ _running = set()   # each open terminal's task, and each stdin being fed, kept u
 
 def _check(args, cap, allowed):
     """Refuse an argument the cap does not take, so it is never silently ignored (C3)."""
-    if WINDOWS:
-        raise ValueError(f"{cap} is not built for Windows workers yet; call it on a Linux or macOS worker")
     _only(args, cap, allowed)
 
 
@@ -80,12 +96,15 @@ def _command(args):
             raise ValueError("shell applies to cmd; argv runs with no shell")
         if not isinstance(argv, list) or not argv or not all(isinstance(a, str) for a in argv):
             raise ValueError("argv must be a list of strings: the program and its arguments, such as [\"git\", \"status\"]")
-        return argv, None
+        return (_found(argv, args) if WINDOWS else argv), None
     if cmd is None:
         raise ValueError("give argv (a list: the program and its arguments) or cmd (a string for a shell)")
-    name = SAME_SHELL.get((shell or "sh").strip().lower(), (shell or "sh").strip().lower())
+    given = (shell or ("powershell" if WINDOWS else "sh")).strip().lower()
+    name = SAME_SHELL.get(given, given)
     if name not in SHELLS:
         raise ValueError(f"shell must be one of {', '.join(SHELLS)}")
+    if WINDOWS:
+        return _windows_command(name, cmd), name
     if name == "cmd":
         raise ValueError("cmd.exe only exists on Windows workers; use shell sh, bash or powershell")
     if name == "powershell":
@@ -102,20 +121,287 @@ def _command(args):
 
 
 def _environment(args):
-    """The worker's environment with `env` laid over it, or None for the worker's own."""
+    """The worker's environment with `env` laid over it, or None for the worker's own. On Windows a
+    name replaces the variable whatever its case, as Windows names are (Path is PATH)."""
     env = args.get("env")
     if env is None:
         return None
     if not isinstance(env, dict):
         raise ValueError("env must be an object of variable names to values")
-    return {**os.environ, **{str(k): str(v) for k, v in env.items()}}
+    given = {str(k): str(v) for k, v in env.items()}
+    if WINDOWS:
+        upper = {k.upper() for k in given}
+        return {**{k: v for k, v in os.environ.items() if k.upper() not in upper}, **given}
+    return {**os.environ, **given}
+
+
+# ------------------------------------------------------------------- Windows
+
+class CmdLine(str):
+    """What cmd.exe runs, given to it as written, never quoted again: Windows passes a program one
+    command line, and Python's quoting of a list is not cmd.exe's."""
+
+
+def _windows_command(name, cmd):
+    """What runs `cmd` in shell `name` on Windows: an argv list, or a CmdLine for cmd.exe."""
+    if name == "cmd":
+        return CmdLine(cmd)
+    if name == "powershell":
+        return [_powershell(), "-NoLogo", "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass",
+                "-Command", PS_BEFORE + cmd + PS_AFTER]
+    found = shutil.which(name)
+    if found is None:
+        raise ValueError(f"{name} is not installed on this worker; use shell powershell or cmd")
+    return [found, "-c", cmd]
+
+
+def _powershell():
+    return shutil.which("powershell") or os.path.join(os.environ.get("SystemRoot", r"C:\Windows"), "System32",
+                                                      "WindowsPowerShell", "v1.0", "powershell.exe")
+
+
+def _found(argv, args):
+    """argv with its program found on PATH as Windows finds a typed name (git.exe, npm.cmd), so a
+    name that is not an .exe runs too; a name not found is left for Windows to refuse."""
+    if os.path.dirname(argv[0]):
+        return argv
+    env = _environment(args) or os.environ
+    path = next((v for k, v in env.items() if k.upper() == "PATH"), None)
+    found = shutil.which(argv[0], path=path)
+    return [found, *argv[1:]] if found else argv
+
+
+def _line(argv):
+    """The one command line Windows gives the program: for a CmdLine, cmd.exe's that runs ROOK_CMD
+    (see _cmd_environment), else Python's quoting of the list."""
+    if isinstance(argv, CmdLine):
+        comspec = os.environ.get("ComSpec") or os.path.join(os.environ.get("SystemRoot", r"C:\Windows"), "System32", "cmd.exe")
+        return f'"{comspec}" /d /s /c "{CMD_UTF8}"'
+    return subprocess.list2cmdline(argv)
+
+
+def _cmd_environment(argv, env):
+    """The environment a CmdLine runs with: the command in ROOK_CMD, where CMD_UTF8 takes it from."""
+    if not isinstance(argv, CmdLine):
+        return env
+    return {**{k: v for k, v in (env if env is not None else os.environ).items() if k.upper() != "ROOK_CMD"},
+            "ROOK_CMD": str(argv)}
+
+
+def _shown(argv):
+    return f"cmd /c {argv}" if isinstance(argv, CmdLine) else " ".join(argv)
+
+
+if WINDOWS:
+    import ctypes
+    from ctypes import wintypes
+
+    _k32 = ctypes.WinDLL("kernel32", use_last_error=True)
+
+    class _COORD(ctypes.Structure):
+        _fields_ = [("X", wintypes.SHORT), ("Y", wintypes.SHORT)]
+
+    class _STARTUPINFOW(ctypes.Structure):
+        _fields_ = [("cb", wintypes.DWORD), ("lpReserved", wintypes.LPWSTR), ("lpDesktop", wintypes.LPWSTR),
+                    ("lpTitle", wintypes.LPWSTR), ("dwX", wintypes.DWORD), ("dwY", wintypes.DWORD),
+                    ("dwXSize", wintypes.DWORD), ("dwYSize", wintypes.DWORD), ("dwXCountChars", wintypes.DWORD),
+                    ("dwYCountChars", wintypes.DWORD), ("dwFillAttribute", wintypes.DWORD),
+                    ("dwFlags", wintypes.DWORD), ("wShowWindow", wintypes.WORD), ("cbReserved2", wintypes.WORD),
+                    ("lpReserved2", ctypes.c_void_p), ("hStdInput", wintypes.HANDLE),
+                    ("hStdOutput", wintypes.HANDLE), ("hStdError", wintypes.HANDLE)]
+
+    class _STARTUPINFOEXW(ctypes.Structure):
+        _fields_ = [("StartupInfo", _STARTUPINFOW), ("lpAttributeList", ctypes.c_void_p)]
+
+    class _PROCESS_INFORMATION(ctypes.Structure):
+        _fields_ = [("hProcess", wintypes.HANDLE), ("hThread", wintypes.HANDLE),
+                    ("dwProcessId", wintypes.DWORD), ("dwThreadId", wintypes.DWORD)]
+
+    for _name, _args, _result in (
+            ("CreatePipe", [ctypes.POINTER(wintypes.HANDLE), ctypes.POINTER(wintypes.HANDLE), ctypes.c_void_p,
+                            wintypes.DWORD], wintypes.BOOL),
+            ("CreatePseudoConsole", [_COORD, wintypes.HANDLE, wintypes.HANDLE, wintypes.DWORD,
+                                     ctypes.POINTER(wintypes.HANDLE)], ctypes.c_long),
+            ("ResizePseudoConsole", [wintypes.HANDLE, _COORD], ctypes.c_long),
+            ("ClosePseudoConsole", [wintypes.HANDLE], None),
+            ("InitializeProcThreadAttributeList", [ctypes.c_void_p, wintypes.DWORD, wintypes.DWORD,
+                                                   ctypes.POINTER(ctypes.c_size_t)], wintypes.BOOL),
+            ("UpdateProcThreadAttribute", [ctypes.c_void_p, wintypes.DWORD, ctypes.c_size_t, ctypes.c_void_p,
+                                           ctypes.c_size_t, ctypes.c_void_p, ctypes.c_void_p], wintypes.BOOL),
+            ("DeleteProcThreadAttributeList", [ctypes.c_void_p], None),
+            ("CreateProcessW", [wintypes.LPCWSTR, wintypes.LPWSTR, ctypes.c_void_p, ctypes.c_void_p, wintypes.BOOL,
+                                wintypes.DWORD, ctypes.c_void_p, wintypes.LPCWSTR,
+                                ctypes.POINTER(_STARTUPINFOEXW), ctypes.POINTER(_PROCESS_INFORMATION)], wintypes.BOOL),
+            ("ResumeThread", [wintypes.HANDLE], wintypes.DWORD),
+            ("ReadFile", [wintypes.HANDLE, ctypes.c_void_p, wintypes.DWORD, ctypes.POINTER(wintypes.DWORD),
+                          ctypes.c_void_p], wintypes.BOOL),
+            ("WriteFile", [wintypes.HANDLE, ctypes.c_void_p, wintypes.DWORD, ctypes.POINTER(wintypes.DWORD),
+                           ctypes.c_void_p], wintypes.BOOL),
+            ("WaitForSingleObject", [wintypes.HANDLE, wintypes.DWORD], wintypes.DWORD),
+            ("GetExitCodeProcess", [wintypes.HANDLE, ctypes.POINTER(wintypes.DWORD)], wintypes.BOOL),
+            ("CloseHandle", [wintypes.HANDLE], wintypes.BOOL),
+            ("CreateJobObjectW", [ctypes.c_void_p, wintypes.LPCWSTR], wintypes.HANDLE),
+            ("AssignProcessToJobObject", [wintypes.HANDLE, wintypes.HANDLE], wintypes.BOOL),
+            ("TerminateJobObject", [wintypes.HANDLE, wintypes.UINT], wintypes.BOOL),
+            ("OpenProcess", [wintypes.DWORD, wintypes.BOOL, wintypes.DWORD], wintypes.HANDLE)):
+        getattr(_k32, _name).argtypes, getattr(_k32, _name).restype = _args, _result
+
+
+class _Job:
+    """A Windows job object holding one command and everything it starts: `end` ends them all, as
+    killpg ends a command's session on Linux. Closing it alone ends nothing."""
+
+    def __init__(self):
+        self.handle = _k32.CreateJobObjectW(None, None)
+
+    def add(self, pid):
+        """Put the process `pid` in it."""
+        handle = _k32.OpenProcess(0x0100 | 0x0001, False, pid)     # PROCESS_SET_QUOTA | PROCESS_TERMINATE
+        if handle:
+            self.add_handle(handle)
+            _k32.CloseHandle(handle)
+
+    def add_handle(self, handle):
+        _k32.AssignProcessToJobObject(self.handle, handle)
+
+    def end(self):
+        if self.handle:
+            _k32.TerminateJobObject(self.handle, 1)
+
+    def close(self):
+        if self.handle:
+            _k32.CloseHandle(self.handle)
+            self.handle = None
+
+
+# What the stream's signals are on Windows, for a command on pipes: a console control event sent to
+# its console by a child that attaches to it (a process can only send them to its own console).
+CTRL_EVENT = {"INT": 0, "TERM": 1, "HUP": 1, "QUIT": 1}      # CTRL_C_EVENT, CTRL_BREAK_EVENT
+SEND_EVENT = """import ctypes, sys
+k = ctypes.windll.kernel32
+k.FreeConsole()
+if k.AttachConsole(int(sys.argv[1])):
+    k.SetConsoleCtrlHandler(None, True)
+    k.GenerateConsoleCtrlEvent(int(sys.argv[2]), 0)
+"""
+
+
+async def _windows_signal(proc, master, name):
+    """A signal a client sent to the stream (brief 59), as Windows can give it."""
+    if name == "KILL" or name not in CTRL_EVENT:
+        proc.job.end()
+    elif name == "INT" and master is not None:
+        await master.write(b"\x03")               # Ctrl-C typed on the terminal
+    else:
+        child = await asyncio.create_subprocess_exec(sys.executable, "-I", "-c", SEND_EVENT, str(proc.pid),
+                                                     str(CTRL_EVENT[name]), stdin=subprocess.DEVNULL,
+                                                     stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                                                     creationflags=NO_WINDOW)
+        await child.wait()
+
+
+class _ConPty:
+    """A command on a Windows pseudo console (ConPTY): shell.open's terminal on Windows. It reads and
+    waits on threads of its own, so an open terminal never holds a thread the worker's other calls use."""
+
+    def __init__(self, line, cwd, env, cols, rows):
+        self.returncode, self.pid, self.job = None, None, None
+        pipes = [wintypes.HANDLE() for _ in range(4)]          # input read, input write, output read, output write
+        if not _k32.CreatePipe(ctypes.byref(pipes[0]), ctypes.byref(pipes[1]), None, 0) or \
+                not _k32.CreatePipe(ctypes.byref(pipes[2]), ctypes.byref(pipes[3]), None, 0):
+            raise ctypes.WinError(ctypes.get_last_error())
+        self.console = wintypes.HANDLE()
+        made = _k32.CreatePseudoConsole(_COORD(cols, rows), pipes[0], pipes[3], 0, ctypes.byref(self.console))
+        _k32.CloseHandle(pipes[0])
+        _k32.CloseHandle(pipes[3])
+        self.input, self.output = pipes[1], pipes[2]
+        if made != 0:
+            self._close_pipes()
+            raise ValueError(f"this Windows has no pseudo console (CreatePseudoConsole said {made & 0xFFFFFFFF:#x}); "
+                             "it needs Windows 10 1809 or later. Open the stream with pty false")
+        size = ctypes.c_size_t()
+        _k32.InitializeProcThreadAttributeList(None, 1, 0, ctypes.byref(size))
+        attributes = ctypes.create_string_buffer(size.value)
+        _k32.InitializeProcThreadAttributeList(attributes, 1, 0, ctypes.byref(size))
+        # PROC_THREAD_ATTRIBUTE_PSEUDOCONSOLE: the process's console is this pseudo console.
+        _k32.UpdateProcThreadAttribute(attributes, 0, 0x00020016, self.console, ctypes.sizeof(wintypes.HANDLE),
+                                       None, None)
+        info = _STARTUPINFOEXW()
+        info.StartupInfo.cb = ctypes.sizeof(info)
+        # STARTF_USESTDHANDLES with none: its input and output are the pseudo console's, not the worker's own
+        # (a log file, nothing), which a console program would otherwise inherit, reading end-of-file at once.
+        info.StartupInfo.dwFlags = 0x100
+        info.lpAttributeList = ctypes.cast(attributes, ctypes.c_void_p)
+        text = "".join(f"{k}={v}\0" for k, v in sorted(env.items(), key=lambda kv: kv[0].upper())) + "\0"
+        block = (ctypes.c_wchar * len(text))(*text)      # element by element: the NULs between variables stay
+        process = _PROCESS_INFORMATION()
+        # EXTENDED_STARTUPINFO_PRESENT | CREATE_UNICODE_ENVIRONMENT | CREATE_SUSPENDED: in its job before it runs.
+        ok = _k32.CreateProcessW(None, ctypes.create_unicode_buffer(line), None, None, False, 0x00080000 | 0x400 | 0x4,
+                                 block, cwd, ctypes.byref(info), ctypes.byref(process))
+        failed = ctypes.get_last_error()
+        _k32.DeleteProcThreadAttributeList(attributes)
+        if not ok:
+            _k32.ClosePseudoConsole(self.console)
+            self._close_pipes()
+            raise ctypes.WinError(failed)
+        self.job = _Job()
+        self.job.add_handle(process.hProcess)
+        _k32.ResumeThread(process.hThread)
+        _k32.CloseHandle(process.hThread)
+        self.process, self.pid = process.hProcess, process.dwProcessId
+        loop = asyncio.get_running_loop()
+        self._output, self._ended = asyncio.Queue(), loop.create_future()
+        threading.Thread(target=self._reading, args=(loop,), daemon=True).start()
+        threading.Thread(target=self._waiting, args=(loop,), daemon=True).start()
+
+    def _close_pipes(self):
+        for handle in (self.input, self.output):
+            _k32.CloseHandle(handle)
+
+    def _reading(self, loop):
+        buffer, got = ctypes.create_string_buffer(MAX_STREAM_DATA), wintypes.DWORD()
+        while _k32.ReadFile(self.output, buffer, MAX_STREAM_DATA, ctypes.byref(got), None) and got.value:
+            loop.call_soon_threadsafe(self._output.put_nowait, buffer.raw[:got.value])
+        loop.call_soon_threadsafe(self._output.put_nowait, b"")
+
+    def _waiting(self, loop):
+        _k32.WaitForSingleObject(self.process, 0xFFFFFFFF)
+        code = wintypes.DWORD()
+        _k32.GetExitCodeProcess(self.process, ctypes.byref(code))
+        _k32.ClosePseudoConsole(self.console)     # its output ends once what is left has been read
+        loop.call_soon_threadsafe(self._exited, code.value)
+
+    def _exited(self, code):
+        self.returncode = code
+        self._ended.set_result(code)
+
+    async def read(self):
+        """The next output, or b"" once the terminal has closed."""
+        return await self._output.get()
+
+    async def write(self, data):
+        def put():
+            done = wintypes.DWORD()
+            _k32.WriteFile(self.input, data, len(data), ctypes.byref(done), None)
+        await asyncio.to_thread(put)
+
+    def resize(self, cols, rows):
+        _k32.ResizePseudoConsole(self.console, _COORD(cols, rows))
+
+    async def wait(self):
+        return await self._ended
+
+    def close(self):
+        self._close_pipes()
+        _k32.CloseHandle(self.process)
+        self.job.close()
 
 
 # The signals a stream can send that a process can handle (KILL cannot be ignored). Each command
 # starts with them at their defaults, whatever this worker ignores (brief 65): a worker started
 # with `nohup ... &` from a script ignores INT, QUIT and HUP, a child inherits that, and `sh`
 # cannot trap a signal that was ignored when it started.
-STREAM_SIGNALS = (signal.SIGINT, signal.SIGTERM, signal.SIGHUP, signal.SIGQUIT)
+STREAM_SIGNALS = () if WINDOWS else (signal.SIGINT, signal.SIGTERM, signal.SIGHUP, signal.SIGQUIT)   # Windows has none
 
 
 def _default_signals():
@@ -127,6 +413,8 @@ def _default_signals():
 async def _start(argv, args, preexec_fn=_default_signals, **pipes):
     cwd = _text(args, "cwd")
     try:
+        if WINDOWS:
+            return await _start_windows(argv, cwd, _environment(args), pipes)
         return await asyncio.create_subprocess_exec(*argv, cwd=cwd, env=_environment(args), preexec_fn=preexec_fn,
                                                     **pipes)
     except FileNotFoundError:
@@ -134,9 +422,24 @@ async def _start(argv, args, preexec_fn=_default_signals, **pipes):
             raise ValueError(f"the folder {cwd} does not exist on this worker; give cwd as an existing folder") from None
         raise ValueError(f"{argv[0]} was not found on this worker; find it with shell.which, or give its full path") from None
     except NotADirectoryError:
+        if not os.path.exists(cwd):     # Windows calls a folder that is not there "not a folder"
+            raise ValueError(f"the folder {cwd} does not exist on this worker; give cwd as an existing folder") from None
         raise ValueError(f"{cwd} is not a folder; give cwd as a folder") from None
     except PermissionError as e:
         raise ValueError(f"this worker's user may not run that: {e}") from None
+
+
+async def _start_windows(argv, cwd, env, pipes):
+    """A command on Windows: no console window, in a job of its own (`proc.job`)."""
+    pipes.pop("start_new_session", None)
+    options = dict(cwd=cwd, env=_cmd_environment(argv, env), creationflags=NO_WINDOW, **pipes)
+    if isinstance(argv, CmdLine):
+        proc = await asyncio.create_subprocess_shell(CMD_UTF8, **options)    # ComSpec /c "CMD_UTF8", as written
+    else:
+        proc = await asyncio.create_subprocess_exec(*argv, **options)
+    proc.job = _Job()
+    proc.job.add(proc.pid)
+    return proc
 
 
 # ------------------------------------------------------------------- shell.exec
@@ -240,22 +543,27 @@ def _size(args, name, default):
 async def open_terminal(args, stream):
     _check(args, "shell.open", ("argv", "cmd", "shell", "cwd", "env", "pty", "cols", "rows", "title"))
     if args.get("argv") is None and args.get("cmd") is None:
-        args = dict(args, argv=[os.environ.get("SHELL") or "/bin/sh", "-l"])    # an interactive login shell
-    argv, _ = _command(args)
+        # An interactive login shell; on Windows, PowerShell.
+        args = dict(args, argv=[_powershell(), "-NoLogo"] if WINDOWS else [os.environ.get("SHELL") or "/bin/sh", "-l"])
+    argv, ran = _command(args)
     pty = args.get("pty", True)
     if not isinstance(pty, bool):
         raise ValueError("pty must be true or false")
     cols, rows = _size(args, "cols", 120), _size(args, "rows", 32)
-    title = _text(args, "title") or " ".join(argv)
+    shown = f"{ran}: {args['cmd']}" if WINDOWS and ran is not None else _shown(argv)
+    title = _text(args, "title") or shown
     where = args.get("cwd") or os.getcwd()
     if pty:
-        proc, master = await _on_terminal(argv, args, cols, rows)
-        description = f"A terminal running {' '.join(argv)} in {where}."
+        if WINDOWS:
+            proc = master = await _on_conpty(argv, args, cols, rows)
+        else:
+            proc, master = await _on_terminal(argv, args, cols, rows)
+        description = f"A terminal running {shown} in {where}."
     else:
         proc = await _start(argv, args, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
                             start_new_session=True)
         master = None
-        description = f"{' '.join(argv)} in {where}, on pipes, its output and errors together."
+        description = f"{shown} in {where}, on pipes, its output and errors together."
     task = asyncio.create_task(_serve(stream, proc, master))
     _running.add(task)
     task.add_done_callback(_running.discard)
@@ -278,6 +586,20 @@ async def _on_terminal(argv, args, cols, rows):
         os.close(slave)
     os.set_blocking(master, False)
     return proc, master
+
+
+async def _on_conpty(argv, args, cols, rows):
+    """Start argv on a Windows pseudo console; the _ConPty is both the process and the terminal."""
+    cwd = _text(args, "cwd")
+    try:
+        return _ConPty(_line(argv), cwd, _cmd_environment(argv, _environment(args) or dict(os.environ)), cols, rows)
+    except FileNotFoundError:
+        raise ValueError(f"{argv[0] if isinstance(argv, list) else 'cmd.exe'} was not found on this worker; "
+                         "find it with shell.which, or give its full path") from None
+    except NotADirectoryError:
+        raise ValueError(f"the folder {cwd} does not exist on this worker; give cwd as an existing folder") from None
+    except PermissionError as e:
+        raise ValueError(f"this worker's user may not run that: {e}") from None
 
 
 def _take_terminal():
@@ -312,13 +634,19 @@ async def _serve(stream, proc, master):
         for job in jobs:
             job.cancel()
         await asyncio.gather(*jobs, return_exceptions=True)
-        if master is not None:
-            os.close(master)
         _end(proc)
+        if WINDOWS and master is not None:
+            master.close()
+        elif master is not None:
+            os.close(master)
         await stream.close(proc.returncode)     # how it ended, when it ended by itself (brief 59)
 
 
 async def _terminal_output(stream, master):
+    if WINDOWS:
+        while data := await master.read():
+            await stream.send(data)
+        return
     loop = asyncio.get_running_loop()
     got = asyncio.Queue()
 
@@ -345,7 +673,9 @@ async def _typed(stream, proc, master):
     """What clients type goes to the process. When the stream closes, the process ends."""
     while (data := await stream.read()) is not None:
         try:
-            if master is not None:
+            if WINDOWS and master is not None:
+                await master.write(data)
+            elif master is not None:
                 await _write(master, data)
             else:
                 proc.stdin.write(data)
@@ -374,6 +704,9 @@ async def _signalled(stream, proc, master):
     """A signal a client sends to the stream (brief 59) goes to the command's process group: on a
     terminal, the group in the foreground, as a key typed there would; on pipes, the command's own."""
     while (name := await stream.signalled()) is not None:
+        if WINDOWS:
+            await _windows_signal(proc, master, name)
+            continue
         group = proc.pid
         if master is not None:
             try:
@@ -390,14 +723,20 @@ async def _sizes(stream, master):
     """The size a client shows the terminal at (stream_resize, Bake 13 Nov) reaches the process."""
     while (size := await stream.resized()) is not None:
         try:
+            if WINDOWS:
+                master.resize(*size)
+                continue
             _resize(master, *size)
         except OSError:
             return
 
 
 def _end(proc):
-    """End the process and everything it started in its session."""
+    """End the process and everything it started in its session (on Windows, in its job)."""
     if proc.returncode is None:
+        if WINDOWS:
+            proc.job.end()
+            return
         try:
             os.killpg(proc.pid, signal.SIGKILL)
         except (ProcessLookupError, PermissionError):
@@ -406,7 +745,8 @@ def _end(proc):
 
 # ------------------------------------------------------------------------- caps
 
-_SHELL = {"type": "string", "enum": ["sh", "bash", "powershell"], "description": "The shell that runs cmd; sh unless given."}
+_SHELL = {"type": "string", "enum": ["sh", "bash", "powershell", "cmd"],
+          "description": "The shell that runs cmd: sh unless given (powershell on Windows); cmd is Windows' cmd.exe."}
 _ARGV = {"type": "array", "items": {"type": "string"}, "minItems": 1,
          "description": "The program and its arguments, run with no shell, such as [\"git\", \"status\"]."}
 _CMD = {"type": "string", "description": "A command line for a shell: pipes, redirection, globbing."}

@@ -68,6 +68,8 @@ hub wants `0.5` with no url, says so and stays.
 
 ## Not covered
 
-Windows, phones (the APK), ESP32, the Rust net worker, 0.4 workers, 32-bit ARM and musl machines. The live hub's data
+Phones (the APK), ESP32, the Rust net worker, 0.4 workers, 32-bit ARM and musl machines. Live Windows workers do
+not move themselves: each is installed through the old band's shell (docs/upgrade-from-0.5.md, Windows), and from
+then on moves with `setting.set worker` like a Linux one. The live hub's data
 (tasks, knowledge, secrets, jobs, owners) does not move. Nothing is signed: the download is what the address says,
 over TLS, with the sha256 the same address gives.

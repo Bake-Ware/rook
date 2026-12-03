@@ -130,7 +130,7 @@ def test_a_plugin_a_person_installed_in_a_defaults_place_is_kept(tmp_path):
     hub.close()
     again = Hub(tmp_path / "hub")
     assert {p["name"]: p["version"] for p in again.plugins.list()} == {"access-android": "0.1.0", "agents": "0.6.3", "agents-claude-code": "0.4.0",
-                                                                     "app-android": "0.2.1", "appliance": "0.1.0", "battery": "0.2.0",
+                                                                     "app-android": "0.2.1", "appliance": "0.1.0", "battery": "0.3.0",
                                                                      "calendar": "0.1.1", "call": "0.1.1",
                                                                      "clipboard-android": "0.1.0", "clock": "0.1.0",
                                                                      "contact": "0.1.1", "file": "0.2.1", "firmware": "0.1.0",
@@ -494,7 +494,8 @@ RECORDED = {
                     "0.2.1": "07e43ed16a9d61ec5370afa8ed7487b7536219f5bfb18fc43f35ab7e66823cfc"},   # every app, and why one cannot open, before the first unlock (AP8)
     "appliance": {"0.1.0": "5efebf1cd08211d5009998a46d2437a607e5ec96c31303dcabfa344500811fe1"},   # the appliance registry: add, list, remove, discover (T1)
     "battery": {"0.1.0": "eb0cab1ebe8c526ac06b274905516c07cff649a18cf65c61f7708e31641cdd5a",
-                "0.2.0": "51134f64c5cc2d0ec08126c0ca81b967deb2010763506f930c791f8c5e0f8a53"},   # the phone's battery (AP2)
+                "0.2.0": "51134f64c5cc2d0ec08126c0ca81b967deb2010763506f930c791f8c5e0f8a53",   # the phone's battery (AP2)
+                "0.3.0": "19fb662978c74d9119a3394b9ba6e505f9ead0ab0fee0edfc06f71abb001f5c6"},  # Windows' battery (W1)
     "calendar": {"0.1.0": "8ed79a12329783b54e293365758b4e20bd4f652b6a5fd964d0d69b4ea27aebe5",   # AP3
                  "0.1.1": "92bf977ba8a86ca9f21d83be5d97d20e92b2b346536d1829d6efc7d3cf6154c7"},   # says so before the first unlock (AP8)
     "call": {"0.1.0": "1d9208c5d348f7d89cbcf9531912a800ee1dd5405a1094faf18cdae87e6b3e5c",   # AP3
@@ -521,7 +522,8 @@ RECORDED = {
               "0.2.0": "95a8ed17f73d6d3e5baa8107031c8ff1b5ed7ed3230accb1493c37372259f633",
               "0.3.0": "31b456adeaa73e0063c4a8e18b19268d8a21bdba41cd5acdfd8d3770f14b09db",
               "0.4.0": "d40819a1ad1615bd82667077ebeb5ee6cc14be84684a2832b5d6ed09b157b37f",
-              "0.5.0": "f57565e2f29bb6eb1ba20b4d33ab3efa329f9699bd9280d3e27b54dac8f73733"},
+              "0.5.0": "f57565e2f29bb6eb1ba20b4d33ab3efa329f9699bd9280d3e27b54dac8f73733",
+              "0.6.0": "19d8428134b17fdad2796ddfc753aab5326243883bb2e91a65c0b093ff94341c"},   # Windows: PowerShell, cmd, ConPTY (W1)
     "sms": {"0.1.0": "4100a8e434df14f9f46ddd4667b37e82acc30e66e5a9b0343ab487cc62c75372",   # AP3
             "0.1.1": "1fc3002fcc08228936cf2862a9fcdcdc0de43118ad3daabb5e014c5d8684c027",   # names sms.received (AP7)
             "0.1.2": "f0c5c56e3497bd15f9f8aac68c9eb7eecf5c377c838453a05c832df4f772c92f"},   # says so before the first unlock (AP8)
@@ -638,8 +640,8 @@ def test_the_version_guard_catches_what_it_should(tmp_path):
     (shipped / "net" / "plugin.json").write_text((shipped / "net" / "plugin.json").read_text().replace("0.1.0", "0.1.1"))
     [problem] = unversioned_changes(shipped, RECORDED)
     assert f"'0.1.1': '{files_hash(shipped / 'net')}'," in problem
-    (shipped / "shell" / "plugin.json").write_text((shipped / "shell" / "plugin.json").read_text().replace("0.5.0", "0.4.5"))
-    assert any("shell is 0.4.5, which is not newer than 0.5.0" in p for p in unversioned_changes(shipped, RECORDED))
+    (shipped / "shell" / "plugin.json").write_text((shipped / "shell" / "plugin.json").read_text().replace("0.6.0", "0.4.5"))
+    assert any("shell is 0.4.5, which is not newer than 0.6.0" in p for p in unversioned_changes(shipped, RECORDED))
 
     # A new built-in, and one gone.
     shutil.copytree(shipped / "worker", shipped / "extra")
@@ -683,7 +685,7 @@ async def before_brief_54(tmp_path, monkeypatch):
     alice = hub.auth.create_user("Alice", "a password")["guid"]
     assert {p["name"]: p["version"] for p in hub.plugins.list()} == {
         "access-android": "0.1.0", "agents": "0.6.3", "agents-claude-code": "0.4.0", "app-android": "0.2.1", "appliance": "0.1.0",
-        "battery": "0.2.0", "calendar": "0.1.1", "call": "0.1.1", "clipboard-android": "0.1.0", "clock": "0.1.0", "contact": "0.1.1",
+        "battery": "0.3.0", "calendar": "0.1.1", "call": "0.1.1", "clipboard-android": "0.1.0", "clock": "0.1.0", "contact": "0.1.1",
         "file": "0.1.0", "firmware": "0.1.0", "hid-android": "0.1.0", "location": "0.1.0", "media-android": "0.1.0", "net": "0.1.0",
         "notification-android": "0.2.0", "phone": "0.2.0", "screen-android": "0.1.0", "shell": "0.2.0", "sms": "0.1.2",
         "sound-android": "0.1.0", "speech": "0.2.0", "tv": "0.1.0", "tv-roku": "0.1.0", "ui-android": "0.1.0",
