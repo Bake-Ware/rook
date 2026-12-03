@@ -137,6 +137,7 @@ async def scenario(tmp_path):
                 "agent.memory.misses", "agent.memory.pin", "agent.memory.search", "agent.memory.show",  # look and setup:
                 "agent.memory.unpin", "agent.setup", "agent.site", "agent.skill",                  # HA3; memory: MEM5)
                 "appliance.add", "appliance.list", "appliance.remove",                             # the appliance plugin (T1)
+                "firmware.add", "firmware.list", "firmware.offer", "firmware.remove", "firmware.want",  # the firmware feed (E1)
                 "speech.status", "speech.voices", "voice.stt", "voice.tts"]                        # the speech plugin (V1)
             failed, matched = await tool(session, "caps", match="join")
             assert [(g["worker"], [c["name"] for c in g["caps"]]) for g in matched["caps"]] == [

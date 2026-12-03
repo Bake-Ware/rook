@@ -1,0 +1,10 @@
+{
+  "name": "remoteapp",
+  "version": "1.0.0",
+  "description": "The Rook remote's caps, screen and update logic, apart from its board (firmware/README.md).",
+  "license": "Apache-2.0",
+  "frameworks": "*",
+  "platforms": "*",
+  "dependencies": {"rookcore": "*"},
+  "build": {"srcDir": "src", "includeDir": "src"}
+}
