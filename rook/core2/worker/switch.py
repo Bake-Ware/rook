@@ -37,7 +37,8 @@ from urllib.parse import urljoin
 log = logging.getLogger("rook.worker.switch")
 
 VERSION = "0.5"              # this code line; opaque: equal or not equal is the only test
-ASK_SECS = 30.0              # how often a worker that lost its hub asks
+ASK_SECS = 30.0              # how often a worker that lost its hub, or whose hub wants another version, asks
+HTTP_SECS = 10.0             # a read that hears nothing this long is a stalled connection (the new side's HTTP_TIMEOUT)
 NAME = re.compile(r"[A-Za-z0-9_+-][A-Za-z0-9._+-]*")     # a version is a folder name
 OWN_ENV = ("ROOK_HUB_URL", "ROOK_KEY", "ROOK_NAME", "ROOK_VERSIONS", "ROOK_STATE")   # only for start and prepare
 KEEP_ENV = ("PATH", "PYTHONPATH", "PYTHONHOME", "VIRTUAL_ENV")      # put back by 0.5/start
@@ -52,7 +53,11 @@ def hub_url(data: Path) -> str | None:
 
 
 def get(url: str):
-    return urllib.request.urlopen(urllib.request.Request(url, headers={"User-Agent": "rook-worker"}))
+    """A GET that notices a silent connection: each connect and read that hears
+    nothing for ``HTTP_SECS`` raises (a slow download that keeps coming is fine).
+    Pianobar, 2 Dec: a ClientHello never answered held the switch for ever."""
+    return urllib.request.urlopen(urllib.request.Request(url, headers={"User-Agent": "rook-worker"}),
+                                  timeout=HTTP_SECS)
 
 
 def ask(url: str) -> dict:
@@ -234,38 +239,57 @@ class Switch:
 class Follower(threading.Thread):
     """Asks the hub and gets the wanted version ready, beside the worker's
     loop; ``move(version)`` is called once it can be started. A daemon thread:
-    stopping the worker never waits for a download."""
+    stopping the worker never waits for a download.
+
+    Once the hub is known to want another version (its announce named one, or
+    it answered one) the follower asks and prepares every ``ASK_SECS`` until
+    it has moved or the hub answers that it wants nothing else; a failed try
+    is logged and tried again, with no second announce needed."""
 
     def __init__(self, switch: Switch, lost, move):
         super().__init__(name="rook-switch", daemon=True)
         self.switch, self.lost, self.move = switch, lost, move
         self.kick = threading.Event()
+        self.wanted = False          # the hub was last known to want another version
 
     def heard(self, version) -> None:
         """The hub's announce named a version."""
         if isinstance(version, str) and version != VERSION:
+            self.wanted = True
             self.kick.set()
 
     def run(self) -> None:
         while True:
             kicked = self.kick.wait(ASK_SECS)
             self.kick.clear()
-            if (kicked or self.lost()) and self.once():
+            if (kicked or self.wanted or self.lost()) and self.once():
                 return
 
     def once(self) -> bool:
+        """One try. True: moved. A failure leaves ``wanted`` as it was, so it is tried again."""
         try:
             want = ask(self.switch.url)
         except Exception as e:
-            log.info("hub not asked for its version", extra={"fields": {"error": str(e)}})
+            log.info("hub not asked for its version",
+                     extra={"fields": {"error": _why(e), "again_in_s": ASK_SECS if self.wanted else None}})
             return False
         if want.get("version") in (None, "", VERSION):
+            if self.wanted:
+                log.info("hub wants no other version now")
+            self.wanted = False
             return False
+        self.wanted = True
         log.info("hub wants another version", extra={"fields": {"version": want["version"]}})
         try:
             version = self.switch.prepare(want)
         except Exception as e:
-            log.error("version not ready", extra={"fields": {"version": want["version"], "error": str(e)}})
+            log.error("version not ready", extra={"fields": {"version": want["version"], "error": _why(e),
+                                                             "again_in_s": ASK_SECS}})
             return False
         self.move(version)
         return True
+
+
+def _why(e: BaseException) -> str:
+    """What failed, readable in one log field: ``TimeoutError: timed out``."""
+    return f"{type(e).__name__}: {e}"
