@@ -4,6 +4,7 @@
 set -eu
 here=$(cd "$(dirname "$0")" && pwd)
 tools=$ROOK_VERSIONS/.tools UV_VERSION=0.12.24
+stall=10    # seconds a download may stay silent before it fails: HTTP_TIMEOUT in core/python/rook_worker.py (M6)
 case $(uname -m) in
     x86_64|amd64) triple=x86_64-unknown-linux-gnu ;;
     aarch64|arm64) triple=aarch64-unknown-linux-gnu ;;
@@ -12,15 +13,32 @@ esac
 if ldd --version 2>&1 | grep -qi musl; then echo "this build of the worker needs a glibc Linux; this one uses musl" >&2; exit 1; fi
 mkdir -p "$tools"
 uv=$tools/uv
+# fetch URL FILE: FILE is there only once the whole download is. A download silent for $stall seconds fails, so
+# the worker that runs this tries again (it does, for ever); one that keeps coming, however slowly, is never cut.
+fetch() {
+    rm -f "$2.part"
+    if command -v curl >/dev/null; then
+        curl -fsSL --connect-timeout "$stall" --speed-time "$stall" --speed-limit 1 -o "$2.part" "$1" || fetch_failed "$@"
+    elif command -v wget >/dev/null; then
+        wget -q -O "$2.part" "$1" || fetch_failed "$@"
+    else
+        python3 -c 'import shutil, sys, urllib.request
+with urllib.request.urlopen(sys.argv[1], timeout=float(sys.argv[3])) as r, open(sys.argv[2], "wb") as f:
+    shutil.copyfileobj(r, f)' "$1" "$2.part" "$stall" || fetch_failed "$@"
+    fi
+    mv "$2.part" "$2"
+}
+fetch_failed() {
+    rm -f "$2.part"
+    echo "the download of $1 failed or went silent for ${stall}s" >&2
+    exit 1
+}
 if ! "$uv" --version 2>/dev/null | grep -q "^uv $UV_VERSION\b"; then
     if uv --version 2>/dev/null | grep -q "^uv $UV_VERSION\b"; then
         cp "$(command -v uv)" "$uv.new"
     else
         url=https://github.com/astral-sh/uv/releases/download/$UV_VERSION/uv-$triple.tar.gz
-        if command -v curl >/dev/null; then curl -fsSL -o "$tools/uv.tar.gz" "$url"
-        elif command -v wget >/dev/null; then wget -q -O "$tools/uv.tar.gz" "$url"
-        else python3 -c 'import sys, urllib.request; open(sys.argv[2], "wb").write(urllib.request.urlopen(sys.argv[1]).read())' "$url" "$tools/uv.tar.gz"
-        fi
+        fetch "$url" "$tools/uv.tar.gz"
         tar -xzf "$tools/uv.tar.gz" -C "$tools" --strip-components=1 "uv-$triple/uv"
         mv "$uv" "$uv.new"
         rm -f "$tools/uv.tar.gz"

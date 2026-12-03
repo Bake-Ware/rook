@@ -154,12 +154,17 @@ elif command -v wget >/dev/null; then FETCH=wget
 elif command -v python3 >/dev/null; then FETCH=python3
 else die "it needs curl, wget or python3 to download with; install curl (apt-get install -y curl ca-certificates) and run this again."
 fi
-fetch() {   # fetch URL FILE
+STALL=10    # seconds a download may stay silent before it fails: HTTP_TIMEOUT in core/python/rook_worker.py (M6)
+fetch() {   # fetch URL FILE: FILE only once the whole download is there; silent for $STALL seconds, it fails
+    rm -f "$2.part"
     case $FETCH in
-        curl) curl -fsSL --retry 2 -o "$2" "$1" ;;
-        wget) wget -q -O "$2" "$1" ;;
-        python3) python3 -c 'import sys, urllib.request; open(sys.argv[2], "wb").write(urllib.request.urlopen(sys.argv[1]).read())' "$1" "$2" ;;
-    esac
+        curl) curl -fsSL --retry 2 --connect-timeout "$STALL" --speed-time "$STALL" --speed-limit 1 -o "$2.part" "$1" ;;
+        wget) wget -q -O "$2.part" "$1" ;;
+        python3) python3 -c 'import shutil, sys, urllib.request
+with urllib.request.urlopen(sys.argv[1], timeout=float(sys.argv[3])) as r, open(sys.argv[2], "wb") as f:
+    shutil.copyfileobj(r, f)' "$1" "$2.part" "$STALL" ;;
+    esac || { rm -f "$2.part"; return 1; }
+    mv "$2.part" "$2"
 }
 
 AGAIN=0
