@@ -8,9 +8,10 @@ The shell model: `cmd` is a string run by a shell, `/bin/sh -c` unless `shell` n
 another: sh, bash or powershell (PowerShell 7, `pwsh`). `argv` is a list run with no
 shell at all.
 
-On Windows (brief W1) `cmd` runs in Windows PowerShell (powershell.exe, which every Windows
-has) unless `shell` names another: cmd (cmd.exe), or sh and bash where they are installed (Git
-for Windows, WSL). PowerShell is given the command as one argument (-Command), with
+On Windows (brief W1) `cmd` runs in PowerShell (PowerShell 7, pwsh, where it is installed, else
+Windows PowerShell, which every Windows has), as 0.5's Windows worker did, unless `shell` names
+another: cmd (cmd.exe), or sh and bash where Git for Windows brings them (not WSL's bash.exe in
+System32, which runs in another system, as 0.5 refused it too). PowerShell is given the command as one argument (-Command), with
 -ExecutionPolicy Bypass, so a script it runs is not refused by the machine's policy
 (-EncodedCommand would make its errors CLIXML). cmd.exe reads its code page once, when it
 starts, so a cmd.exe that has set it to UTF-8 starts the one that runs the command, which it
@@ -41,6 +42,7 @@ commands would inherit that."""
 import asyncio
 import codecs
 import os
+import re
 import shutil
 import signal
 import subprocess
@@ -150,13 +152,14 @@ def _windows_command(name, cmd):
         return [_powershell(), "-NoLogo", "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass",
                 "-Command", PS_BEFORE + cmd + PS_AFTER]
     found = shutil.which(name)
-    if found is None:
-        raise ValueError(f"{name} is not installed on this worker; use shell powershell or cmd")
+    if found is None or re.search(r"[\\/](System32|WindowsApps)[\\/]", found, re.IGNORECASE):
+        raise ValueError(f"{name} is not installed on this worker (Git for Windows brings it; WSL's is not used); "
+                         "use shell powershell or cmd")
     return [found, "-c", cmd]
 
 
 def _powershell():
-    return shutil.which("powershell") or os.path.join(os.environ.get("SystemRoot", r"C:\Windows"), "System32",
+    return shutil.which("pwsh") or shutil.which("powershell") or os.path.join(os.environ.get("SystemRoot", r"C:\Windows"), "System32",
                                                       "WindowsPowerShell", "v1.0", "powershell.exe")
 
 

@@ -523,7 +523,7 @@ RECORDED = {
               "0.3.0": "31b456adeaa73e0063c4a8e18b19268d8a21bdba41cd5acdfd8d3770f14b09db",
               "0.4.0": "d40819a1ad1615bd82667077ebeb5ee6cc14be84684a2832b5d6ed09b157b37f",
               "0.5.0": "f57565e2f29bb6eb1ba20b4d33ab3efa329f9699bd9280d3e27b54dac8f73733",
-              "0.6.0": "19d8428134b17fdad2796ddfc753aab5326243883bb2e91a65c0b093ff94341c"},   # Windows: PowerShell, cmd, ConPTY (W1)
+              "0.6.0": "53bc9736646d3d53c55e96e2671286e848f77be4da0ce49134750a1ddc1cf1f5"},   # Windows: PowerShell, cmd, ConPTY (W1)
     "sms": {"0.1.0": "4100a8e434df14f9f46ddd4667b37e82acc30e66e5a9b0343ab487cc62c75372",   # AP3
             "0.1.1": "1fc3002fcc08228936cf2862a9fcdcdc0de43118ad3daabb5e014c5d8684c027",   # names sms.received (AP7)
             "0.1.2": "f0c5c56e3497bd15f9f8aac68c9eb7eecf5c377c838453a05c832df4f772c92f"},   # says so before the first unlock (AP8)

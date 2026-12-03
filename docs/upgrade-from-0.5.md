@@ -173,9 +173,10 @@ What it does, beside the Linux list above:
   ends) with no window. **Elevated** (an administrator's
   elevated shell, as 0.5's worker usually is, or SYSTEM) it starts at boot with no one signed in, as that
   account, elevated. **Not elevated** it starts when that user signs in, and the install says so.
-- The worker's commands run with no console window. `shell.exec` runs `cmd` in Windows PowerShell unless
-  `shell` says `cmd` (cmd.exe) or `sh`/`bash` (where Git or WSL brings them); `shell.open` gives a real
-  terminal (ConPTY, Windows 10 1809 or later) or pipes.
+- The worker's commands run with no console window. `shell.exec` runs `cmd` in PowerShell (PowerShell 7
+  where it is installed, else Windows PowerShell, as 0.5 did) unless `shell` says `cmd` (cmd.exe, in UTF-8)
+  or `sh`/`bash` (where Git for Windows brings them; not WSL's); `shell.open` gives a real terminal
+  (ConPTY, Windows 10 1809 or later) or pipes.
 - It moves itself to the version its hub wants (`setting.set worker`), and back, as Linux workers do:
   each version in `worker\versions\<version>` with a venv of its own, made by the install's uv.
 

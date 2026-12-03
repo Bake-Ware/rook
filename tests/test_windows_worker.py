@@ -229,6 +229,24 @@ def test_the_shell_commands_on_windows():
             assert "use shell powershell or cmd" in str(e)
 
 
+def test_powershell_7_first_and_not_wsls_bash_as_0_5_did():
+    shell = shell_on_windows()
+    found = {}
+    shell["shutil"] = type("shutil", (), {"which": staticmethod(lambda name, path=None: found.get(name))})
+    found.update(powershell="C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe")
+    assert shell["_command"]({"cmd": "1"})[0][0] == found["powershell"]
+    found.update(pwsh="C:\\Program Files\\PowerShell\\7\\pwsh.exe")
+    assert shell["_command"]({"cmd": "1"})[0][0] == found["pwsh"]
+    found.update(bash="C:\\Windows\\System32\\bash.exe")
+    try:
+        shell["_command"]({"cmd": "true", "shell": "bash"})
+        raise AssertionError("WSL's bash was taken")
+    except ValueError as e:
+        assert "WSL's is not used" in str(e)
+    found.update(bash="C:\\Program Files\\Git\\bin\\bash.exe")
+    assert shell["_command"]({"cmd": "true", "shell": "bash"}) == ([found["bash"], "-c", "true"], "bash")
+
+
 def test_the_installer_is_plain_ascii_and_parses():
     text = INSTALLER.read_bytes()
     assert all(b < 127 for b in text), "Windows PowerShell 5.1 reads a saved script with no BOM as Windows-1252"
