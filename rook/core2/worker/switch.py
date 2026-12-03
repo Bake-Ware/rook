@@ -21,6 +21,7 @@ import hashlib
 import json
 import logging
 import os
+import posixpath
 import re
 import shlex
 import shutil
@@ -59,6 +60,57 @@ def ask(url: str) -> dict:
     with get(url.rstrip("/") + "/worker/version") as r:
         got = json.load(r)
     return got if isinstance(got, dict) else {}
+
+
+def unpack(tar: Path, into: Path) -> None:
+    """Unpack the artefact into ``into``, refusing the whole file when any
+    member would land outside it: an absolute name, ``..`` above the top, a
+    path through a link, a link pointing out, or a device. The same check runs
+    on every Python; where tarfile has extraction filters (3.12, 3.11.4 up)
+    its ``data`` filter runs too. Debian 12's Python, 3.11.2, has none."""
+    with tarfile.open(tar) as t:
+        members = t.getmembers()
+        checked(members)
+        for m in members:      # what the data filter does too: no set-id bits, no group/other write, our owner
+            m.mode = (m.mode or 0) & 0o755
+            m.uid, m.gid, m.uname, m.gname = os.getuid(), os.getgid(), "", ""
+        if hasattr(tarfile, "data_filter"):
+            t.extractall(into, members=members, filter="data")
+        else:
+            t.extractall(into, members=members)
+
+
+def checked(members) -> None:
+    """Raise ValueError naming the first member that could write outside the folder it is unpacked into."""
+    links = {posixpath.normpath(m.name) for m in members if m.issym() or m.islnk()}
+
+    def walk(path: str, at: list[str], what: str) -> None:
+        # Part by part, as the file system goes: never above the top, never on through a link.
+        for part in path.split("/"):
+            if part in ("", "."):
+                continue
+            if at and "/".join(at) in links:
+                raise ValueError(f"{what} goes through the link {'/'.join(at)!r}")
+            if part != "..":
+                at.append(part)
+            elif at:
+                at.pop()
+            else:
+                raise ValueError(f"{what} goes above the folder")
+
+    for m in members:
+        what = f"member {m.name!r}"
+        if posixpath.isabs(m.name):
+            raise ValueError(f"{what} has an absolute name")
+        if not (m.isreg() or m.isdir() or m.issym() or m.islnk()):
+            raise ValueError(f"{what} is not a file, folder or link")
+        walk(m.name, [], what)
+        if m.issym() or m.islnk():
+            if posixpath.isabs(m.linkname):
+                raise ValueError(f"{what} links to an absolute path")
+            # A symlink's target is read from its own folder, a hard link's from the top of the archive.
+            folder = posixpath.normpath(m.name).split("/")[:-1] if m.issym() else []
+            walk(m.linkname, folder, f"{what}'s link")
 
 
 def descendants(pid: int) -> list[int]:
@@ -133,8 +185,7 @@ class Switch:
                              f"not {want.get('sha256')}")
         new = self.versions / f"{version}.new"
         shutil.rmtree(new, ignore_errors=True)
-        with tarfile.open(tar) as t:
-            t.extractall(new, filter="data")
+        unpack(tar, new)
         shutil.rmtree(self.versions / version, ignore_errors=True)
         new.rename(self.versions / version)
         tar.unlink()
