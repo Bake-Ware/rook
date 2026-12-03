@@ -28,6 +28,11 @@ The new code's side is its `core/python/rook_switch.py`.
   version's `start`. Same process, same unit, so never two workers. Open
   terminals do not hold it up; they end. Anything that fails before the exec is
   logged (`version not ready`), changes nothing, and is tried again.
+- The file is unpacked only when none of its members would land outside the
+  version's folder (an absolute name, `..` above the top, a path through a
+  link, a link pointing out, a device): the worker checks that itself, on every
+  Python, since Debian 12's Python 3.11.2 has no tarfile filters. Where tarfile
+  has them (3.12, 3.11.4 up) its `data` filter runs as well.
 - `start` and `prepare` get `ROOK_HUB_URL`, `ROOK_KEY` (the path of
   `worker.key`), `ROOK_NAME` and `ROOK_VERSIONS`.
 - When the unit starts again, this code reads `current`. Another version there:
@@ -92,8 +97,21 @@ workers that cannot move are off the band until they have their own path.
 - The sweep prints each approval and who is not here yet.
 - The new hub's Workers page; the 0.5 hub's `update.status`, where they go
   offline.
-- On a machine that does not come: the unit's journal, for `hub wants another
+- On a machine that does not come: its unit's log lines `hub wants another
   version`, `version not ready` (with why) or `hub not asked for its version`.
+  The worker writes no log file of its own; its lines go to the unit's journal.
+- **Never run `journalctl` (or `systemctl status`, which reads the journal) on
+  bakenetus or bakenetcanada.** Those micro VMs stall on it, and bakenetus runs
+  the 0.5 hub and the relay: on 2 Dec it took the whole band down twice. There,
+  and anywhere the journal is slow, look instead at:
+  - `worker.status` on the worker (through the hub): `version`, `release`,
+    `follows`; and the 0.5 hub's `update.status`.
+  - `systemctl show <unit> -p ActiveState,SubState,MainPID,NRestarts,ExecMainStartTimestamp`
+    (add `--user` for a user unit): the same `MainPID` after a move is right,
+    since the move keeps the process.
+  - `<data>/versions/`: `current` (the version it runs or will run), a folder
+    per version it has, and a `<version>.tar.gz` or `<version>.new` left
+    behind by a fetch or unpack that failed.
 
 ### Rollback
 
@@ -119,6 +137,7 @@ A signature: the version and its checksum are what the name says over TLS.
 
 ## Tests
 
-`tests/test_core2_switch.py`, `tests/e2e/test_switch_e2e.py` (real hub and
+`tests/test_core2_switch.py` (each test both with tarfile's filters and with tarfile as
+3.11.2 has it), `tests/e2e/test_switch_e2e.py` (real hub and
 worker, a stand-in for the new version), and `tests/e2e/switch_proof.py`: three
 workers, both hubs' real code, both trips. It takes a house-agent checkout.
