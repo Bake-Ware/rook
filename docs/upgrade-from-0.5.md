@@ -76,8 +76,9 @@ user it runs as and its home.
 
 ## A whole band
 
-1. List the old band's Linux workers (old `workers`). Leave out Windows, phones, ESP32 remotes and other
-   firmware workers, and any machine already on the new hub (new `workers`, same name, online).
+1. List the old band's Linux workers (old `workers`). Leave out phones, ESP32 remotes and other firmware
+   workers, and any machine already on the new hub (new `workers`, same name, online). Windows machines
+   have their own steps: [Windows](#windows).
 2. Pick one `REF`. Run step 1 on all of them; sort by what it shows (systemd or not, root or not, arch).
 3. Per machine: step 2, then step 3, then step 4. Several machines can run at once; each needs its own
    code. A first install took 9 to 31 seconds in testing (downloads included); a run again, 3 to 6.
@@ -128,7 +129,7 @@ Then read `journalctl [--user] -u rook-core-update` (or the log) for `Done:`, an
 
 ## Not covered
 
-- Windows, macOS, ESP32 and other firmware workers: no installer here.
+- macOS, ESP32 and other firmware workers: no installer here. Windows: [below](#windows).
 - Android: the app, from the new hub's `/app` page.
 - 32-bit ARM boards (`armv7l`), musl systems (Alpine), and machines with no network to GitHub and PyPI.
 
@@ -154,3 +155,111 @@ systemctl --user disable --now rook05-worker     # user (folder ~/.rook05)
 
 0.4's unit is `rook-band-worker` (folder `~/.rook-band-worker`). Never stop `rook-core-worker`. Removing
 the old worker from the old hub is Bake's call.
+
+## Windows
+
+A Windows machine of the old band (its worker is a `rook-worker-*.exe` or 0.4's Python worker, run by a
+scheduled task) becomes a worker of the new hub with `deploy/install/install-worker.ps1` (brief W1), run
+through the old worker's `shell.exec`. The old worker keeps running, untouched. Windows 10 or 11, x64.
+
+What it does, beside the Linux list above:
+
+- One folder: `%USERPROFILE%\.rook-core` (as SYSTEM, `%ProgramData%\rook-core`), readable only by that
+  account, SYSTEM and Administrators. Its own uv, Python 3.12, venv, the source at `REF`, `boot\rook_windows.py`
+  (the part that starts and keeps the worker), the state (`worker\`), `install.json`, `install.log`,
+  `worker.log`. No system Python is used or needed. About 100 MB (97 MB on the test machine).
+- One scheduled task, `rook-core-worker`, running `pythonw boot\rook_windows.py supervise`, which keeps one
+  worker running (started again 5 s after it ends; the task starts the supervisor again within a minute if it
+  ends) with no window. **Elevated** (an administrator's
+  elevated shell, as 0.5's worker usually is, or SYSTEM) it starts at boot with no one signed in, as that
+  account, elevated. **Not elevated** it starts when that user signs in, and the install says so.
+- The worker's commands run with no console window. `shell.exec` runs `cmd` in PowerShell (PowerShell 7
+  where it is installed, else Windows PowerShell, as 0.5 did) unless `shell` says `cmd` (cmd.exe, in UTF-8)
+  or `sh`/`bash` (where Git for Windows brings them; not WSL's); `shell.open` gives a real terminal
+  (ConPTY, Windows 10 1809 or later) or pipes.
+- It moves itself to the version its hub wants (`setting.set worker`), and back, as Linux workers do:
+  each version in `worker\versions\<version>` with a venv of its own, made by the install's uv.
+
+**1. Check it (old).** `shell.exec` on the old Windows worker, `timeout: 120`. Its `cmd` runs in PowerShell
+on 0.5 (pass `shell: "powershell"` if the old worker takes it):
+
+```
+$h='HUB'; [Environment]::OSVersion.VersionString; $env:PROCESSOR_ARCHITECTURE; whoami; ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole('Administrators'); (Get-Command tar.exe).Source; (Get-PSDrive C).Free/1MB; foreach ($u in 'https://raw.githubusercontent.com/','https://github.com/','https://pypi.org/simple/pynacl/',"$h/worker/version") { try { $r = Invoke-WebRequest -UseBasicParsing $u -Method Head; "$($r.StatusCode) $u" } catch { "$($_.Exception.Response.StatusCode.value__) $u $($_.Exception.Message)" } }; Get-ScheduledTask rook* | Select TaskName,State; Test-Path $env:USERPROFILE\.rook-core
+```
+
+Go on when: Windows 10 or 11 (`Microsoft Windows NT 10.0.x`), `AMD64`, `tar.exe` found, a few hundred MB
+free, each URL answers with a status code (any code means reachable; an empty one with a message means
+not), no `rook-core-worker` task and no `.rook-core` yet (if there is one, this is a re-run: skip to step 3).
+`True` on the elevated line means it will start at boot.
+
+**2. Mint a join code (new).** As for Linux.
+
+**3. Install (old).** `shell.exec` on the old worker, `timeout: 900`, PowerShell:
+
+```
+& ([scriptblock]::Create((irm https://raw.githubusercontent.com/Bake-Ware/rook/REF/deploy/install/install-worker.ps1))) HUB -Code TOKEN -Ref REF
+```
+
+Where the old worker runs `cmd` in cmd.exe, wrap it:
+`powershell -NoProfile -ExecutionPolicy Bypass -Command "& ([scriptblock]::Create((irm https://raw.githubusercontent.com/Bake-Ware/rook/REF/deploy/install/install-worker.ps1))) HUB -Code TOKEN -Ref REF"`
+
+It worked only if the last line of stdout starts with `Done:`
+(`Done: DESKTOP-4 is a worker of HUB as calm-deft-plum (Rook ...)`); it stops with
+`Rook worker install stopped: <why>` on stderr otherwise.
+
+**4. See it (new).** As for Linux, with a Windows command:
+
+```
+call worker=<moniker> cap=shell.exec args={"cmd": "hostname; whoami; $PSVersionTable.PSVersion.ToString()"} why="check the new worker"
+call worker=<moniker> cap=shell.exec args={"cmd": "ver", "shell": "cmd"} why="check the new worker"
+```
+
+**When it goes wrong (Windows).** Everything it made stays, so after a fix the same command runs again.
+
+| It says | Do |
+|---|---|
+| `couldn't download Rook REF` / `couldn't download uv` / `uv couldn't bring Python 3.12` / `packages didn't install` | as for Linux: network to GitHub, PyPI, or a wrong `REF`; `install.log` in the folder has the rest |
+| `that Rook source has no Windows worker` | `REF` is older than this installer: use a newer one |
+| `it needs tar.exe` | Windows 10 older than 1803: not covered |
+| `covers Windows on x64` | ARM64 Windows: not covered (PyNaCl has no ARM64 Windows wheel) |
+| `this worker belongs to the hub at X` / `is there already` / `a scheduled task called ... is there already` | as for Linux; `-Dir` and `-Name` for a second one |
+| `Starting it: as a sign-in task ...` and then nothing | not elevated, and that user is not signed in: the task starts at their sign-in. Run the install elevated to start it at boot |
+| `this machine didn't link to the hub: ...` | the last line says why (the hub's address, a refused code): as for Linux |
+| the old `shell.exec` timed out | run it again with `timeout: 900` |
+
+**Later updates (Windows).** The same command with a newer `REF`, no `HUB`, no `-Code`. Through the old
+worker, as in step 3. Through the **new** worker itself it works too: the install sees it runs under the
+worker it would stop, hands itself to a one-shot scheduled task, `rook-core-worker-update`, and answers at
+once with `Detached:` and the log to read, `%TEMP%\rook-core-worker-update.log` of the worker's account:
+
+```
+call worker=<moniker> cap=shell.exec args={"cmd": "& ([scriptblock]::Create((irm https://raw.githubusercontent.com/Bake-Ware/rook/REF/deploy/install/install-worker.ps1))) -Ref REF"} why="update the worker"
+call worker=<moniker> cap=shell.exec args={"cmd": "Get-Content $env:TEMP\rook-core-worker-update.log -Tail 5"} why="see the update"
+```
+
+After a hub deploy, `setting.set worker this` moves linked Windows workers too, with no install.
+
+**Uninstall (Windows).** `... install-worker.ps1))) -Uninstall`, through the old worker (or the new one,
+which detaches as above). It removes its task and its folder, nothing else; its last line starts with
+`Rook worker removed:`.
+
+**Retiring the old Windows worker** is Bake's call, through the **new** worker's `shell.exec`. Find its task,
+then disable and stop it; leave its folder:
+
+```
+Get-ScheduledTask | Where-Object { $_.TaskName -match 'rook' } | Select TaskName,State,TaskPath
+Disable-ScheduledTask -TaskName <its task>; Stop-ScheduledTask -TaskName <its task>
+```
+
+Never touch `rook-core-worker`.
+
+**Not on Windows.** Temperature in health (Windows shows it only to administrators, through WMI, and most
+machines have none there); GPU busy and VRAM only for NVIDIA (nvidia-smi), as AMD's come from Linux's
+/sys; signals are what Windows has: `KILL` ends the command and everything it started, `INT` is Ctrl-C (typed,
+on a terminal), `TERM`, `HUP` and `QUIT` are Ctrl-Break, which a program may handle or not.
+
+**PowerShell's own ways.** Windows PowerShell 5.1 can drop output it is still laying out as a table (and the
+errors after it) when the command ends with `exit`: end with `| Out-String` before `exit`, or leave `exit`
+out (the code is then 0, or 1 after an error). cmd.exe expands `%VAR%` when it reads the line, so a
+variable `set` on the same line is not seen there. A Python run by the command writes to a pipe in the
+machine's code page unless told otherwise (`-X utf8`, or `env: {"PYTHONUTF8": "1"}`).
