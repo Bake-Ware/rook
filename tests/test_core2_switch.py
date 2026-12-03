@@ -209,3 +209,127 @@ def test_the_3_11_2_stand_in_really_filters_nothing(tmp_path, tarfile_as):
             t.extractall(tmp_path / "in", filter="data")
         t.extractall(tmp_path / "in")
     assert (tmp_path / "escaped").read_text() == "x"
+
+
+# -- a follower that keeps trying (brief M5) ------------------------------------------
+
+class Hub:
+    """A hub's two GETs on loopback: /worker/version and the artefact. A path in
+    ``stall`` takes that many requests in and never answers them, as the TLS
+    ClientHello pianobar sent on 2 Dec was never answered."""
+
+    def __init__(self, tar_path, version="n"):
+        import http.server
+        import threading
+        hub = self
+        self.stall, self.asked, self.held = {}, [], threading.Event()
+        self.want = {"version": version, "url": "/worker/n.tar.gz",
+                     "sha256": hashlib.sha256(tar_path.read_bytes()).hexdigest()}
+        self.tar = tar_path.read_bytes()
+
+        class Handler(http.server.BaseHTTPRequestHandler):
+            def do_GET(self):
+                hub.asked.append(self.path)
+                if hub.stall.get(self.path, 0) > 0:
+                    hub.stall[self.path] -= 1
+                    hub.held.wait()             # connection open, not a byte back
+                    return
+                body = json.dumps(hub.want).encode() if self.path == "/worker/version" else hub.tar
+                self.send_response(200)
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+
+            def log_message(self, *a):
+                pass
+
+        self.server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+        self.server.daemon_threads = True
+        self.url = f"http://127.0.0.1:{self.server.server_address[1]}"
+        threading.Thread(target=self.server.serve_forever, daemon=True).start()
+
+    def close(self):
+        self.held.set()
+        self.server.shutdown()
+        self.server.server_close()
+
+
+def until(cond, seconds=20.0):
+    import time
+    end = time.monotonic() + seconds
+    while not cond():
+        assert time.monotonic() < end, "timed out waiting"
+        time.sleep(0.02)
+
+
+@pytest.fixture
+def quick(monkeypatch):
+    monkeypatch.setattr(switch, "ASK_SECS", 0.1)
+    monkeypatch.setattr(switch, "HTTP_SECS", 0.5, raising=False)   # raising: so the old code can be shown failing
+
+
+def test_a_connection_that_never_answers_is_noticed_and_tried_again_until_the_move(sw, tmp_path, quick, caplog):
+    """Pianobar, 2 Dec: the switch sat for ever in one GET nobody answered. Here the hub's version and its
+    file each go unanswered once, on a healthy link, after one announce: both stalls are logged, the
+    follower tries again by itself, and moves once the hub answers."""
+    tar(tmp_path / "n.tar.gz", {"start": "#!/bin/sh\n"})
+    hub = Hub(tmp_path / "n.tar.gz")
+    hub.stall = {"/worker/version": 1, "/worker/n.tar.gz": 1}
+    sw.url = hub.url
+    moved = []
+    f = switch.Follower(sw, lost=lambda: False, move=moved.append)
+    caplog.set_level("INFO", logger="rook.worker.switch")
+    try:
+        f.start()
+        f.heard("n")                            # the only announce
+        until(lambda: moved)
+        f.join(5)
+    finally:
+        hub.close()
+    assert moved == ["n"] and not f.is_alive() and (sw.versions / "n" / "start").is_file()
+    assert hub.asked.count("/worker/version") == 3 and hub.asked.count("/worker/n.tar.gz") == 2
+    lines = [(r.getMessage(), r.fields) for r in caplog.records if r.name == "rook.worker.switch"]
+    stalls = [fields for msg, fields in lines if msg in ("hub not asked for its version", "version not ready")]
+    assert len(stalls) == 2 and all("timed out" in fields["error"] for fields in stalls), lines
+    assert all(fields["again_in_s"] == 0.1 for fields in stalls)
+
+
+def test_a_failed_prepare_is_tried_again_without_another_announce_until_the_hub_wants_0_5(sw, monkeypatch, quick):
+    answers = iter([{"version": "n"}] * 3 + [{"version": "0.5"}])
+    asked = []
+
+    def ask(url):
+        asked.append(url)
+        return next(answers, {"version": "0.5"})
+
+    def prepare(want):
+        raise subprocess.CalledProcessError(1, "prepare")
+    monkeypatch.setattr(switch, "ask", ask)
+    monkeypatch.setattr(sw, "prepare", prepare)
+    moved = []
+    f = switch.Follower(sw, lost=lambda: False, move=moved.append)
+    f.start()
+    f.heard("n")
+    until(lambda: len(asked) == 4)              # three failed tries, then the hub wants 0.5
+    import time
+    time.sleep(1.0)                             # ten ASK_SECS: no more asking on a healthy link
+    assert len(asked) == 4 and moved == [] and f.wanted is False and f.is_alive()
+
+
+def test_a_failed_prepare_is_tried_again_until_it_works(sw, monkeypatch, quick):
+    monkeypatch.setattr(switch, "ask", lambda url: {"version": "n"})
+    tries = []
+
+    def prepare(want):
+        tries.append(want)
+        if len(tries) < 3:
+            raise ValueError("not yet")
+        return want["version"]
+    monkeypatch.setattr(sw, "prepare", prepare)
+    moved = []
+    f = switch.Follower(sw, lost=lambda: False, move=moved.append)
+    f.start()
+    f.heard("n")
+    until(lambda: moved)
+    f.join(5)
+    assert moved == ["n"] and len(tries) == 3 and not f.is_alive()
