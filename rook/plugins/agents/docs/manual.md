@@ -35,7 +35,7 @@ go through the house agent.
 - `agent.chat.send {agent, text}` messages it and waits for the reply
   (`wait: false` answers at once). It wakes the agent if it sleeps.
 - `agent.chat.read {agent, after}` reads your session with it; pass `next`
-  back as `after`.
+  back as `after`. `working` says whether a turn is running in it now.
 - Children and guests may use both: this plugin adds `agent.chat.*` to the
   `child` and `guest` presets.
 - A direct message to the band's Telegram or Discord bot, once you linked
@@ -100,6 +100,45 @@ engine). Changing an agent's model is `agent.update {id, revision, model:
 {two, three}}`; its engine, `agent.update {backend}`; the default engine,
 `setting.set {plugin: agent, key: backend, value}`. A model the engine
 doesn't list is still passed on as given.
+
+### Progress while a turn runs
+
+An engine whose turn cap declares a `progress` arg (a `str`; the
+`agent.backend` contract itself is unchanged) gets the session stream's id
+there and appends what the turn does to it as it goes; the agents plugin
+finds out which engines do from `hub.manifests` (once at start, and on an
+engine's first turn when it was installed since). An engine that doesn't
+declare it is called exactly as before and nothing changes. The
+reply is still one `turn` event `{role: reply, text, usage?}` after them, so
+`agent.chat.send` with `wait`, speech, the Telegram and Discord bridges and
+the phone app see no difference. Dreams have no session and get no
+`progress`.
+
+Each progress event is a `status` event in the session with
+`state: working` and one of:
+
+| `progress` | Fields | What |
+|---|---|---|
+| `delta` | `text?`, `thinking?` | Reply text and thinking text since the last delta (coalesced: about ten a second at most, and always before a step or the result). Concatenate them. |
+| `step` | `step`, `tool`, `cap?`, `worker?`, `why?`, `stream?`, `summary?` | A tool call starting. `step` is its id. A Rook call is `tool: rook` with its `cap`, `worker` and `why`; following a Rook stream is `tool: rook.stream` with `worker` and `stream`; anything else is the tool's name and a short `summary` of its input. |
+| `done` | `step`, `ok`, `summary?`, `worker?`, `stream?` | That call ended, and how (`ok: false`: it failed or was refused; a hold is `ok: true`, "held: waits for a person"). A Rook call that answered a stream (a terminal, a process, or a call still running) names its `worker` and `stream`. |
+| `usage` | `tokens_in`, `tokens_out`, `elapsed` | Tokens so far (in counts cached context too) and seconds since the turn started; the last one is the turn's total. |
+
+For example:
+
+```
+{"state": "working", "progress": "step", "step": "toolu_01Je6m", "tool": "rook",
+ "cap": "shell.open", "worker": "cachyrig", "why": "Check uptime"}
+{"state": "working", "progress": "done", "step": "toolu_01Je6m", "ok": true,
+ "worker": "cachyrig", "stream": "s_0123456789abcdef", "summary": "{\"stream\":\"s_0123456789abcdef\"}"}
+{"state": "working", "progress": "delta", "text": "Ran the echo and the "}
+{"state": "working", "progress": "usage", "tokens_in": 80909, "tokens_out": 575, "elapsed": 6.2}
+```
+
+`agent.chat.tail {worker, stream, after?, wait?}` reads such a stream as
+plain text (colour codes dropped) with your own rights on that worker; the
+dock uses it to show a step's terminal. agents-claude-code reports
+progress; agents-codex and agents-opencode don't yet.
 
 ## Agents page
 
@@ -170,6 +209,17 @@ window, and Rookie leaves the chat window to point there and comes back.
 Closing the chat window puts the pane back, Rookie with it; the two
 windows find each other with a BroadcastChannel, so reloading either one
 keeps one chat.
+
+While the agent works, the chat shows one live block where the dots were:
+the reply as it streams in, its thinking (folded; tap to open), a row per
+step as it happens (running, then a tick or a cross with a short result),
+the last lines of a step's terminal or process while the turn runs, and
+time, tokens in and out and tokens a second. When the reply lands the
+block folds into one line under it ("4 steps · 11 s · 1.3k tokens", the
+tokens the agent wrote), which opens to the steps again. A reload shows
+finished turns folded and picks a running one up live; a turn the hub
+never finished (it restarted) folds with "stopped". An engine that
+reports nothing shows the dots and the time, and the reply alone.
 
 ## Identity
 

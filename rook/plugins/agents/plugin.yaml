@@ -13,7 +13,7 @@
 # what both may. Code: scripts/agents.py.
 manifest: 1
 plugin: agent
-version: 0.5.3
+version: 0.6.0
 title: Agents
 doc: Agents with a persona, a backend, persistent sessions, a private notepad and curated memory.
 package: agents
@@ -31,8 +31,10 @@ source: https://github.com/Bake-Ware/rook
 # hub.workers, setting.list: whether a worker serving agent.backend (or the
 # worker a hub-run one names) is online (agent.site, agent.engines).
 # *.models: an engine's own list of models (agent.models).
+# stream.read: a terminal or process a step of a turn opened, for the dock
+# (agent.chat.tail), as the person reading it.
 uses: ["agent.backend", "notify.channel.send", "hub.manifests", "knowledge.get", "hub.workers", "setting.list",
-       "*.models"]
+       "*.models", "stream.read"]
 
 settings:
   warm: { type: duration, default: 10m, doc: How long an agent that isn't always-on stays awake after its last message. }
@@ -119,7 +121,10 @@ caps:
       wait: { type: bool, default: true, doc: "Wait for the reply; false: answer at once, read it later with agent.chat.read." }
     result: { type: map }
   chat.read:
-    doc: Your session with an agent, after a cursor (owners may read anyone's with party).
+    doc: >-
+      Your session with an agent, after a cursor (owners may read anyone's with party), and whether a turn
+      is running in it now (working). While a turn runs, an engine that reports progress adds status events
+      {state: working, progress: delta|step|done|usage, ...} before the reply (docs/manual.md).
     risk: read
     scope: multi-user
     idempotent: true
@@ -131,6 +136,21 @@ caps:
       limit: { type: int, default: 50, min: 1, max: 500 }
       wait: { type: float, default: 0, min: 0, max: 60, doc: Seconds to wait for something new. }
       party: { type: str, doc: "Owners: whose session (person:<name> or agent:<name>)." }
+    result: { type: map }
+  chat.tail:
+    doc: >-
+      The output of a terminal or process a step of an agent's turn opened (the worker and stream its
+      progress names), as plain text after a cursor; read with your own rights on that worker.
+    risk: read
+    scope: multi-machine
+    idempotent: true
+    timeout: 75s          # wait may hold the call up to 50 s
+    run: scripts/agents.py:chat_tail
+    args:
+      worker: { type: str, required: true }
+      stream: { type: str, required: true, pattern: "^s_[0-9a-f]{16}$" }
+      after: { type: int, default: 0, min: 0, doc: "The last seq you saw; pass back next." }
+      wait: { type: float, default: 0, min: 0, max: 50, doc: Seconds to wait for more output. }
     result: { type: map }
   note:
     doc: Write to an agent's private notepad (the agent itself, or an owner). Durable things go here; the dream cycle curates them into memory (agent.memory.*).
@@ -236,7 +256,7 @@ shell:
   rookie: { file: shell/rookie.js }
   rookie-map: { file: shell/rookie-map.js }
   chat-widgets: { file: shell/chat-widgets.js }
-  dock: { file: shell/dock.js, caps: [agent.chat.send, agent.chat.read, agent.site, agent.look, secret.list, secret.set] }
+  dock: { file: shell/dock.js, caps: [agent.chat.send, agent.chat.read, agent.chat.tail, agent.site, agent.look, secret.list, secret.set] }
   look: { file: shell/look.js, caps: [agent.look] }
 
 # Children and guests may talk to agents (inside their presets' limits).

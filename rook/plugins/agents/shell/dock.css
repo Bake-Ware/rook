@@ -54,6 +54,31 @@ body.no-rookie #rookie-home { display: none; }
 .msg.aside { align-self: center; color: var(--dim); font: 10px var(--mono); letter-spacing: .3px; }
 .msg.bad { color: var(--bad); font-size: 13px; }
 .msg .dots { color: var(--dim); font: 14px var(--mono); padding: 0 4px; }
+/* the turn as it happens (dock.js "the turn as it happens"), and folded under the reply */
+.msg.doing { align-self: stretch; max-width: 100%; }
+.msg .steps { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 5px; min-width: 0; }
+.msg .steps:empty { display: none; }
+.step { display: grid; grid-template-columns: 14px minmax(0, 1fr); column-gap: 6px; font: 11.5px/1.45 var(--mono);
+  color: var(--fg-soft); min-width: 0; }
+.step .mark::before { content: "\2022"; color: var(--accent); }
+.step.running .mark::before { animation: step-pulse 1.2s ease-in-out infinite; }
+.step.ok .mark::before { content: "\2713"; color: var(--good); }
+.step.bad .mark::before { content: "\2715"; color: var(--bad); }
+.step .what { overflow-wrap: anywhere; }
+.step .why, .step .out, .step .tail { grid-column: 2; overflow-wrap: anywhere; color: var(--dim); }
+.step .why { font: 12px/1.4 var(--sans); }
+.step.bad .out { color: var(--bad); }
+.step .tail { margin: 3px 0 0; padding: 6px 8px; max-height: 9.5em; overflow-y: auto; white-space: pre-wrap;
+  background: var(--panel2); border: 1px solid var(--line); font: 11px/1.35 var(--mono); color: var(--fg-soft); }
+.msg .think summary, .msg .did summary { cursor: pointer; font: 10.5px var(--mono); letter-spacing: .3px; color: var(--dim); }
+.msg .think .think-text { margin-top: 4px; padding-left: 8px; border-left: 2px solid var(--line2); white-space: pre-wrap;
+  overflow-wrap: anywhere; font-size: 12.5px; line-height: 1.5; color: var(--dim); }
+.msg .meter { font: 10px var(--mono); letter-spacing: .3px; color: var(--dim2); }
+.msg .meter:empty { display: none; }
+.msg .did { min-width: 0; }
+.msg .did[open] { display: flex; flex-direction: column; gap: 6px; }
+.msg .did[open] summary { margin-bottom: 2px; }
+@keyframes step-pulse { 50% { opacity: .25; } }
 #dock-form { display: flex; gap: 8px; align-items: flex-end; padding: 10px 12px; border-top: 1px solid var(--line); }
 #dock-form textarea { flex: 1; min-width: 0; resize: none; min-height: 42px; max-height: 160px; font-size: 13.5px; }
 #dock-form button { background: var(--accent-bg); border-color: var(--accent-line); color: var(--accent); padding: 10px 14px; }
@@ -150,7 +175,7 @@ body.setup .msg .text { font-size: 14px; }
 }
 body.setup .rook-art { opacity: .3; }
 #work .work-form, #work .card, #work .secrets, #work .status { background: var(--overlay); }
-@media (prefers-reduced-motion: reduce) { #rookie-say { transition: none; } }
+@media (prefers-reduced-motion: reduce) { #rookie-say { transition: none; } .step.running .mark::before { animation: none; } }
 
 /* the chat in its own window (/?chat): only the chat; the main window's pane is closed meanwhile */
 body.chat-out #dock { display: none !important; }

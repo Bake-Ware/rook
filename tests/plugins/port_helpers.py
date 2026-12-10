@@ -172,14 +172,15 @@ class FakeNet:
 
 def on_worker(plugin: str, cap: str, args: dict | None = None, *, os_name: str = "linux",
               appliance: dict | None = None, settings: dict | None = None, net: FakeNet | None = None,
-              data: Path | None = None):
+              data: Path | None = None, hub_streams=None):
     """Run a hub plugin's ``on: worker`` cap as the hub does, for a worker that
     serves only the primitives: the real shell and file plugins with their
     streams (shell.open, the worker's stream.*), and ``net`` (a FakeNet: the
     Rust worker's net.*, serial.open and stream.*). ``ctx.worker`` names it
     and ``ctx.call_on`` reaches it. Returns (result, [(cap, args)] it
     called); a failure raises KitError. ``settings``: the plugin's hub
-    settings; ``data``: the hub's plugin data folder (the plugin's is data/<plugin>)."""
+    settings; ``data``: the hub's plugin data folder (the plugin's is data/<plugin>);
+    ``hub_streams``: the hub's stream store (ctx.streams)."""
     from types import SimpleNamespace
 
     from rook.core2.hub.plugins import HubPlugins
@@ -217,7 +218,7 @@ def on_worker(plugin: str, cap: str, args: dict | None = None, *, os_name: str =
             except CallError as e:
                 return {"ok": False, "error": e.message}
         hub = HubPlugins(records=RecordStore(), contracts=Contracts(), call=call,
-                         settings={plugin: settings} if settings else None, data_dir=data)
+                         settings={plugin: settings} if settings else None, data_dir=data, streams=hub_streams)
         await hub.load(PLUGINS / plugin)
         try:
             return await hub.run(cap, args, ME, worker={"id": "w1", "name": "kaiju", "os": os_name},

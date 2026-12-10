@@ -358,6 +358,7 @@ def test_turns_resume_the_backend_session_with_the_agents_system_prompt(rig):
         (_, a1, c1), (_, a2, _) = rig.backend.turns()
         assert a1["prompt"] == "Message from person:bake:\n\nhow are we doing?"
         assert "session" not in a1 and a2["session"] == "h1"           # resumed
+        assert "progress" not in a1             # an engine whose turn doesn't take it never sees it
         # The agent itself, acting for the person behind the message.
         assert (c1.person, c1.agent) == ("person:bake", "agent:pm") and c1.why == "agent pm answers person:bake"
         # Its harness reaches the hub with a token for that pair, ended after the turn.
@@ -409,7 +410,7 @@ def test_each_party_has_its_own_session(rig):
             await rig.call("chat_send", Caller(person="person:bake", agent="agent:pm", band="b1", why="x"),
                            agent="pm", text="hi me")
         empty = await rig.call("chat_read", GUEST, agent="pm")
-        assert empty == {"stream": None, "events": [], "next": 0, "closed": False}
+        assert empty == {"stream": None, "events": [], "next": 0, "closed": False, "working": False}
     run(rig, body)
 
 
@@ -696,4 +697,79 @@ def test_secret_references_in_a_turns_text_stay_text(rig):
         assert "{⁠{ secret : github-pat }}" in args["prompt"]
         inert = next(iter(rig.modules.values())).inert
         assert inert("no refs {{here}}") == "no refs {{here}}"
+    run(rig, body)
+
+
+# -- progress while a turn runs ----------------------------------------------------------
+
+class Reporting(Backend):
+    """An engine whose turn cap takes ``progress`` (as hub.manifests shows its
+    caps) and reports into that stream the way agents-claude-code does."""
+
+    def __init__(self, streams):
+        super().__init__()
+        self.streams = streams
+
+    async def __call__(self, cap, args, caller, target=None, contract=None):
+        if cap == "hub.manifests" and args["section"] == "caps":
+            out = (await super().__call__(cap, args, caller))["manifests"]
+            return {"manifests": [*out, {"plugin": "agents-fake", "version": "1.0.0", "caps": {
+                "agents-fake.turn": {"args": {"prompt": {"type": "str"}, "progress": {"type": "str"}}}}}]}
+        if "progress" in args:
+            for body in ({"progress": "step", "step": "t1", "tool": "rook", "cap": "shell.open", "worker": "w1"},
+                         {"progress": "done", "step": "t1", "ok": True, "worker": "w1", "stream": "s_00000000000000aa"},
+                         {"progress": "delta", "text": "echo "}):
+                self.streams.append(args["progress"], "status", {"state": "working", **body}, by="agents-fake")
+        return await super().__call__(cap, args, caller, target, contract)
+
+
+def test_an_engine_that_reports_progress_streams_it_into_the_session(tmp_path):
+    """The engine gets the session stream as progress and its events land
+    before the reply, which is the same as without them; chat.read says
+    whether a turn is running."""
+    rig = Rig(tmp_path)
+    rig.backend = Reporting(rig.streams)
+
+    async def body():
+        assert rig.rt.reporting == {"agents-fake.turn": True}
+        rig.backend.hold = asyncio.Event()
+        sent = await rig.call("chat_send", agent="pm", text="hello", wait=False)
+        await until(lambda: rig.backend.turns())
+        assert (await rig.call("chat_read", agent="pm"))["working"] is True
+        rig.backend.hold.set()
+        await until(lambda: rig.rt.streams.get(sent["stream"]).last_seq == 6)
+        (_, args, _), = rig.backend.turns()
+        assert args["progress"] == sent["stream"]
+        events = await rig.events("pm")
+        assert [t for t, _ in events] == ["input", "turn", "status", "status", "status", "turn"]
+        assert [d["progress"] for t, d in events if t == "status"] == ["step", "done", "delta"]
+        assert events[-1][1] == {"role": "reply", "text": "echo hello", "usage": {"input_tokens": 3}}
+        assert (await rig.call("chat_read", agent="pm"))["working"] is False
+        # dreams have no session to report to
+        rig.rt.rec.note.create(agent="pm", text="remember this")
+        await rig.call("dream", name="pm")
+        assert "progress" not in rig.backend.dreams()[-1][1]
+    run(rig, body)
+
+
+def test_the_dock_tails_a_steps_stream_as_text(rig):
+    """agent.chat.tail reads the stream on its worker as the caller, bytes as
+    plain text (a character split across two events whole, colours gone)."""
+    import base64
+    seen = []
+
+    async def fake(cap, args, caller, target=None, contract=None):
+        seen.append((cap, args, caller, target))
+        chunks = [b"\x1b[32mok\xe2", b"\x9c\x93\x1b[0m\r\nnext\n"]
+        return {"events": [{"seq": 4 + i, "type": "bytes", "b64": base64.b64encode(c).decode()}
+                           for i, c in enumerate(chunks)] + [{"seq": 6, "type": "status", "data": {"state": "closed"}}],
+                "next": 6, "closed": True, "dropped": 0}
+
+    async def body():
+        rig.backend = fake
+        out = await rig.call("chat_tail", worker="w1", stream="s_00000000000000aa", after=3, wait=20)
+        assert out == {"text": "ok\u2713\nnext\n", "next": 6, "closed": True}
+        (cap, args, caller, target), = seen
+        assert (cap, target, caller.person, caller.plugin) == ("stream.read", "w1", "person:bake", "agent")
+        assert args == {"stream": "s_00000000000000aa", "after": 3, "wait": 20.0, "limit": 200}
     run(rig, body)
