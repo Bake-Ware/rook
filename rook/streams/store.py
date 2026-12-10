@@ -4,7 +4,7 @@
   byte budget; a reader that fell behind is told how many events it missed.
   Terminals and processes, on the worker that runs them.
 * :class:`SqliteStore`: durable. Every event is kept until the stream is
-  deleted. Rooms, huddles and agent sessions, on the hub.
+  deleted, or its owner forgets that event. Rooms, huddles and agent sessions, on the hub.
 
 Both answer the same calls; :class:`rook.streams.Streams` picks one per
 stream from its spec and does the waiting, checking and lifecycle. Stores
@@ -224,6 +224,17 @@ class SqliteStore:
         events = [self._event(r) for r in rows]
         nxt = events[-1].seq if len(events) >= limit else last
         return events, nxt, 0
+
+    def forget(self, sid: str, seqs) -> None:
+        """Erase these events; ``last_seq`` stays, so no seq is ever reused."""
+        with self._lock:
+            self._db.execute("BEGIN IMMEDIATE")
+            try:
+                self._db.executemany("DELETE FROM events WHERE stream=? AND seq=?", [(sid, int(s)) for s in seqs])
+                self._db.execute("COMMIT")
+            except BaseException:
+                self._db.execute("ROLLBACK")
+                raise
 
     def list(self) -> list[Meta]:
         with self._lock:

@@ -123,6 +123,16 @@ class Streams:
         self._producers.pop(sid, None)
         self._notify(sid)
 
+    def forget(self, sid: str, seqs) -> None:
+        """Erase some events of a durable stream for good (live telemetry once
+        it served; its owner decides). The others keep their seq and the
+        stream's last seq stays, so a reader's cursor never skips or repeats
+        a kept event."""
+        if self._store(sid) is not self.durable:
+            raise StreamError(f"stream {sid} is bounded: it drops old events itself")
+        self.durable.forget(sid, seqs)
+        self._report(sid, "update")
+
     # -- events ------------------------------------------------------------
 
     def append(self, sid: str, type_: str, body, by: str = "") -> Event:

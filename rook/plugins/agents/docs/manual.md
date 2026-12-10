@@ -119,7 +119,7 @@ Each progress event is a `status` event in the session with
 
 | `progress` | Fields | What |
 |---|---|---|
-| `delta` | `text?`, `thinking?` | Reply text and thinking text since the last delta (coalesced: about ten a second at most, and always before a step or the result). Concatenate them. |
+| `delta` | `text?`, `thinking?` | Reply text and thinking text since the last delta (coalesced: about ten a second at most, and always before a step or the result). Concatenate them. Gone once the turn ends (below). |
 | `step` | `step`, `tool`, `cap?`, `worker?`, `why?`, `stream?`, `summary?` | A tool call starting. `step` is its id. A Rook call is `tool: rook` with its `cap`, `worker` and `why`; following a Rook stream is `tool: rook.stream` with `worker` and `stream`; anything else is the tool's name and a short `summary` of its input. |
 | `done` | `step`, `ok`, `summary?`, `worker?`, `stream?` | That call ended, and how (`ok: false`: it failed or was refused; a hold is `ok: true`, "held: waits for a person"). A Rook call that answered a stream (a terminal, a process, or a call still running) names its `worker` and `stream`. |
 | `usage` | `tokens_in`, `tokens_out`, `elapsed` | Tokens so far (in counts cached context too) and seconds since the turn started; the last one is the turn's total. |
@@ -134,6 +134,18 @@ For example:
 {"state": "working", "progress": "delta", "text": "Ran the echo and the "}
 {"state": "working", "progress": "usage", "tokens_in": 80909, "tokens_out": 575, "elapsed": 6.2}
 ```
+
+Live progress is kept only while it is live (Bake, Dec 10 2026: "drop the
+chunks once the reply lands and keep only the steps and the final answer").
+When a turn's reply or error lands, its `delta` events and all its `usage`
+events but the last are deleted from the session; its `step` and `done`
+events, that last `usage` and the reply stay. The rest of the session keeps
+its `seq`s, so a cursor (`after`) is still good: a reader never misses or
+sees twice an event that stays, it just doesn't get the deleted ones. The
+session's `tidied` attr is the seq it is tidy up to. A turn the hub never
+finished (it stopped mid-turn) keeps its deltas until the next turn in that
+session ends. At start the plugin tidies every session once the same way,
+which clears the deltas of turns that finished before this.
 
 `agent.chat.tail {worker, stream, after?, wait?}` reads such a stream as
 plain text (colour codes dropped) with your own rights on that worker; the
@@ -216,10 +228,13 @@ step as it happens (running, then a tick or a cross with a short result),
 the last lines of a step's terminal or process while the turn runs, and
 time, tokens in and out and tokens a second. When the reply lands the
 block folds into one line under it ("4 steps · 11 s · 1.3k tokens", the
-tokens the agent wrote), which opens to the steps again. A reload shows
-finished turns folded and picks a running one up live; a turn the hub
-never finished (it restarted) folds with "stopped". An engine that
-reports nothing shows the dots and the time, and the reply alone.
+tokens the agent wrote), which opens to the steps and the time and tokens.
+The thinking is not kept after the turn (the hub drops the streamed text
+once the reply lands), so the folded block never shows it. A reload shows
+finished turns folded and picks a running one up live, thinking included;
+a turn the hub never finished (it restarted) folds with "stopped". An
+engine that reports nothing shows the dots and the time, and the reply
+alone.
 
 ## Identity
 

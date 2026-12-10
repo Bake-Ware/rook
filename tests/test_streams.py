@@ -207,6 +207,62 @@ def test_delete_erases(hub):
         hub.delete(m.id)
 
 
+def test_forget_erases_some_events_and_cursors_hold(tmp_path):
+    """A durable stream's owner forgets some events: the rest keep their seq,
+    last_seq stays (no seq is reused, also after a restart), and a reader's
+    cursor, wherever it was, neither skips nor repeats a kept event (paged
+    reads and a waiting reader included). Bounded streams refuse."""
+    path = str(tmp_path / "s.db")
+    db = SqliteStore(path)
+    s = Streams(durable=db)
+    m = s.open("session")
+    for i in range(1, 11):
+        s.append(m.id, "status", {"state": "working", "n": i})
+    seen = []
+    s.on_change = lambda sid, change: seen.append(change)
+    s.forget(m.id, [2, 3, 4, 7, 99])          # 99: never there, no harm
+    assert seen == ["update"] and s.get(m.id).last_seq == 10
+    assert hub_seqs(s, m.id, 0) == [1, 5, 6, 8, 9, 10]
+    for cursor in range(0, 11):                # a reader that stopped anywhere, a forgotten seq too
+        assert hub_seqs(s, m.id, cursor) == [q for q in (1, 5, 6, 8, 9, 10) if q > cursor]
+    pages, after = [], 0
+    while True:                                # two at a time, passing next back
+        out = run(s.read(m.id, after, limit=2))
+        pages += [e.seq for e in out["events"]]
+        if not out["events"]:
+            break
+        after = out["next"]
+    assert pages == [1, 5, 6, 8, 9, 10] and after == 10
+    assert s.search("working") and run(s.read(m.id, 8))["next"] == 10
+
+    async def waiting():
+        task = asyncio.ensure_future(s.read(m.id, 10, wait=5))
+        await asyncio.sleep(0.05)
+        s.forget(m.id, [9])                    # nothing new: the reader keeps waiting
+        await asyncio.sleep(0.05)
+        assert not task.done()
+        s.append(m.id, "turn", {"role": "reply", "text": "done"})
+        return await task
+    got = run(waiting())
+    assert [e.seq for e in got["events"]] == [11] and got["next"] == 11
+    db.close()
+    s = Streams(durable=SqliteStore(path))
+    assert s.append(m.id, "status", {"state": "idle"}).seq == 12          # never a forgotten seq again
+    assert hub_seqs(s, m.id, 0) == [1, 5, 6, 8, 10, 11, 12]
+    s.durable.close()
+    b = Streams()
+    with pytest.raises(StreamError):
+        b.forget("s_0000000000000000", [1])    # no such stream
+    term = b.open("terminal")
+    b.append(term.id, "bytes", b"x")
+    with pytest.raises(StreamError):
+        b.forget(term.id, [1])                 # a bounded stream drops its own
+
+
+def hub_seqs(s, sid, after):
+    return [e.seq for e in run(s.read(sid, after))["events"]]
+
+
 def test_durable_streams_survive_a_restart(tmp_path):
     path = str(tmp_path / "s.db")
     db = SqliteStore(path)

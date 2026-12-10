@@ -716,17 +716,26 @@ class Reporting(Backend):
             return {"manifests": [*out, {"plugin": "agents-fake", "version": "1.0.0", "caps": {
                 "agents-fake.turn": {"args": {"prompt": {"type": "str"}, "progress": {"type": "str"}}}}}]}
         if "progress" in args:
-            for body in ({"progress": "step", "step": "t1", "tool": "rook", "cap": "shell.open", "worker": "w1"},
-                         {"progress": "done", "step": "t1", "ok": True, "worker": "w1", "stream": "s_00000000000000aa"},
-                         {"progress": "delta", "text": "echo "}):
+            for body in PROGRESS:
                 self.streams.append(args["progress"], "status", {"state": "working", **body}, by="agents-fake")
         return await super().__call__(cap, args, caller, target, contract)
+
+
+# What Reporting appends while a turn runs: seqs 3-8 after the input (1) and the prompt (2).
+PROGRESS = ({"progress": "step", "step": "t1", "tool": "rook", "cap": "shell.open", "worker": "w1"},
+            {"progress": "done", "step": "t1", "ok": True, "worker": "w1", "stream": "s_00000000000000aa"},
+            {"progress": "delta", "thinking": "Let me see."},
+            {"progress": "usage", "tokens_in": 10, "tokens_out": 2, "elapsed": 0.5},
+            {"progress": "delta", "text": "echo "},
+            {"progress": "usage", "tokens_in": 10, "tokens_out": 4, "elapsed": 0.9})
 
 
 def test_an_engine_that_reports_progress_streams_it_into_the_session(tmp_path):
     """The engine gets the session stream as progress and its events land
     before the reply, which is the same as without them; chat.read says
-    whether a turn is running."""
+    whether a turn is running. While it runs everything is there; once the
+    reply lands the deltas and the earlier usage are gone, the steps, the
+    last usage and the reply stay, and cursors hold."""
     rig = Rig(tmp_path)
     rig.backend = Reporting(rig.streams)
 
@@ -734,21 +743,103 @@ def test_an_engine_that_reports_progress_streams_it_into_the_session(tmp_path):
         assert rig.rt.reporting == {"agents-fake.turn": True}
         rig.backend.hold = asyncio.Event()
         sent = await rig.call("chat_send", agent="pm", text="hello", wait=False)
+        sid = sent["stream"]
         await until(lambda: rig.backend.turns())
-        assert (await rig.call("chat_read", agent="pm"))["working"] is True
+        mid = await rig.call("chat_read", agent="pm")
+        assert mid["working"] is True and mid["next"] == 8
+        assert [e["data"].get("progress") for e in mid["events"]] == [
+            None, None, "step", "done", "delta", "usage", "delta", "usage"]          # live: all of it
+        # One reader stopped on a delta; another waits at the end for the reply.
+        waiting = asyncio.ensure_future(rig.call("chat_read", agent="pm", after=8, wait=5))
+        await asyncio.sleep(0.05)
         rig.backend.hold.set()
-        await until(lambda: rig.rt.streams.get(sent["stream"]).last_seq == 6)
+        got = await waiting
+        assert [e["seq"] for e in got["events"]] == [9] and got["next"] == 9
+        assert got["events"][0]["data"]["role"] == "reply"
+        await until(lambda: rig.rt.streams.get(sid).attrs.get("tidied") == 9)
         (_, args, _), = rig.backend.turns()
-        assert args["progress"] == sent["stream"]
-        events = await rig.events("pm")
-        assert [t for t, _ in events] == ["input", "turn", "status", "status", "status", "turn"]
-        assert [d["progress"] for t, d in events if t == "status"] == ["step", "done", "delta"]
+        assert args["progress"] == sid
+        read = await rig.call("chat_read", agent="pm")
+        assert [e["seq"] for e in read["events"]] == [1, 2, 3, 4, 8, 9] and read["next"] == 9
+        events = [(e["type"], e["data"]) for e in read["events"]]
+        assert [d["progress"] for t, d in events if t == "status"] == ["step", "done", "usage"]
+        assert events[4][1]["tokens_out"] == 4                                 # the last usage
         assert events[-1][1] == {"role": "reply", "text": "echo hello", "usage": {"input_tokens": 3}}
-        assert (await rig.call("chat_read", agent="pm"))["working"] is False
+        assert read["working"] is False
+        late = await rig.call("chat_read", agent="pm", after=5)               # stopped on a delta
+        assert [e["seq"] for e in late["events"]] == [8, 9] and late["next"] == 9
+        # the next turn numbers on from 9 and is tidied the same way
+        await rig.call("chat_send", agent="pm", text="again")
+        assert [e["seq"] for e in (await rig.call("chat_read", agent="pm", after=9))["events"]] == [
+            10, 11, 12, 13, 17, 18]
+        assert rig.rt.streams.get(sid).attrs["tidied"] == 18
         # dreams have no session to report to
         rig.rt.rec.note.create(agent="pm", text="remember this")
         await rig.call("dream", name="pm")
         assert "progress" not in rig.backend.dreams()[-1][1]
+    run(rig, body)
+
+
+def test_a_turn_that_fails_is_tidied_too(tmp_path):
+    """An error ends a turn like a reply: its deltas go, its steps and last usage stay."""
+    rig = Rig(tmp_path)
+    rig.backend = Reporting(rig.streams)
+
+    async def body():
+        rig.backend.fail = "the engine fell over"
+        with pytest.raises(KitError):
+            await rig.call("chat_send", agent="pm", text="hello")
+        events = await rig.events("pm")
+        assert [(t, d.get("progress") or d.get("role") or d.get("state")) for t, d in events] == [
+            ("input", None), ("turn", "prompt"), ("status", "step"), ("status", "done"), ("status", "usage"),
+            ("status", "error")]
+        assert events[-1][1]["error"] == "the engine fell over" and events[4][1]["tokens_out"] == 4
+    run(rig, body)
+
+
+def test_old_sessions_are_tidied_once_and_an_unfinished_turn_with_the_next(tmp_path):
+    """A session that holds deltas from before (finished turns, and a turn the
+    hub never finished, then the hub restarted): at start the finished turns
+    are tidied quietly and the unfinished one is left; it goes once the next
+    turn in that session ends (here at once: its message comes back with
+    nobody waiting on it)."""
+    rig = Rig(tmp_path)
+    s = rig.streams
+    sid = s.open("session", title="pm with person:bake", producer="agents.pm",
+                 participants=["agent:pm", "person:bake"],
+                 attrs={"plugin": "agent", "agent": "pm", "party": "person:bake"}).id
+    w = {"state": "working"}
+    for type_, body, by in (
+            ("input", {"text": "first"}, "person:bake"),                                         # 1
+            ("turn", {"role": "prompt", "text": "first", "by": "person:bake"}, "agents.pm"),     # 2
+            ("status", {**w, **PROGRESS[0]}, "agents-fake"),                                     # 3
+            ("status", {**w, **PROGRESS[2]}, "agents-fake"),                                     # 4
+            ("status", {**w, **PROGRESS[3]}, "agents-fake"),                                     # 5
+            ("status", {**w, **PROGRESS[4]}, "agents-fake"),                                     # 6
+            ("status", {**w, **PROGRESS[5]}, "agents-fake"),                                     # 7
+            ("turn", {"role": "reply", "text": "echo first"}, "agents.pm"),                      # 8
+            ("input", {"text": "second"}, "person:bake"),                                        # 9
+            ("turn", {"role": "prompt", "text": "second", "by": "person:bake"}, "agents.pm"),    # 10
+            ("status", {**w, **PROGRESS[2]}, "agents-fake"),                                     # 11
+            ("status", {**w, **PROGRESS[3]}, "agents-fake"),                                     # 12
+            ("status", {**w, **PROGRESS[4]}, "agents-fake")):                                    # 13: the hub stopped
+        s.append(sid, type_, body, by=by)
+    meta = s.durable.get(sid)
+    meta.input_seq = 1                 # the runner had taken "first"; "second" was still in hand
+    s.durable.save(meta)
+
+    async def body():
+        await until(lambda: s.get(sid).attrs.get("tidied") == 8)
+        assert [e.seq for e in (await s.read(sid))["events"]] == [1, 2, 3, 7, 8, 9, 10, 11, 12, 13]
+        out = await rig.call("chat_send", agent="pm", text="third")
+        assert out["text"] == "echo third"
+        events = (await s.read(sid))["events"]
+        assert [e.seq for e in events] == [1, 2, 3, 7, 8, 9, 10, 12, 14, 15, 16, 17, 18]
+        assert [(e.type, e.body.get("progress") or e.body.get("role") or e.body.get("state"))
+                for e in events[7:]] == [("status", "usage"), ("input", None), ("turn", "prompt"),
+                                         ("status", "error"), ("turn", "prompt"), ("turn", "reply")]
+        assert "nobody is waiting" in events[10].body["error"]
+        assert s.get(sid).attrs["tidied"] == 18
     run(rig, body)
 
 

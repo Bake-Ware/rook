@@ -212,7 +212,8 @@ def turn(ctx, prompt, session=None, cwd=None, model=None, effort=None, system=No
 def test_an_engine_that_reports_progress(tmp_path):
     """The hub routes agent.backend with progress to an engine whose turn
     takes it (found from hub.manifests), its events land in the person's
-    session before the reply, and the reply is what it always was."""
+    session before the reply, and the reply is what it always was; once it
+    lands the delta is gone and the other events keep their seqs."""
     lib = tmp_path / "lib"
     (lib / "agents-local" / "scripts").mkdir(parents=True)
     (lib / "agents-local" / "plugin.yaml").write_text(REPORTER)
@@ -235,9 +236,11 @@ def test_an_engine_that_reports_progress(tmp_path):
             turn = hub.journal.query(cap="agents-local.turn", limit=1)[0]
             assert turn["ok"] and turn["args"]["progress"] == out["result"]["stream"]
             read = (await call(hub, owner, "agent.chat.read", agent="house"))["result"]
-            assert [(e["type"], e["data"].get("role") or e["data"].get("progress")) for e in read["events"]] == [
-                ("input", None), ("turn", "prompt"), ("status", "step"), ("status", "done"), ("status", "delta"),
-                ("status", "usage"), ("turn", "reply")]
+            # the reply landed: the delta is gone (seq 5), the rest keep their seqs
+            assert [(e["seq"], e["type"], e["data"].get("role") or e["data"].get("progress"))
+                    for e in read["events"]] == [
+                (1, "input", None), (2, "turn", "prompt"), (3, "status", "step"), (4, "status", "done"),
+                (6, "status", "usage"), (7, "turn", "reply")]
             assert all(e["by"] == "agents-local" and e["data"]["state"] == "working"
                        for e in read["events"] if e["type"] == "status")
             assert read["events"][-1]["data"] == {"role": "reply", "text": "brain: how is the box?"}
