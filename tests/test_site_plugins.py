@@ -144,7 +144,7 @@ async def scenario(tmp_path):
                 status, reply = await ask(client, "POST", base + "/api/plugins", {"path": str(folder)})
                 assert status == 400 and reply["code"] == code and said in reply["message"], (change, reply)
                 assert reply["next"]
-            assert [p["name"] for p in hub.plugins.list()] == ["access-android", "agents", "agents-claude-code", "app-android", "appliance", "battery", "calendar", "call", "clipboard-android", "clock", "contact", "file", "firmware", "hid-android", "location", "media-android", "net", "notification-android", "phone", "screen-android", "shell", "sms", "sound-android", "speech", "tasks", "tv", "tv-roku", "ui-android", "worker", "shelf"]   # the defaults first (PL7)
+            assert [p["name"] for p in hub.plugins.list()] == ["access-android", "agents", "agents-claude-code", "app-android", "appliance", "battery", "calendar", "call", "clipboard-android", "clock", "contact", "file", "firmware", "hid-android", "knowledge", "location", "media-android", "net", "notification-android", "phone", "screen-android", "shell", "sms", "sound-android", "speech", "tasks", "tv", "tv-roku", "ui-android", "worker", "shelf"]   # the defaults first (PL7)
             # The check before an install already says what to fix in the manifest.
             status, reply = await ask(client, "POST", base + "/api/plugins/check", {"path": str(tmp_path / "other0")})
             assert status == 400 and "leaves the plugin's folder" in reply["message"]

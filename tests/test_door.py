@@ -140,6 +140,8 @@ async def scenario(tmp_path):
                 "concept.archive", "concept.create", "concept.get", "concept.history", "concept.list",  # the tasks
                 "concept.pool", "concept.search", "concept.update",                               # plugin (P1)
                 "firmware.add", "firmware.list", "firmware.offer", "firmware.remove", "firmware.want",  # the firmware feed (E1)
+                "knowledge.archive", "knowledge.create", "knowledge.get", "knowledge.history",      # the wiki (cutover P2)
+                "knowledge.link", "knowledge.list", "knowledge.review", "knowledge.search", "knowledge.update",
                 "project.archive", "project.create", "project.get", "project.history", "project.list",  # the tasks
                 "project.search", "project.update",                                               # plugin (P1)
                 "speech.status", "speech.voices",                                                  # the speech plugin (V1)

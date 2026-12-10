@@ -41,6 +41,8 @@ def test_records(tmp_path):
                                            {"type": "concept.concept", "plugin": "tasks"},    # tasks, projects and
                                            {"type": "concept.concept.history", "plugin": "tasks"},   # concepts (P1)
                                            {"type": "config", "plugin": "core"},
+                                           {"type": "knowledge", "plugin": "knowledge"},          # the wiki (cutover P2)
+                                           {"type": "knowledge-revision", "plugin": "knowledge"},
                                            {"type": "note", "plugin": "notes"},
                                            {"type": "project.project", "plugin": "tasks"},
                                            {"type": "project.project.history", "plugin": "tasks"},
@@ -136,6 +138,8 @@ def test_records(tmp_path):
                                            {"type": "concept.concept", "plugin": "tasks"},    # tasks, projects and
                                            {"type": "concept.concept.history", "plugin": "tasks"},   # concepts (P1)
                                            {"type": "config", "plugin": "core"},
+                                           {"type": "knowledge", "plugin": "knowledge"},          # the wiki (cutover P2)
+                                           {"type": "knowledge-revision", "plugin": "knowledge"},
                                            {"type": "note", "plugin": "notes"},
                                            {"type": "project.project", "plugin": "tasks"},
                                            {"type": "project.project.history", "plugin": "tasks"},

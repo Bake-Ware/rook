@@ -1,0 +1,9 @@
+{
+  "name": "knowledge",
+  "version": "0.1.0",
+  "hub": {"module": "hub.py"},
+  "site": {
+    "pages": [{"segment": "Work", "title": "Knowledge", "file": "site/knowledge.js"}]
+  },
+  "skill": "skills/knowledge.md"
+}
