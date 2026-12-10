@@ -43,7 +43,11 @@ progress, ...}`, before the reply:
     done   {step, ok, summary?, worker?, stream?}   it ended; worker and stream: a terminal or process it opened
     usage  {tokens_in, tokens_out, elapsed}   tokens so far and seconds since the turn started
 
-The reply event is unchanged. An engine that reports nothing runs as before. `agent.chat.read` also answers
+The reply event is unchanged. An engine that reports nothing runs as before. Once a turn's reply or error is
+in, its `delta` events and every `usage` but its last are deleted from the conversation, and the progress
+stream's own recording with them (Bake, 10 Dec, on 0.5's PR 501: "drop the chunks once the reply lands and keep
+only the steps and the final answer"; `tidy`): its steps, their results and its last usage stay, for the
+folded line under the reply. `agent.chat.read` also answers
 `working`: whether a turn of that conversation is running now. `agent.chat.tail {worker, stream, after, wait}`
 reads a step's terminal or process as plain text for the dock.
 
@@ -317,9 +321,53 @@ class Progress:
                 await self.call._hub.streams.close(self.source, "The turn it shows has ended.", **self.call._actor)
             except Error as e:
                 log.info("progress stream %s left open: %s", self.source, e.message["message"])
+        hub = self.call._hub                     # copied: its recording goes (`tidy`); the stream stays, empty
+        with hub._lock, hub._db:
+            hub._db.execute("DELETE FROM stream_data WHERE stream = (SELECT guid FROM streams WHERE guid = ? OR "
+                            "moniker = ?)", (self.source, self.source))
 
 
 READ_WAIT = 40                    # seconds one read of a progress stream waits; it reads again until it closes
+
+
+def tidy(call, record_guid):
+    """Live telemetry is ephemeral (Bake, 10 Dec, on 0.5's PR 501: "drop the chunks once the reply lands and keep
+    only the steps and the final answer"). Once a turn's reply or error is in, its `delta` progress (the reply
+    and thinking text as they streamed) and all its `usage` but the last leave the conversation; its steps,
+    their results and that last usage stay. 0.5's Runtime.tidy, on core's stream table: it looks from the
+    conversation's `tidied` mark (a position, kept in its record) up to its last finished turn only, so a
+    running turn is left alone and one the hub never finished goes when the next one there finishes. Deleting
+    rows leaves every other position as it was, and the last row (that reply or error) is never one of them,
+    so a reader's cursor holds: a read from a gone position gives what comes after it. Never raises."""
+    try:
+        record = call.get(record_guid)
+        stream, mark = record["body"]["stream"], record["body"].get("tidied")
+        mark = mark if isinstance(mark, int) else -1
+        drop, pending, usage, end = [], [], None, mark
+        with call._hub._lock:
+            rows = call._hub._db.execute("SELECT position, data FROM stream_data WHERE stream = ? AND position > ? "
+                                         "ORDER BY position", (stream, mark)).fetchall()
+        for row in rows:
+            got = json.loads(row["data"])
+            kind, data = got.get("type"), got.get("data") or {}
+            if kind == "turn" and data.get("role") == "prompt":
+                usage = None                                        # a turn of its own: its last usage stays
+            elif kind == "turn" and data.get("role") == "reply" or kind == "status" and data.get("state") == "error":
+                drop, pending, usage, end = drop + pending, [], None, row["position"]
+            elif kind == "status" and data.get("state") == "working":
+                if data.get("progress") == "delta":
+                    pending.append(row["position"])
+                elif data.get("progress") == "usage":
+                    pending += [usage] if usage is not None else []
+                    usage = row["position"]
+        if drop:
+            with call._hub._lock, call._hub._db:
+                call._hub._db.executemany("DELETE FROM stream_data WHERE stream = ? AND position = ?",
+                                          [(stream, position) for position in drop])
+        if end > mark:
+            call.update(record_guid, body=dict(call.get(record_guid)["body"], tidied=end))
+    except Exception:                    # noqa: BLE001 - tidying never costs a turn; the next one tries again
+        log.exception("The house agent's conversation %s was not tidied", record_guid)
 
 
 async def turn(call, record_guid, by, text, seq=None, said=None):
@@ -398,6 +446,7 @@ async def turn(call, record_guid, by, text, seq=None, said=None):
         return {"error": message}
     finally:
         _working.discard(record_guid)
+        tidy(call, record_guid)                  # its reply or error is in: its deltas go
         if token is not None:
             _turning.discard(token["token"])
             ended = _from_parts("turn_ended")
@@ -564,6 +613,7 @@ def made(call):
                 call.append(sess["body"]["stream"], event("status", f"agent:{HOUSE}", {
                     "state": "error", "error": "nobody is waiting on this message any more (the hub restarted "
                                                "before the agent answered); send it again"}))
+        tidy(call, sess["guid"])                 # what turns finished before this load, or just ended above, left
 
 
 _TEXT = {"type": "string"}

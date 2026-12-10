@@ -488,7 +488,7 @@ RECORDED = {
                "0.6.3": "fd7bf7036abda5d8a16f8e93a1734d06e272348f6bc857d09a6298bcc4d75919",    # dockHooks.reply, for the mic's spoken replies (V1)
                "0.6.4": "f2879b66a10982867f5e851916e8d2e5ea181e0db73f0f904ad0ad96999ddd9d",   # import05.py: 0.5's agents at cutover; history sessions left alone (I1)
                "0.6.5": "5b7bbb4461397ebe3fc0965a3011c0c66aaf0c783deed84a9cc6051f3854ce57",   # agent.skill reads a knowledge page of kind skill (cutover P2)
-               "0.7.0": "TBD"},   # the turn as it happens: progress, working, agent.chat.tail; deltas go once the reply lands (S3)
+               "0.7.0": "0cb90b75c86d454e9315a6862fa0acd401c718f8fb3288ff3c671b0a1b276a05"},   # the turn as it happens: progress, working, agent.chat.tail; deltas go once the reply lands (S3)
     "agents-claude-code": {"0.1.0": "79653aecb79c275eb65a7f1d5d88081c22f33e3f31767d3ef963aa47c26b8eeb",
                            "0.2.0": "8ba8ef43fb7160bc68a51939eb74dd0d074349f965c6e1f52ce15caa88e784e9",   # fork, schema, precompact
                            "0.2.1": "7d348fd4df50731a87406c363072e095badb72d58b24266f9f7fa3a7e2ef0b3a",   # the hook names itself (User-Agent)

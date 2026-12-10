@@ -213,36 +213,49 @@ def turn_of(events, reply_seq):
 def test_a_turn_reports_into_its_conversation_before_the_reply(tmp_path):
     """The whole path: the house agent opens agents-claude-code.progress on the engine's worker, the turn
     reports there, and every line lands in the conversation as a status event between the prompt and an
-    unchanged reply. working is true while the turn runs and false after; the progress stream is closed."""
+    unchanged reply. working is true while the turn runs and false after; the progress stream is closed.
+    Once the reply is in, the turn's deltas and all its usage but the last are gone (Bake's ruling, live PR
+    501): its steps, their results and that last usage stay, and a reader's cursor holds."""
     async def body(rig, claude):
-        claude.plays("tools", at=50)
+        claude.plays("tools", at=82)                    # held after the reply's text, before the result
         await rig.say("show me", wait=False)
-        mid = await rig.until(lambda got: len(working(got)) >= 3)
+        mid = await rig.until(lambda got: "".join(e["data"].get("text", "") for e in working(got)).endswith("as expected."))
         assert (await rig.events())["working"] is True
         assert not replies(mid)
+        live = working(mid)
+        kinds = [e["data"]["progress"] for e in live]
+        assert kinds.count("step") == 4 and kinds.count("done") == 4 and kinds.count("usage") > 1
+        streamed = "".join(e["data"].get("text", "") for e in live if e["data"]["progress"] == "delta")
+        on_a_delta = next(e["seq"] for e in live if e["data"]["progress"] == "delta")
         claude.release()
         events = await rig.until(lambda got: len(replies(got)) == 1)
         assert (await rig.events())["working"] is False
         reply = next(e for e in events if e["type"] == "turn" and e["data"]["role"] == "reply")
+        assert reply["data"]["text"] == streamed and streamed.startswith("Ran the echo")
+        assert reply["data"]["usage"]["output_tokens"] == 575
         turn = turn_of(events, reply["seq"])
         assert [e["type"] for e in turn[1:-1]] == ["status"] * (len(turn) - 2)     # only progress in between
         shown = working(turn)
         assert {e["by"] for e in shown} == {"agents-claude-code"}
-        assert [e["data"]["progress"] for e in shown].count("step") == 4
-        assert [e["data"]["progress"] for e in shown].count("done") == 4
-        assert "".join(e["data"].get("text", "") for e in shown) == reply["data"]["text"]
-        assert reply["data"]["text"].startswith("Ran the echo") and reply["data"]["usage"]["output_tokens"] == 575
+        kept = [e["data"]["progress"] for e in shown]
+        assert sorted(kept) == ["done"] * 4 + ["step"] * 4 + ["usage"] and kept[-1] == "usage"   # no delta, one usage
+        assert [e for e in live if e["data"]["progress"] in ("step", "done")] == shown[:-1]          # as they were
         assert shown[-1]["data"] == {"state": "working", "progress": "usage", "tokens_in": 8 + 8743 + 72158,
                                      "tokens_out": 575, "elapsed": shown[-1]["data"]["elapsed"]}
+        assert [e["seq"] for e in events] == sorted(e["seq"] for e in events) and events[-1] == reply   # holes only
+        # a reader whose cursor sat on a deleted delta reads on from there
+        after = await rig.events(after=on_a_delta)
+        assert after["events"] and after["events"][-1] == reply and all(e["seq"] > on_a_delta for e in after["events"])
         assert "--include-partial-messages" in claude.argv()[-1]
-        # the progress stream: one per turn, opened as the person, closed by the engine when the turn ended
+        # the progress stream: one per turn, opened as the person, closed by the engine, its recording gone
         found = (await rig.tool("stream", action="search", query="agents-claude-code.progress"))[1]["streams"]
         assert len(found) == 1 and not found[0]["open"] and found[0]["closed_by"] == "worker"
         assert found[0]["opened_by"] == rig.hub.auth.get_user(rig.user["guid"])["moniker"]
-        # the next turn resumes the session, and reports again
+        assert (await rig.tool("stream", action="read", stream=found[0]["moniker"]))[1]["entries"] == []
+        # the next turn resumes the session, reports again, and numbers on after the last
         await rig.say("again", wait=False)
         events = await rig.until(lambda got: len(replies(got)) == 2)
-        assert len(working(events)) == 2 * len(shown)
+        assert len(working(events)) == 2 * len(shown) and events[-1]["seq"] > reply["seq"]
         assert "b197450b-5679-4184-bcfd-07760efe6c1e" in claude.argv()[-1]
     run(tmp_path, body)
 
@@ -253,7 +266,7 @@ def test_progress_goes_to_the_conversation_the_turn_belongs_to(tmp_path):
     plugin writes progress into the conversation it queued the turn for, whoever sent the message: a job's
     message here, and nothing reaches anyone else's conversation."""
     async def body(rig, claude):
-        claude.plays("thinking")
+        claude.plays("thinking")                           # thinking and one step: step, done, usage stay
         bob = rig.hub.auth.create_user("Bob", "his password")
         bobs = rig.hub.auth.mint("agent", user=bob["guid"])
         failed, sent = await rig.tool("call", token=bobs, worker="hub", cap="agent.chat.send",
@@ -264,7 +277,9 @@ def test_progress_goes_to_the_conversation_the_turn_belongs_to(tmp_path):
         await rig.ok("hub", "event.emit", name="house.ping", payload={})
         events = await rig.until(lambda got: len(replies(got)) == 1)
         assert events[0]["data"]["from"].startswith("job:")
-        assert "".join(e["data"].get("thinking", "") for e in working(events)).startswith("The arithmetic checks out")
+        # its thinking streamed here and went once the reply landed (Bake's ruling): its last usage stays
+        assert [e["data"]["progress"] for e in working(events)] == ["step", "done", "usage"]
+        assert working(events)[-1]["data"]["tokens_out"] > 0
         failed, bobs_own = await rig.tool("call", token=bobs, worker="hub", cap="agent.chat.read",
                                           args={"agent": "house"}, why=WHY)
         assert not failed
@@ -319,6 +334,8 @@ def test_a_hub_restart_mid_turn_still_says_send_it_again(tmp_path):
         await rig.linked()
         events = (await rig.events())["events"]
         assert events[-1]["type"] == "status" and "send it again" in events[-1]["data"]["error"]
+        assert working(events) and not [e for e in working(events) if e["data"]["progress"] == "delta"]   # tidied
+        assert [e["data"]["progress"] for e in working(events)].count("usage") == 1
         claude.release()
     run(tmp_path, body)
 

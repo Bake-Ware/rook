@@ -544,7 +544,9 @@ function chatClosed() {
 // text as it streams, thinking (folded), a row per step (running, then done or failed) with a few lines
 // of a step's terminal, and time and tokens. An engine that reports progress adds status events
 // {state: working, progress: delta|step|done|usage} to the conversation (the agents plugin's hub.py);
-// one that reports nothing shows just the dots, as before.
+// one that reports nothing shows just the dots, as before. Once the turn ends the hub drops its text
+// deltas (Bake, Dec 10, live PR 501: "keep only the steps and the final answer"), so the folded block is
+// the steps and the meter: thinking shows only while the turn runs, live or after a reload.
 
 function thinking(on) {
   if (on) doingBlock();
@@ -690,8 +692,9 @@ async function tail(d, li, worker, stream) {
 }
 
 // The turn ended: the block folds into a line under the reply ("6 steps ·
-// 41 s · 3.2k tokens"), which opens to what it did. Nothing to fold (an
-// engine that reports nothing): the reply alone, as before. `row`: the
+// 41 s · 3.2k tokens"), which opens to its steps and the meter (no thinking:
+// the hub doesn't keep it past the turn). Nothing to fold (an engine that
+// reports nothing): the reply alone, as before. `row`: the
 // reply's message (none: the fold gets a row of its own); `finished`:
 // false when the turn failed or never ended.
 function endDoing(row, finished) {
@@ -701,7 +704,7 @@ function endDoing(row, finished) {
   d.closed = true;
   clearInterval(d.timer);
   d.row.remove();
-  if (!d.count && !d.usage && !d.thought.trim()) return;
+  if (!d.count && !d.usage) return;
   const bits = [];
   if (d.count) bits.push(d.count + (d.count === 1 ? " step" : " steps"));
   if (d.usage) bits.push(Math.round(d.usage.elapsed) + " s", tokens(d.usage.tokens_out) + " tokens");
@@ -712,11 +715,9 @@ function endDoing(row, finished) {
     for (const box of fold.querySelectorAll(".tail")) box.scrollTop = box.scrollHeight;   // its newest lines
     fold.scrollIntoView({ block: "nearest" });
   });
-  fold.append(el("summary", {}, bits.join(" \u00b7 ") || "Thinking"));
-  d.think.lastChild.textContent = d.thought.trim();
-  d.think.hidden = !d.thought.trim();
+  fold.append(el("summary", {}, bits.join(" \u00b7 ")));
   meter(d);
-  fold.append(d.think, d.list);
+  fold.append(d.list);
   if (d.usage) fold.append(d.meter);
   if (row) row.append(fold);
   else {
@@ -840,7 +841,7 @@ function show(ev, live) {
     }
     bubble("me", text);
   } else if (ev.type === "turn" && d.role === "prompt") {
-    if (dock.doing && dock.doing.count + dock.doing.reply.length) endDoing(null, false);   // one that never finished
+    if (dock.doing && (dock.doing.count + dock.doing.reply.length || dock.doing.usage)) endDoing(null, false);   // one that never finished
     doingBlock(live ? 0 : ev.at);
   } else if (ev.type === "status" && d.state === "working") {
     doing(d, live);
