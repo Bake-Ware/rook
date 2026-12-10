@@ -116,7 +116,10 @@ def _agent(call, args):
 
 
 def _sessions(call):
-    return [r for r in call.search(SESSION, limit=-1) if r["body"].get("agent") == HOUSE]
+    """The house agent's conversations with people. A conversation 0.5 kept with an agent or a job (brief
+    I1, import05.py) is kept as history: no turn, restart notice or dream takes it up."""
+    return [r for r in call.search(SESSION, limit=-1) if r["body"].get("agent") == HOUSE
+            and str(r["body"].get("party") or "person:").startswith("person:")]
 
 
 def session(call, person, create):
