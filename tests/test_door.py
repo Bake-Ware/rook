@@ -137,8 +137,16 @@ async def scenario(tmp_path):
                 "agent.memory.misses", "agent.memory.pin", "agent.memory.search", "agent.memory.show",  # look and setup:
                 "agent.memory.unpin", "agent.setup", "agent.site", "agent.skill",                  # HA3; memory: MEM5)
                 "appliance.add", "appliance.list", "appliance.remove",                             # the appliance plugin (T1)
+                "concept.archive", "concept.create", "concept.get", "concept.history", "concept.list",  # the tasks
+                "concept.pool", "concept.search", "concept.update",                               # plugin (P1)
                 "firmware.add", "firmware.list", "firmware.offer", "firmware.remove", "firmware.want",  # the firmware feed (E1)
-                "speech.status", "speech.voices", "voice.stt", "voice.tts"]                        # the speech plugin (V1)
+                "project.archive", "project.create", "project.get", "project.history", "project.list",  # the tasks
+                "project.search", "project.update",                                               # plugin (P1)
+                "speech.status", "speech.voices",                                                  # the speech plugin (V1)
+                "task.archive", "task.claim", "task.comment", "task.comment.list", "task.create",  # the tasks
+                "task.get", "task.handoff", "task.history", "task.link", "task.list", "task.release",  # plugin (P1)
+                "task.request_signoff", "task.search", "task.signoff", "task.signoff.list", "task.update",
+                "voice.stt", "voice.tts"]                                                          # the speech plugin (V1)
             failed, matched = await tool(session, "caps", match="join")
             assert [(g["worker"], [c["name"] for c in g["caps"]]) for g in matched["caps"]] == [
                 ("hub", ["worker.join-token"]), (moniker, [])]

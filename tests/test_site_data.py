@@ -207,8 +207,16 @@ async def scenario(tmp_path):
                                       {"type": "agent-session", "plugin": "agents", "count": 0},
                                       {"type": "appliance", "plugin": "appliance", "count": 0},   # T1
                                       {"type": "blob", "plugin": "core", "count": 2},
+                                      {"type": "concept.concept", "plugin": "tasks", "count": 0},   # P1
+                                      {"type": "concept.concept.history", "plugin": "tasks", "count": 0},
                                       {"type": "config", "plugin": "core", "count": 2},   # desk's and nas's (CF1)
-                                      {"type": "note", "plugin": "notes", "count": 2}]
+                                      {"type": "note", "plugin": "notes", "count": 2},
+                                      {"type": "project.project", "plugin": "tasks", "count": 0},
+                                      {"type": "project.project.history", "plugin": "tasks", "count": 0},
+                                      {"type": "task.comment", "plugin": "tasks", "count": 0},
+                                      {"type": "task.signoff", "plugin": "tasks", "count": 0},
+                                      {"type": "task.task", "plugin": "tasks", "count": 0},
+                                      {"type": "task.task.history", "plugin": "tasks", "count": 0}]
             status, reply = await ask(client, "GET", base + "/api/records?type=note")
             assert [r["title"] for r in reply["records"]] == ["Desk", "Lamp setup"]
             note = reply["records"][1]
