@@ -37,8 +37,15 @@ def test_records(tmp_path):
         assert records.list_types(hub) == [{"type": "agent", "plugin": "agents"},           # the house agent (HA2)
                                            {"type": "agent-session", "plugin": "agents"},
                                            {"type": "appliance", "plugin": "appliance"},      # the appliances (T1)
-                                           {"type": "blob", "plugin": "core"}, {"type": "config", "plugin": "core"},
-                                           {"type": "note", "plugin": "notes"}]
+                                           {"type": "blob", "plugin": "core"},
+                                           {"type": "concept.concept", "plugin": "tasks"},    # tasks, projects and
+                                           {"type": "concept.concept.history", "plugin": "tasks"},   # concepts (P1)
+                                           {"type": "config", "plugin": "core"},
+                                           {"type": "note", "plugin": "notes"},
+                                           {"type": "project.project", "plugin": "tasks"},
+                                           {"type": "project.project.history", "plugin": "tasks"},
+                                           {"type": "task.comment", "plugin": "tasks"}, {"type": "task.signoff", "plugin": "tasks"},
+                                           {"type": "task.task", "plugin": "tasks"}, {"type": "task.task.history", "plugin": "tasks"}]
 
         # 2. Alice directly and an agent holding Alice's token each create a note (K1, G1).
         shopping = records.create(hub, "note", "Shopping", "for the weekend",
@@ -125,8 +132,15 @@ def test_records(tmp_path):
         assert records.list_types(hub) == [{"type": "agent", "plugin": "agents"},           # the house agent (HA2)
                                            {"type": "agent-session", "plugin": "agents"},
                                            {"type": "appliance", "plugin": "appliance"},      # the appliances (T1)
-                                           {"type": "blob", "plugin": "core"}, {"type": "config", "plugin": "core"},
-                                           {"type": "note", "plugin": "notes"}]
+                                           {"type": "blob", "plugin": "core"},
+                                           {"type": "concept.concept", "plugin": "tasks"},    # tasks, projects and
+                                           {"type": "concept.concept.history", "plugin": "tasks"},   # concepts (P1)
+                                           {"type": "config", "plugin": "core"},
+                                           {"type": "note", "plugin": "notes"},
+                                           {"type": "project.project", "plugin": "tasks"},
+                                           {"type": "project.project.history", "plugin": "tasks"},
+                                           {"type": "task.comment", "plugin": "tasks"}, {"type": "task.signoff", "plugin": "tasks"},
+                                           {"type": "task.task", "plugin": "tasks"}, {"type": "task.task.history", "plugin": "tasks"}]
     finally:
         hub.close()
 

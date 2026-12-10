@@ -52,7 +52,7 @@ async def scenario(tmp_path):
 
             # 1. Before the install: no Library segment.
             status, reply = await ask(client, "GET", base + "/api/session")
-            assert [s["segment"] for s in reply["nav"]] == ["Hub"] and reply["components"] == []
+            assert [s["segment"] for s in reply["nav"]] == ["Hub", "Work"] and reply["components"] == []
 
             # 2. Install the sample through the Settings page: with no restart, its page is in the
             #    nav under its new segment (P2), its component and settings section are listed (PL1, P4).
@@ -62,8 +62,8 @@ async def scenario(tmp_path):
             assert installed["pages"] == [{"segment": "Library", "title": "Shelf", "path": "/plugins/shelf/shelf"}]
             assert (installed["settings_sections"], installed["components"]) == (["Shelf"], ["book-card"])
             status, reply = await ask(client, "GET", base + "/api/session")
-            assert [s["segment"] for s in reply["nav"]] == ["Hub", "Library"]
-            assert reply["nav"][1]["pages"] == [{"id": "shelf/shelf", "label": "Shelf", "path": "/plugins/shelf/shelf",
+            assert [s["segment"] for s in reply["nav"]] == ["Hub", "Work", "Library"]
+            assert reply["nav"][2]["pages"] == [{"id": "shelf/shelf", "label": "Shelf", "path": "/plugins/shelf/shelf",
                                                  "script": f"/plugin-files/shelf/site/shelf.js?v={version(SHELF / 'site/shelf.js')}",
                                                  "plugin": "shelf"}]   # at its version (HA5)
             assert reply["components"] == [{"name": "book-card", "script": f"/plugin-files/shelf/site/book-card.js?v={version(SHELF / 'site/book-card.js')}",
@@ -144,7 +144,7 @@ async def scenario(tmp_path):
                 status, reply = await ask(client, "POST", base + "/api/plugins", {"path": str(folder)})
                 assert status == 400 and reply["code"] == code and said in reply["message"], (change, reply)
                 assert reply["next"]
-            assert [p["name"] for p in hub.plugins.list()] == ["access-android", "agents", "agents-claude-code", "app-android", "appliance", "battery", "calendar", "call", "clipboard-android", "clock", "contact", "file", "firmware", "hid-android", "location", "media-android", "net", "notification-android", "phone", "screen-android", "shell", "sms", "sound-android", "speech", "tv", "tv-roku", "ui-android", "worker", "shelf"]   # the defaults first (PL7)
+            assert [p["name"] for p in hub.plugins.list()] == ["access-android", "agents", "agents-claude-code", "app-android", "appliance", "battery", "calendar", "call", "clipboard-android", "clock", "contact", "file", "firmware", "hid-android", "location", "media-android", "net", "notification-android", "phone", "screen-android", "shell", "sms", "sound-android", "speech", "tasks", "tv", "tv-roku", "ui-android", "worker", "shelf"]   # the defaults first (PL7)
             # The check before an install already says what to fix in the manifest.
             status, reply = await ask(client, "POST", base + "/api/plugins/check", {"path": str(tmp_path / "other0")})
             assert status == 400 and "leaves the plugin's folder" in reply["message"]
@@ -164,7 +164,7 @@ async def scenario(tmp_path):
             assert reply["pins"][0] == dict(pins[0], gone="Plugin shelf has no page shelf now.")
             assert reply["pins"][1] == pins[1]
             status, reply = await ask(client, "GET", base + "/api/session")
-            assert [s["segment"] for s in reply["nav"]] == ["Hub"]      # the segment went with its last page
+            assert [s["segment"] for s in reply["nav"]] == ["Hub", "Work"]      # the segment went with its last page
             async with client.get(base + "/plugin-files/shelf/site/shelf.js") as response:
                 assert response.status == 404                          # no longer named by the manifest
             async with client.get(base + "/plugins/shelf/shelf") as response:
@@ -185,7 +185,7 @@ def test_plugin_site_loads_at_start(tmp_path):
     hub.close()
     hub = Hub(tmp_path / "hub")
     try:
-        assert [s["segment"] for s in site.navigation(hub)] == ["Hub", "Library"]
+        assert [s["segment"] for s in site.navigation(hub)] == ["Hub", "Work", "Library"]
         assert [c["name"] for c in site.plugin_components(hub)] == ["book-card"]
     finally:
         hub.close()
