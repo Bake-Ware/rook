@@ -362,14 +362,23 @@ async def chat_read(call, args):
             "closed": not got["open"]}
 
 
-def skill(call, args):
+async def skill(call, args):
+    """A skill a plugin declares, else the knowledge page of kind skill by that slug (0.5's agents:
+    the skill library lives in the knowledge store as its own kind; cutover brief P2)."""
     name = args.get("name")
     have = call.skills()
-    if name not in have:
+    if name in have:
+        front, body = skill_text(have[name][1])
+        return {"name": name, **front, "text": body.strip()}
+    try:
+        page = await call.call("hub", "knowledge.get", {"id": name}, f"Read skill {name}, kept as a knowledge page.")
+    except Exception:           # noqa: BLE001 - no knowledge plugin, or no such page
+        page = None
+    if not isinstance(page, dict) or page.get("kind") != "skill":
         raise Error("unknown_skill", f"No skill {name}.",
-                    f"The skills are {', '.join(sorted(have)) or 'none yet'}.")
-    front, body = skill_text(have[name][1])
-    return {"name": name, **front, "text": body.strip()}
+                    f"The skills are {', '.join(sorted(have)) or 'none yet'}, and knowledge pages of kind skill.")
+    return {"name": name, "description": page.get("title", ""), "text": (page.get("body") or "").strip(),
+            "page": page.get("slug") or page.get("id")}
 
 
 def agent_list(call, args):

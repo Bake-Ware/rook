@@ -105,7 +105,7 @@ async def narrow(tmp_path):
                 pages = [p for s in (await response.json())["nav"] for p in s["pages"]]
             async with client.get(base + "/api/settings") as response:
                 sections = [s["id"] for s in (await response.json())["sections"]]
-        assert [p["id"] for p in pages] == ["workers", "auth", "secrets", "jobs", "data", "settings", "tasks/tasks", "tasks/projects",
+        assert [p["id"] for p in pages] == ["workers", "auth", "secrets", "jobs", "data", "settings", "knowledge/knowledge", "tasks/tasks", "tasks/projects",
                                          "shelf/shelf"]
         assert {"hub", "plugins", "phone"} <= set(sections), sections
 

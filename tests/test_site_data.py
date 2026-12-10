@@ -210,6 +210,8 @@ async def scenario(tmp_path):
                                       {"type": "concept.concept", "plugin": "tasks", "count": 0},   # P1
                                       {"type": "concept.concept.history", "plugin": "tasks", "count": 0},
                                       {"type": "config", "plugin": "core", "count": 2},   # desk's and nas's (CF1)
+                                      {"type": "knowledge", "plugin": "knowledge", "count": 0},   # the wiki (cutover P2)
+                                      {"type": "knowledge-revision", "plugin": "knowledge", "count": 0},
                                       {"type": "note", "plugin": "notes", "count": 2},
                                       {"type": "project.project", "plugin": "tasks", "count": 0},
                                       {"type": "project.project.history", "plugin": "tasks", "count": 0},
