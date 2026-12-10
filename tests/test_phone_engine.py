@@ -41,7 +41,7 @@ def part(java):
 
 
 def test_on_the_app_agents_claude_code_announces_nothing():
-    assert list(part(java=False)) == [TURN]
+    assert list(part(java=False)) == [TURN, "agents-claude-code.progress"]      # its progress stream: S3
     assert part(java=True) == {}
 
 

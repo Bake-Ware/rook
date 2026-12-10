@@ -67,6 +67,19 @@ Added for the house agent's memory (brief MEM5), each optional, the arguments ab
                 turn's token, before it compacts the session, waiting until it has answered (the
                 memory dreams first). The hook's timeout is Claude Code's only way to say how long it
                 may take; it is set to HOOK_WAIT, which no dream comes near.
+
+Added for the chat as it happens (cutover brief S3; 0.5's PR 490, rook/plugins/agents-claude-code/scripts/
+claude.py), optional, the arguments above unchanged:
+
+    progress    the `turn` an agents-claude-code.progress stream was opened with on this worker (the agents
+                plugin opens it just before the turn). The turn then runs with --include-partial-messages and
+                --thinking-display summarized, and turns Claude Code's lines into progress as they arrive
+                (`Turn`): one JSON object a line on that stream, the reply and thinking text so far, each tool
+                call and how it went, and token usage. The stream closes when the turn ends. The agents plugin
+                copies each into the conversation the turn belongs to (its hub.py). No such stream here: the
+                turn runs as before, without reporting.
+
+The reply is made exactly as before, from the whole of Claude Code's output (`parse`).
 """
 
 import asyncio
@@ -76,6 +89,7 @@ import re
 import shutil
 import sys
 import tempfile
+import time
 from pathlib import Path
 
 from rook_worker import Cap
@@ -103,6 +117,11 @@ MODEL_VARS = ("ANTHROPIC_MODEL", "ANTHROPIC_DEFAULT_OPUS_MODEL", "ANTHROPIC_DEFA
               "ANTHROPIC_DEFAULT_HAIKU_MODEL", "ANTHROPIC_SMALL_FAST_MODEL", "CLAUDE_CODE_SUBAGENT_MODEL",
               "CLAUDE_CODE_AUTO_MODE_MODEL", "CLAUDE_CODE_BG_CLASSIFIER_MODEL")
 NO_KEY = "none"      # the token sent to an endpoint with no endpoint_key: anything but the worker's sign-in
+EVERY = 0.1          # seconds: reply and thinking text go out at most this often (about ten events a second)
+SHORT = 160          # characters of a step's input or result in its summary
+SERVER = "rook"      # the turn's Rook MCP server's name, so its tools are mcp__rook__call and mcp__rook__stream
+_progress = {}       # turn -> the progress stream opened for it (`progress`), until the turn takes it
+_held = set()        # the tasks that let a progress stream go when the hub closes it first
 
 
 class TurnFailed(Exception):
@@ -140,8 +159,11 @@ def environment(settings, model, base=None):
     return env
 
 
-def argv(settings, *, session=None, model=None, system=None, door_config=None, fork=False, schema=None, hook=None):
+def argv(settings, *, session=None, model=None, system=None, door_config=None, fork=False, schema=None, hook=None,
+         partial=False):
     out = [settings["claude"] or "claude", "-p", "--output-format", "stream-json", "--verbose"]
+    if partial:                      # text and thinking as they come, for progress (brief S3)
+        out += ["--include-partial-messages", "--thinking-display", "summarized"]
     if session:
         out += ["--resume", session]
         if fork:
@@ -174,7 +196,7 @@ def door_config(folder, url, token):
     path = Path(folder) / "rook-mcp.json"
     fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
     with os.fdopen(fd, "w", encoding="utf-8") as f:
-        json.dump({"mcpServers": {"rook": {"type": "http", "url": url,
+        json.dump({"mcpServers": {SERVER: {"type": "http", "url": url,
                                            "headers": {"Authorization": f"Bearer {token}"}}}}, f)
     return path
 
@@ -219,10 +241,11 @@ def hook_settings(folder, door_file, precompact):
 
 
 async def turn(args):
-    given = set(args) - {"prompt", "session", "cwd", "model", "effort", "system", "door", "fork", "schema", "precompact"}
+    given = set(args) - {"prompt", "session", "cwd", "model", "effort", "system", "door", "fork", "schema", "precompact",
+                         "progress"}
     if given:
-        raise TurnFailed(f"agents-claude-code.turn takes prompt, session, cwd, model, effort, system, door, fork, schema "
-                         f"and precompact; not {', '.join(sorted(given))}")
+        raise TurnFailed(f"agents-claude-code.turn takes prompt, session, cwd, model, effort, system, door, fork, schema, "
+                         f"precompact and progress; not {', '.join(sorted(given))}")
     if args.get("fork") and not args.get("session"):
         raise TurnFailed("fork needs session: the session to fork")
     precompact = args.get("precompact")
@@ -242,12 +265,15 @@ async def turn(args):
     elif not work.is_dir():
         raise TurnFailed(f"no folder {work}")
     chosen = settings()
+    shown = _progress.pop(args["progress"], None) if isinstance(args.get("progress"), str) else None
+    outbox = []
+    seen = Turn(outbox.append) if shown is not None else None
     temp = tempfile.mkdtemp(prefix="rook-turn-")
     try:
         door = door_config(temp, chosen["door_url"], args["door"]) if args.get("door") else None
         cmd = argv(chosen, session=session, model=model, system=args.get("system"), door_config=door,
                    fork=bool(args.get("fork")), schema=args.get("schema"),
-                   hook=hook_settings(temp, door, precompact) if precompact else None)
+                   hook=hook_settings(temp, door, precompact) if precompact else None, partial=seen is not None)
         try:
             proc = await asyncio.create_subprocess_exec(*cmd, cwd=str(work), stdin=asyncio.subprocess.PIPE,
                                                         stdout=asyncio.subprocess.PIPE,
@@ -257,7 +283,10 @@ async def turn(args):
             raise TurnFailed(f"{cmd[0]} not found: install Claude Code on this worker, or set its path with "
                              "config.set {worker, set: {\"agents-claude-code\": {\"claude\": \"/path/to/claude\"}}}") from None
         try:
-            out, err = await proc.communicate(prompt.encode("utf-8"))
+            if seen is None:
+                out, err = await proc.communicate(prompt.encode("utf-8"))
+            else:
+                out, err = await _as_it_comes(proc, prompt.encode("utf-8"), seen, outbox, shown)
         finally:
             if proc.returncode is None:      # the call was stopped: no orphan turn
                 proc.kill()
@@ -265,6 +294,240 @@ async def turn(args):
         return parse(proc.returncode, out, err, structured=args.get("schema") is not None)
     finally:
         shutil.rmtree(temp, ignore_errors=True)
+        if shown is not None:
+            try:
+                await shown.close()          # the turn is over: so is its progress
+            except Exception:                # noqa: BLE001 - a link gone meanwhile: the hub closes it (D5)
+                pass
+
+
+async def _as_it_comes(proc, prompt, seen, outbox, shown):
+    """communicate(), reading Claude Code's output a line at a time as it comes: each line goes to `seen`
+    (Turn), and what it reports goes on the progress stream `shown`, one JSON object a line. Returns
+    (stdout, stderr) whole, as communicate() does."""
+    async def write():
+        try:
+            proc.stdin.write(prompt)
+            await proc.stdin.drain()
+        except (BrokenPipeError, ConnectionResetError):
+            pass                             # it ended without reading: its output says why
+        finally:
+            proc.stdin.close()
+
+    async def read_err():
+        return await proc.stderr.read()
+
+    feeding = asyncio.ensure_future(write())
+    erring = asyncio.ensure_future(read_err())
+    try:
+        out, line = bytearray(), bytearray()
+        while chunk := await proc.stdout.read(65536):
+            out += chunk
+            line += chunk
+            while (end := line.find(b"\n")) != -1:
+                seen.line(line[:end].decode("utf-8", "replace"))
+                del line[:end + 1]
+                await _send(shown, outbox)
+        if line:
+            seen.line(line.decode("utf-8", "replace"))
+        seen.flush()
+        await _send(shown, outbox)
+        err = await erring
+        await feeding
+        await proc.wait()
+        return bytes(out), err
+    finally:
+        feeding.cancel()
+        erring.cancel()
+
+
+async def _send(shown, outbox):
+    """What Turn reported, onto the progress stream, in order."""
+    while outbox:
+        body = outbox.pop(0)
+        if shown.open:
+            await shown.send(json.dumps(body, ensure_ascii=False) + "\n")
+
+
+async def progress(args, stream):
+    """agents-claude-code.progress: the stream a turn given `progress: <turn>` reports on (brief S3)."""
+    turn_id = args.get("turn")
+    if not isinstance(turn_id, str) or not turn_id:
+        raise TurnFailed("turn is required: the name the turn's progress argument will give")
+    _progress[turn_id] = stream
+
+    async def let_go():                      # closed by the hub before a turn took it: forget it
+        while await stream.read() is not None:
+            pass
+        if _progress.get(turn_id) is stream:
+            del _progress[turn_id]
+    task = asyncio.ensure_future(let_go())
+    _held.add(task)
+    task.add_done_callback(_held.discard)
+    return {"title": "Claude Code turn", "description": "What a Claude Code turn does as it goes, one JSON object "
+                                                         "a line, for the agents plugin; it closes when the turn ends."}
+
+
+class Turn:
+    """Claude Code's stream-json lines as they arrive (0.5's, PR 490), turned into progress for `report`
+    (the shapes are in the agents plugin's hub.py): text and thinking deltas coalesced to one `delta` every
+    EVERY seconds (and before anything else is reported), a `step` per tool call, a `done` per tool result
+    and `usage` as each model request starts and ends, then the result's totals. A subagent's own events
+    (`parent_tool_use_id`) stay inside its step."""
+
+    def __init__(self, report, clock=time.monotonic):
+        self.report, self.clock = report, clock
+        self.start = self.sent = clock()
+        self.result = None
+        self.text = self.thinking = ""
+        self.tools = {}                  # tool_use id -> (name, input)
+        self.tokens_in = self.tokens_out = self.message_out = 0
+
+    def line(self, text):
+        if not text.startswith("{"):
+            return
+        try:
+            ev = json.loads(text)
+        except ValueError:
+            return
+        if not isinstance(ev, dict):
+            return
+        if ev.get("type") == "result":
+            self.result = ev
+            self.flush()
+            self.usage(ev.get("usage"))
+            return
+        if ev.get("parent_tool_use_id"):
+            return
+        if ev.get("type") == "stream_event" and isinstance(ev.get("event"), dict):
+            self.event(ev["event"])
+        elif ev.get("type") in ("assistant", "user") and isinstance(ev.get("message"), dict):
+            content = ev["message"].get("content")
+            for block in content if isinstance(content, list) else ():
+                if isinstance(block, dict):
+                    self.block(block)
+
+    def event(self, e):
+        kind = e.get("type")
+        if kind == "content_block_delta":
+            d = e.get("delta") or {}
+            if d.get("type") == "text_delta" and isinstance(d.get("text"), str):
+                self.text += d["text"]
+            elif d.get("type") == "thinking_delta" and isinstance(d.get("thinking"), str):
+                self.thinking += d["thinking"]
+            if self.clock() - self.sent >= EVERY:
+                self.flush()
+            return
+        self.flush()
+        if kind == "message_start":
+            u = (e.get("message") or {}).get("usage") or {}
+            self.tokens_in += _tokens_in(u)
+            self.message_out = 0
+            self.usage()
+        elif kind == "message_delta":
+            out = (e.get("usage") or {}).get("output_tokens")
+            if isinstance(out, int):
+                self.message_out = out
+            self.usage()
+        elif kind == "message_stop":
+            self.tokens_out += self.message_out
+            self.message_out = 0
+
+    def block(self, b):
+        if b.get("type") == "tool_use" and isinstance(b.get("id"), str) and b["id"] not in self.tools:
+            self.flush()
+            inp = b.get("input") if isinstance(b.get("input"), dict) else {}
+            self.tools[b["id"]] = (str(b.get("name") or "tool"), inp)
+            self.send("step", step=b["id"], **step(str(b.get("name") or "tool"), inp))
+        elif b.get("type") == "tool_result" and b.get("tool_use_id") in self.tools:
+            self.flush()
+            name, inp = self.tools[b["tool_use_id"]]
+            self.send("done", step=b["tool_use_id"], **outcome(name, inp, b))
+
+    def flush(self):
+        body = {k: v for k, v in (("text", self.text), ("thinking", self.thinking)) if v}
+        self.text = self.thinking = ""
+        self.sent = self.clock()
+        if body:
+            self.send("delta", **body)
+
+    def usage(self, final=None):
+        if isinstance(final, dict):       # the result's totals
+            tin = _tokens_in(final)
+            tout = final.get("output_tokens") if isinstance(final.get("output_tokens"), int) else 0
+        else:
+            tin, tout = self.tokens_in, self.tokens_out + self.message_out
+        self.send("usage", tokens_in=tin, tokens_out=tout, elapsed=round(self.clock() - self.start, 1))
+
+    def send(self, kind, **body):
+        self.report({"progress": kind, **body})
+
+
+def _tokens_in(usage):
+    """Tokens in, cache read and cache creation included."""
+    return sum(v for k, v in usage.items() if k in ("input_tokens", "cache_read_input_tokens",
+                                                    "cache_creation_input_tokens") and isinstance(v, int))
+
+
+def short(text, n=SHORT):
+    """One line of at most `n` characters."""
+    text = " ".join(str(text).split())
+    return text if len(text) <= n else text[:n - 1] + "\u2026"
+
+
+# What a tool call is about, by the first of these its input has.
+ABOUT = ("command", "file_path", "path", "pattern", "url", "query", "description", "prompt", "skill")
+
+
+def step(name, inp):
+    """A tool call as a step: a Rook call names its cap, worker and why; a Rook stream read its stream;
+    any other tool its name and what it is about."""
+    prefix = f"mcp__{SERVER}__"
+    if name.startswith(prefix):
+        tool = name[len(prefix):]
+        out = {"tool": "rook" if tool == "call" else f"rook.{tool}"}
+        for key in ("cap", "worker", "stream", "why"):
+            if isinstance(inp.get(key), str) and inp[key]:
+                out[key] = short(inp[key])
+        if tool not in ("call", "stream") and inp:
+            out["summary"] = short(json.dumps(inp, separators=(",", ":")))
+        return out
+    about = next((inp[k] for k in ABOUT if isinstance(inp.get(k), str) and inp[k].strip()), None)
+    if about is None:
+        about = next((v for v in inp.values() if isinstance(v, str) and v.strip()), "")
+    return {"tool": name, **({"summary": short(about)} if about else {})}
+
+
+def outcome(name, inp, b):
+    """How a tool call went: ok or not and a short summary. Core's door answers a call with the cap's result
+    itself; an error as the tool's error ("<code>: <message> Next: ..."); a call that opened a stream with
+    {stream, title, description}; one still running after 45 s with {running, worker, stream}. A Rook call
+    that answered a stream says the worker and stream, so the chat can show its output."""
+    content = b.get("content")
+    if isinstance(content, list):
+        text = "\n".join(str(c.get("text") or "") for c in content if isinstance(c, dict) and c.get("type") == "text")
+    else:
+        text = str(content or "")
+    out = {"ok": not b.get("is_error")}
+    got = None
+    if name.startswith(f"mcp__{SERVER}__"):
+        if not out["ok"]:
+            text = text.split(" Next: ")[0]          # the door's advice to the agent is not for the chat
+        else:
+            try:
+                got = json.loads(text)
+            except ValueError:
+                pass
+    if isinstance(got, dict):
+        if got.get("running") and isinstance(got.get("stream"), str):
+            return {"ok": True, "summary": "still running", "worker": str(got.get("worker") or "hub"),
+                    "stream": got["stream"]}
+        if isinstance(got.get("stream"), str) and name == f"mcp__{SERVER}__call" and isinstance(inp.get("worker"), str):
+            out.update(worker=inp["worker"], stream=got["stream"])
+        if isinstance(got.get("stream"), str) and "title" in got:      # it opened a stream: its name says enough
+            got = {"stream": got["stream"]}
+        text = json.dumps({k: v for k, v in got.items() if k != "next"}, separators=(",", ":"), ensure_ascii=False)
+    return {**out, "summary": short(text)} if text.strip() else out
 
 
 def objects(text):
@@ -343,8 +606,16 @@ CAPS = {
             "fork": {"type": "boolean", "description": "With session: fork it, so nothing said reaches the conversation."},
             "schema": {"type": "object", "description": "A JSON Schema the answer is held to; the reply's structured."},
             "precompact": {"type": "object", "description": "{cap, args}: the hub cap the hook before compaction calls, "
-                                                            "through the door, and waits for."}}},
+                                                            "through the door, and waits for."},
+            "progress": {"type": "string", "description": "The turn an agents-claude-code.progress stream was opened "
+                                                          "with: what the turn does goes there as it goes. Blank: none."}}},
         turn),
+    "agents-claude-code.progress": Cap(
+        "A stream a turn given progress: <turn> reports on as it goes (the reply and thinking so far, each tool call, "
+        "tokens), one JSON object a line; it closes when that turn ends. The agents plugin opens it.",
+        {"type": "object", "required": ["turn"], "properties": {
+            "turn": {"type": "string", "description": "A name for the turn, given again as the turn's progress."}}},
+        progress, opens_stream=True),
 }
 
 if ON_ANDROID:

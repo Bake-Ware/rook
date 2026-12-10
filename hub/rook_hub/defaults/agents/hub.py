@@ -30,6 +30,23 @@ Any job can send it a message (agent.chat.send as the job's call), and so can an
 and so can the agent itself from inside a turn: that message is queued and answered after the
 turn, and the send answers {agent, stream, seq} at once whatever `wait` says. Nothing is refused.
 
+**The turn as it happens** (cutover brief S3; 0.5's PR 490): an engine `<plugin>.turn` whose schema takes
+`progress`, on a worker that also announces the stream cap `<plugin>.progress`, reports what the turn does as
+it goes. Just before the turn, this plugin opens `<plugin>.progress {turn}` on the engine's worker, as the
+person the turn answers, and passes the same name as the turn's `progress`. The engine writes one JSON object
+a line there; this plugin adds each to the conversation the turn belongs to (the session it was queued for,
+whoever or whatever sent the message) as a `status` event, `by` the engine's plugin, data `{state: "working",
+progress, ...}`, before the reply:
+
+    delta  {text?, thinking?}   the reply and thinking text since the last delta: concatenate them
+    step   {step, tool, cap?, worker?, why?, stream?, summary?}   a tool call started (tool "rook": a Rook call)
+    done   {step, ok, summary?, worker?, stream?}   it ended; worker and stream: a terminal or process it opened
+    usage  {tokens_in, tokens_out, elapsed}   tokens so far and seconds since the turn started
+
+The reply event is unchanged. An engine that reports nothing runs as before. `agent.chat.read` also answers
+`working`: whether a turn of that conversation is running now. `agent.chat.tail {worker, stream, after, wait}`
+reads a step's terminal or process as plain text for the dock.
+
 Other hub modules beside this one named `hub_*.py` are loaded in name order and their
 `setup(plugin)` called with the same plugin (briefs HA1 and HA3 add theirs: agent.setup,
 agent.look, the first-run skill); agent.site takes `look_state(call)` and `setup_state(call)`
@@ -42,8 +59,10 @@ import importlib.util
 import json
 import logging
 import pathlib
+import re
 import sys
 import time
+import uuid
 
 from rook_hub.library import Error
 
@@ -62,6 +81,7 @@ PERSONA = {
     "backend": "default", "model": {}, "cwd": "",
 }
 _turning = set()                  # the door tokens (JWTs) of the turns running now
+_working = set()                  # the session records with a turn running now (agent.chat.read's working)
 _parts = []                       # the hub_*.py modules loaded beside this one
 
 
@@ -245,6 +265,63 @@ def engine_worker(call, backend):
                 "Say which one the house agent thinks on: setting.set {plugin: agents, key: worker, value: <moniker>}.")
 
 
+def progress_cap(call, worker, backend):
+    """The stream cap `backend`'s turns report progress on (`<plugin>.progress`), when `worker` announces it and
+    `backend`'s schema takes `progress`; else None, and the turn runs without reporting (brief S3)."""
+    plugin, dot, _ = backend.rpartition(".")
+    if not dot:
+        return None
+    for w in call._hub.list_workers():
+        if worker in (w["moniker"], w["name"], w["guid"]):
+            caps = {c["name"]: c for c in w["caps"]}
+            takes = ((caps.get(backend) or {}).get("schema") or {}).get("properties") or {}
+            return f"{plugin}.progress" if f"{plugin}.progress" in caps and "progress" in takes else None
+    return None
+
+
+class Progress:
+    """A turn's progress stream, copied into its conversation (brief S3): each line the engine wrote, a JSON
+    object, becomes a `status` event there, `by` the engine's plugin. `copy` follows the stream while the turn
+    runs; `finish` takes what is left once the turn has answered, so every line is in before the reply."""
+
+    def __init__(self, call, source, conversation, by):
+        self.call, self.source, self.conversation, self.by = call, source, conversation, by
+        self.position, self.held = 0, b""
+
+    def take(self, got):
+        for entry in got["entries"]:
+            self.held += base64.b64decode(entry["data"])
+        self.position = got["next"]
+        *lines, self.held = self.held.split(b"\n")
+        for line in lines:
+            try:
+                body = json.loads(line)
+            except ValueError:
+                continue
+            if isinstance(body, dict) and isinstance(body.get("progress"), str):
+                self.call.append(self.conversation, event("status", self.by, {**body, "state": "working"}))
+        return got["open"]
+
+    async def copy(self):
+        stopping = self.call._hub._stopping
+        while self.take(await self.call.read(self.source, self.position, READ_WAIT)):
+            if stopping is not None and stopping.is_set():
+                return                           # the hub is stopping, and the turn with it
+
+    async def finish(self, following):
+        if following is not None:
+            following.cancel()
+            await asyncio.gather(following, return_exceptions=True)
+        if self.take(await self.call.read(self.source, self.position)):       # the engine never closed it
+            try:
+                await self.call._hub.streams.close(self.source, "The turn it shows has ended.", **self.call._actor)
+            except Error as e:
+                log.info("progress stream %s left open: %s", self.source, e.message["message"])
+
+
+READ_WAIT = 40                    # seconds one read of a progress stream waits; it reads again until it closes
+
+
 async def turn(call, record_guid, by, text, seq=None, said=None):
     """One turn, as 0.5's Runtime.turn: the prompt, the engine, the reply. Never raises: a turn that
     fails says why in a status event, and the sender is answered with it. `seq` is the message's place
@@ -276,11 +353,30 @@ async def turn(call, record_guid, by, text, seq=None, said=None):
         hook = memory["precompact"](call) if memory["precompact"] else None
         if hook:                                 # the engine's hook before compaction tells the hub: dream first
             args["precompact"] = hook
-        moniker, pending = await call.start(worker, backend, args, f"agent {HOUSE} answers {by}")
-        call.append(stream, event("turn", f"agent:{HOUSE}", {"role": "prompt", "text": text, "by": by,
-                                                              **({"call": moniker} if moniker else {})}))
-        prompt_written = True
-        res = await pending
+        shown = progress_cap(call, worker, backend)
+        if shown:                                # the engine reports as it goes (brief S3)
+            named = uuid.uuid4().hex
+            try:
+                opened = await call.call(worker, shown, {"turn": named},
+                                         f"Shows {name}'s turn answering {by} as it goes, in the chat.")
+            except Error as e:                   # the turn runs as before, without showing it
+                log.warning("%s on %s did not open: %s", shown, worker, e.message["message"])
+                shown = None
+            else:
+                args["progress"] = named
+                shown = Progress(call, opened["stream"], stream, backend.rpartition(".")[0])
+        _working.add(record_guid)
+        following = None
+        try:
+            moniker, pending = await call.start(worker, backend, args, f"agent {HOUSE} answers {by}")
+            call.append(stream, event("turn", f"agent:{HOUSE}", {"role": "prompt", "text": text, "by": by,
+                                                                  **({"call": moniker} if moniker else {})}))
+            prompt_written = True
+            following = asyncio.ensure_future(shown.copy()) if shown else None
+            res = await pending
+        finally:
+            if shown:                            # every line it wrote is in before the reply
+                await shown.finish(following)
         if not isinstance(res, dict) or not isinstance(res.get("text"), str):
             raise Error("no_reply", "the engine gave no reply text", "Read the journal for the engine's call.")
         if res.get("session"):
@@ -301,6 +397,7 @@ async def turn(call, record_guid, by, text, seq=None, said=None):
         call.append(stream, event("status", f"agent:{HOUSE}", {"state": "error", "error": message}))
         return {"error": message}
     finally:
+        _working.discard(record_guid)
         if token is not None:
             _turning.discard(token["token"])
             ended = _from_parts("turn_ended")
@@ -356,10 +453,24 @@ async def chat_read(call, args):
     person = call.person(party.removeprefix("person:")) if party else call.person()
     sess = session(call, person, create=False)
     if sess is None:
-        return {"stream": None, "events": [], "next": 0, "closed": False}
+        return {"stream": None, "events": [], "next": 0, "closed": False, "working": False}
     got = await call.read(sess["body"]["stream"], after, wait, limit)
     return {"stream": got["stream"], "events": [wire(e) for e in got["entries"]], "next": got["next"],
-            "closed": not got["open"]}
+            "closed": not got["open"], "working": sess["guid"] in _working}
+
+
+ANSI = re.compile(r"\x1b(?:\[[0-?]*[ -/]*[@-~]|\][^\x07\x1b]*(?:\x07|\x1b\\)|[@-Z\\-_])")
+
+
+async def chat_tail(call, args):
+    """The output of a stream a step of a turn opened (a terminal or a process; its worker and stream come in
+    the step's progress), as plain text after a cursor, for the dock (0.5's agent.chat.tail, PR 490). Core
+    keeps every stream's recording at the hub, where any signed-in person reads it, so it is read here;
+    `worker` is taken as 0.5 took it and not needed."""
+    got = await call._hub.streams.read(args["stream"], args.get("after", 0), args.get("wait", 0), raw=True)
+    raw = b"".join(base64.b64decode(e["data"]) for e in got["entries"] if e["direction"] == "out")
+    text = ANSI.sub("", raw.decode("utf-8", "replace")).replace("\r\n", "\n")
+    return {"text": text, "next": got["next"], "closed": not got["open"]}
 
 
 async def skill(call, args):
@@ -423,6 +534,17 @@ async def site(call, args):
     return {"dock": call.settings["dock"] or None, "ready": ready(call), "look": look, "setup": setup_state}
 
 
+def last_word(call, stream):
+    """The conversation's last event that is not a turn's progress (brief S3), or None."""
+    with call._hub._lock:
+        rows = call._hub._db.execute("SELECT data FROM stream_data WHERE stream = ? ORDER BY position DESC", (stream,))
+        for row in rows:
+            got = json.loads(row["data"])
+            if not (got.get("type") == "status" and (got.get("data") or {}).get("state") == "working"):
+                return got
+    return None
+
+
 def made(call):
     """At every load, as the system owner: the house agent exists; a message left with no answer
     when the hub stopped is answered, as 0.5 answered it, so its sender knows to send it again."""
@@ -434,12 +556,9 @@ def made(call):
         return                                   # a turn is running now (a replace while serving)
     for sess in _sessions(call):
         stream = call._hub.streams
-        with call._hub._lock:
-            last = call._hub._db.execute("SELECT data FROM stream_data WHERE stream = ? ORDER BY position DESC "
-                                         "LIMIT 1", (sess["body"]["stream"],)).fetchone()
-        if last is None:
+        got = last_word(call, sess["body"]["stream"])
+        if got is None:
             continue
-        got = json.loads(last["data"])
         if got.get("type") == "input" or (got.get("type") == "turn" and got["data"].get("role") == "prompt"):
             if stream.get(sess["body"]["stream"])["open"]:
                 call.append(sess["body"]["stream"], event("status", f"agent:{HOUSE}", {
@@ -455,7 +574,8 @@ CAPS = {
             "text": {"type": "string", "description": "The message."},
             "wait": {"type": "boolean", "description": "Wait for the reply (default); false: answer at once, "
                                                        "read it later with agent.chat.read."}}}),
-    "agent.chat.read": (chat_read, "Your conversation with an agent, after a cursor (party: someone else's).", {
+    "agent.chat.read": (chat_read, "Your conversation with an agent, after a cursor (party: someone else's), and "
+                                   "whether a turn of it is running now (working).", {
         "type": "object", "required": ["agent"], "additionalProperties": False, "properties": {
             "agent": {"type": "string", "description": "The agent: house."},
             "after": {"type": "integer", "minimum": 0, "description": "The last seq you saw; pass back next."},
@@ -463,6 +583,13 @@ CAPS = {
             "wait": {"type": "number", "minimum": 0, "description": "Seconds to wait for something new."},
             "party": {"type": "string", "description": "Whose conversation: person:<name>, or a user's name, "
                                                        "moniker or GUID; none: yours."}}}),
+    "agent.chat.tail": (chat_tail, "The output of a terminal or process a step of an agent's turn opened (the worker "
+                                   "and stream its progress names), as plain text after a cursor.", {
+        "type": "object", "required": ["worker", "stream"], "additionalProperties": False, "properties": {
+            "worker": {"type": "string", "description": "The worker the step names."},
+            "stream": {"type": "string", "description": "The stream the step names (moniker or GUID)."},
+            "after": {"type": "integer", "minimum": 0, "description": "The last position you read; pass back next."},
+            "wait": {"type": "number", "minimum": 0, "description": "Seconds to wait for more output."}}}),
     "agent.skill": (skill, "A skill's playbook (markdown) by name, to read before following it.", {
         "type": "object", "required": ["name"], "additionalProperties": False, "properties": {
             "name": {"type": "string", "description": "The skill, as an agent's prompt lists it."}}}),

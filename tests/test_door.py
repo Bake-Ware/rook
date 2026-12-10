@@ -110,7 +110,7 @@ async def scenario(tmp_path):
             moniker = approved["approved"]["moniker"]
             await eventually(lambda: first.identity)
             await eventually(lambda: hub.get_worker(moniker)["online"])
-            ALL = ["agents-claude-code.turn", "appliance.discover", "battery.status", "demo.echo", "file.list", "file.read", "file.search", "file.stat", "file.write",
+            ALL = ["agents-claude-code.progress", "agents-claude-code.turn", "appliance.discover", "battery.status", "demo.echo", "file.list", "file.read", "file.search", "file.stat", "file.write",
                    "net.http", "net.tcp", "net.udp", "shell.env", "shell.exec", "shell.open", "shell.which", "tv.drive", "worker.ping"]
             await eventually(lambda: [c["name"] for c in hub.get_worker(moniker)["caps"]] == ALL)   # PL7
             failed, listing = await tool(session, "workers")
@@ -133,7 +133,7 @@ async def scenario(tmp_path):
                 "event.emit", "secret.create", "secret.set", "secret.delete", "secret.list", "journal.redact",
                 "plugin.install", "plugin.list", "worker.plugins", "device.add", "config.get", "config.set",
                 "backup.run", "backup.list", "backup.verify", "heartbeat.roll-up",
-                "agent.chat.read", "agent.chat.send", "agent.dream", "agent.list", "agent.look",   # the agents plugin (HA2;
+                "agent.chat.read", "agent.chat.send", "agent.chat.tail", "agent.dream", "agent.list", "agent.look",   # the agents plugin (HA2;
                 "agent.memory.misses", "agent.memory.pin", "agent.memory.search", "agent.memory.show",  # look and setup:
                 "agent.memory.unpin", "agent.setup", "agent.site", "agent.skill",                  # HA3; memory: MEM5)
                 "appliance.add", "appliance.list", "appliance.remove",                             # the appliance plugin (T1)
