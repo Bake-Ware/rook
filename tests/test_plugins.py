@@ -12,6 +12,9 @@ from test_door import mcp_client, tool
 
 NOTES = pathlib.Path(__file__).parent / "plugins" / "notes"
 
+TASKS_TYPES = ("concept.concept", "concept.concept.history", "project.project", "project.project.history",
+               "task.comment", "task.signoff", "task.task", "task.task.history")    # the tasks plugin (P1)
+
 
 def write_plugin(folder, manifest, hub_code=None, **files):
     """A plugin folder: plugin.json, an optional hub.py, and any other files."""
@@ -133,7 +136,8 @@ async def scenario(tmp_path):
                 assert name not in [p["name"] for p in await listed()]
             failed, hub_caps = await tool(door, "caps", worker="hub")
             assert "squatter.sit" not in [c["name"] for c in hub_caps["caps"][0]["caps"]]
-            assert {t["type"] for t in records.list_types(hub)} == {"agent", "agent-session", "appliance", "blob", "config", "note"}     # no "copy"
+            assert {t["type"] for t in records.list_types(hub)} == {"agent", "agent-session", "appliance", "blob", "config", "note",
+                                                                        *TASKS_TYPES}     # no "copy"
             assert installed_folders() == ["notes"]
 
             # 5. A handler that asks the library for records of a type it does not own is refused
