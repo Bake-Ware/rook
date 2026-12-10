@@ -193,6 +193,60 @@ def test_agents_on_the_hub(tmp_path):
     asyncio.run(asyncio.wait_for(body(), 30))
 
 
+# The same engine, reporting progress into the agent's session as it goes.
+REPORTER = BRAIN.replace("      door: { type: secret }\n",
+                         "      door: { type: secret }\n      progress: { type: str }\n")
+REPORTER_PY = """\
+def turn(ctx, prompt, session=None, cwd=None, model=None, effort=None, system=None, timeout=None, door=None,
+         progress=None):
+    if progress:
+        for body in ({"progress": "step", "step": "t1", "tool": "Bash", "summary": "uptime"},
+                     {"progress": "done", "step": "t1", "ok": True, "summary": "up 3 days"},
+                     {"progress": "delta", "text": "brain: "},
+                     {"progress": "usage", "tokens_in": 10, "tokens_out": 4, "elapsed": 0.2}):
+            ctx.streams.append(progress, "status", {"state": "working", **body}, by=ctx.plugin)
+    return {"text": "brain: " + prompt.splitlines()[-1], "session": session or "s1"}
+"""
+
+
+def test_an_engine_that_reports_progress(tmp_path):
+    """The hub routes agent.backend with progress to an engine whose turn
+    takes it (found from hub.manifests), its events land in the person's
+    session before the reply, and the reply is what it always was."""
+    lib = tmp_path / "lib"
+    (lib / "agents-local" / "scripts").mkdir(parents=True)
+    (lib / "agents-local" / "plugin.yaml").write_text(REPORTER)
+    (lib / "agents-local" / "scripts" / "brain.py").write_text(REPORTER_PY)
+    (lib / "agents").symlink_to(PLUGINS / "agents", target_is_directory=True)
+    cfg = Config(data=tmp_path / "data", band=BAND, library=lib, users={"bake": {"preset": "owner"}},
+                 doors={"http": {"bind": "127.0.0.1:0"}})
+
+    async def body():
+        hub = Hub(cfg, transport=Loopback())
+        await hub.start()
+        try:
+            owner = (hub.data / "owner.token").read_text().strip()
+            # The engine loads after agents, so the first turn is when it learns the engine reports.
+            rt = next(m for m in hub.plugins._modules["agent"].values() if hasattr(m, "_RT"))._RT
+            assert rt.reporting == {}
+            out = await call(hub, owner, "agent.chat.send", agent="house", text="how is the box?")
+            assert out["ok"] and out["result"]["text"] == "brain: how is the box?", out
+            assert rt.reporting == {"agents-local.turn": True}
+            turn = hub.journal.query(cap="agents-local.turn", limit=1)[0]
+            assert turn["ok"] and turn["args"]["progress"] == out["result"]["stream"]
+            read = (await call(hub, owner, "agent.chat.read", agent="house"))["result"]
+            assert [(e["type"], e["data"].get("role") or e["data"].get("progress")) for e in read["events"]] == [
+                ("input", None), ("turn", "prompt"), ("status", "step"), ("status", "done"), ("status", "delta"),
+                ("status", "usage"), ("turn", "reply")]
+            assert all(e["by"] == "agents-local" and e["data"]["state"] == "working"
+                       for e in read["events"] if e["type"] == "status")
+            assert read["events"][-1]["data"] == {"role": "reply", "text": "brain: how is the box?"}
+            assert read["working"] is False
+        finally:
+            await hub.stop()
+    asyncio.run(asyncio.wait_for(body(), 30))
+
+
 # A stand-in for the band's Telegram bot: ``hear`` plays an inbound message
 # (what the long poll does), ``send`` keeps what the bot would have sent.
 TELEGRAM = """\

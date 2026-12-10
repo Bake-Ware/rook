@@ -3,11 +3,12 @@
 # are the common case). The plugin runs on the hub; the CLI runs on the worker
 # named by the `worker` setting (castling-design: "A worker is a thin set of
 # primitives in Rust; the knowledge of what to do with them lives on the
-# hub"). `claude -p --output-format json`, resumed by session id; the prompt
-# goes in on stdin. Code: scripts/claude.py.
+# hub"). `claude -p --output-format stream-json`, resumed by session id; the
+# prompt goes in on stdin, and with `progress` the turn reports what it does
+# to the agent's session as it goes. Code: scripts/claude.py.
 manifest: 1
 plugin: agents-claude-code
-version: 0.6.1
+version: 0.7.0
 title: Claude Code
 doc: Agent turns in the Claude Code CLI signed in on one of the band's workers, for the agents package.
 package: agents
@@ -42,6 +43,7 @@ caps:
       system: { type: str, doc: Appended to Claude Code's system prompt. }
       timeout: { type: duration, default: 20m, doc: How long the turn may take. }
       door: { type: secret, doc: "The turn's door token by name ({{secret:turn-...}}), from the agents runtime: the turn's Rook MCP server uses it." }
+      progress: { type: str, doc: "The agent's session stream (from the agents runtime): reply and thinking text, each tool call and its result, and token usage go there as status events while the turn runs. Blank: none." }
     result:
       type: map
       fields:

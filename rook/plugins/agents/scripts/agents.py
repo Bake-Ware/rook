@@ -51,6 +51,7 @@ workbench is installed.
 from __future__ import annotations
 
 import asyncio
+import base64
 import copy
 import json
 import logging
@@ -157,6 +158,8 @@ class Runtime:
         self.catalog = Catalog.own()                     # personas and skills of every installed plugin
         self.catalog_at = 0.0
         self.registered: set[str] = set()                # agents with an identity on the hub
+        self.reporting: dict[str, bool] = {}             # engine -> whether its turns report progress
+        self.working: set[str] = set()                   # sessions with a turn running now
 
     async def close(self) -> None:
         self.closing = True
@@ -206,6 +209,7 @@ class Runtime:
         self.catalog_at = time.monotonic()
         if self.ctx is not None:
             self.catalog = await Catalog.installed(self.ctx)
+            self.reporting = await reporting(self.ctx)
         made = self.seed()
         if made:
             log.info("agents made or updated from personas: %s", ", ".join(made))
@@ -337,7 +341,11 @@ class Runtime:
                 key = (json.dumps([a.get(k) for k in FIELDS], sort_keys=True), a.get("dreamed"), self.title(a))
                 if system is None or built != key:     # an edit or a dream (not presence)
                     system, built = self.system_prompt(a), key
-                await self.turn(a, prod, ev, system)
+                self.working.add(sid)
+                try:
+                    await self.turn(a, prod, ev, system)
+                finally:
+                    self.working.discard(sid)
         finally:
             # Let go before the first await, so a message sent from here on
             # starts a new runner instead of waiting on this one.
@@ -378,7 +386,7 @@ class Runtime:
                 setup = await self.setup_brief(ctx, a)
                 res = await self.backend(ctx, a, f"Message from {ev.by}:\n\n{ev.body['text']}{setup}",
                                          system=system, session=meta.attrs.get("harness") if same else None,
-                                         door=True, why=f"agent {name} answers {ev.by}")
+                                         door=True, progress=prod.id, why=f"agent {name} answers {ev.by}")
             except asyncio.CancelledError:
                 self.fail(prod, fut, "the agent was put to sleep before it answered")
                 raise
@@ -417,12 +425,14 @@ class Runtime:
             fut.set_result({"error": error})
 
     async def backend(self, ctx, a: dict, prompt: str, *, system: str, why: str, session: str | None = None,
-                      model: str | None = None, door: bool = False) -> dict:
+                      model: str | None = None, door: bool = False, progress: str | None = None) -> dict:
         """One ``agent.backend`` turn as the agent: for ``ctx``'s person, or
         alone when it has none. The backend setting's provider, or the
         provider cap the agent is pinned to. ``door``: hand the harness a turn token
         for the same pair, by name (the hub resolves it on the way to the
-        worker), ended when the turn returns."""
+        worker), ended when the turn returns. ``progress``: the session
+        stream the engine reports progress to as it goes, for an engine
+        whose turn takes it (``reporting``); the others never see it."""
         name = a["name"]
         # named by the agent or the backend setting; else the contract picks (provider None)
         named = a.get("backend") not in (None, "", "default") or self.settings.get("backend")
@@ -434,6 +444,12 @@ class Runtime:
         for key, value in (("session", session), ("cwd", a.get("cwd"))):
             if value:
                 args[key] = value
+        engine = engine_of(ctx, a.get("backend"))
+        if progress and engine not in self.reporting and self.ctx is not None:
+            self.reporting.update(await reporting(self.ctx))       # installed since the last look
+            self.reporting.setdefault(engine, False)              # not found: the next refresh looks again
+        if progress and self.reporting.get(engine):
+            args["progress"] = progress
         turn = ctx.turn_token(name, self.seconds("turn_timeout") + 60) if door else None
         if turn:
             args["door"] = "{{secret:%s}}" % turn
@@ -646,6 +662,27 @@ def parse_dream(text) -> dict:
             "update": [u for u in obj.get("update") or [] if isinstance(u, dict) and isinstance(u.get("id"), str)
                        and isinstance(u.get("text"), str) and u["text"].strip()],
             "remove": ids(obj.get("remove") or []), "keep": ids(obj.get("keep") or [])}
+
+
+async def reporting(ctx) -> dict[str, bool]:
+    """Each installed ``agent.backend`` provider -> whether its turn cap takes
+    ``progress``: the session stream it appends progress to while the turn
+    runs (a status event ``{state: working, progress: ...}`` at a time). An
+    engine that doesn't declare it is called exactly as before."""
+    try:
+        providers = set(ctx.providers(BACKEND))
+        got = await _why(ctx, "agents: find which engines report progress").call("hub.manifests", section="caps")
+    except Exception as e:      # noqa: BLE001 - no hub to ask: no engine reports
+        log.info("engines' caps unknown: %s", getattr(e, "message", None) or e)
+        return {}
+    out = {}
+    for item in (got or {}).get("manifests") or ():
+        plugin = item.get("plugin") or ""
+        for name, spec in (item.get("caps") or {}).items():
+            cap = name if name.startswith(plugin + ".") else f"{plugin}.{name}"
+            if cap in providers:
+                out[cap] = "progress" in ((spec or {}).get("args") or {})
+    return out
 
 
 def rights(a: dict) -> list:
@@ -891,10 +928,28 @@ async def chat_read(ctx, agent, after=0, limit=50, wait=0, party=None):
         raise ctx.Error("only owners read someone else's session")
     sid = rt.session(agent, party or _party(ctx), create=False)
     if sid is None:
-        return {"stream": None, "events": [], "next": 0, "closed": False}
+        return {"stream": None, "events": [], "next": 0, "closed": False, "working": False}
     out = await rt.streams.read(sid, after, limit, wait=float(wait))
     return {"stream": sid, "events": [e.wire() for e in out["events"]], "next": out["next"],
-            "closed": out["closed"]}
+            "closed": out["closed"], "working": sid in rt.working}
+
+
+ANSI = re.compile(r"\x1b(?:\[[0-?]*[ -/]*[@-~]|\][^\x07\x1b]*(?:\x07|\x1b\\)|[@-Z\\-_])")
+
+
+async def chat_tail(ctx, worker, stream, after=0, wait=0):
+    """The output of a stream a step of an agent's turn opened (a terminal or
+    a process; its worker and stream come in the step's progress), as plain
+    text after a cursor: the dock shows it under the step. Read as the
+    caller, with their rights, on that worker (the site's own calls reach
+    only the hub)."""
+    got = await ctx.call_on(worker, "stream.read", stream=stream, after=after, wait=float(wait), limit=200)
+    raw = b"".join(base64.b64decode(e["b64"]) for e in got.get("events") or () if "b64" in e)
+    text = raw.decode("utf-8", "replace") + "".join(
+        f"{e['data']['text']}\n" for e in got.get("events") or ()
+        if isinstance((e.get("data") or {}).get("text"), str))
+    return {"text": ANSI.sub("", text).replace("\r\n", "\n"), "next": got.get("next", after),
+            "closed": bool(got.get("closed"))}
 
 
 async def note(ctx, agent, text):

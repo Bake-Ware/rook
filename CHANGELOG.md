@@ -9,6 +9,21 @@ version was `0.1.0`.
 ## Unreleased
 
 ### Added
+- The home agent's web chat streams: while a turn runs, the dock shows one live block in the
+  chat with the reply as it is written, the agent's thinking (folded), a row per step (each Rook
+  call with its cap, worker and why; other tools with what they work on) going from running to
+  done or failed, the last lines of a step's terminal or process, and elapsed time, tokens in and
+  out and tokens a second. When the reply lands the block folds into one line under it ("4 steps
+  · 11 s · 1.3k tokens") that opens to the steps again; reloads show finished turns folded and
+  pick a running one up live. An `agent.backend` engine whose turn cap takes the new optional
+  `progress` arg (the session stream) appends `status` events `{state: working, progress:
+  delta|step|done|usage}` to the session while the turn runs (text coalesced to about ten a
+  second); the final reply event is unchanged, and engines without it work as before.
+  agents-claude-code 0.7.0 reports progress (it now runs `claude -p --output-format stream-json
+  --verbose --include-partial-messages --thinking-display summarized`); agents-codex and
+  agents-opencode don't yet. New cap `agent.chat.tail` reads a step's stream as plain text for the
+  dock, with the reader's own rights; `agent.chat.read` answers `working`. Agents 0.6.0.
+  (manuals: agents, agents-claude-code)
 - The Feed: the attention plugin's dashboard face. A new **Feed** page (first under Feed in the
   sidebar; `#feed` is now that page) shows what came in for you as one stream: the phone's quiet
   feed (summaries only, pulled from `attention.feed` at most once a minute, kept 30 days in

@@ -8,10 +8,39 @@ every agent whose backend is `default` (when it is the chosen provider) or
 
 The plugin runs on the hub; the CLI runs on the worker its `worker` setting
 names, as a process there (`shell.open`). One call is one turn:
-`claude -p --output-format json`, the prompt on stdin, `--resume` with the
+`claude -p --output-format stream-json --verbose --include-partial-messages
+--thinking-display summarized`, the prompt on stdin, `--resume` with the
 session id from the last turn, the agent's system prompt appended with
 `--append-system-prompt`. The reply, the session id and token usage come
-back. A turn that runs past its timeout, or is cancelled, ends the process.
+back from the last line (the result). A turn that runs past its timeout, or
+is cancelled, ends the process.
+
+With `progress` (the agent's session stream; the agents runtime passes it)
+the lines before the result become progress in that session as they arrive,
+the shapes in the agents manual ("Progress while a turn runs"):
+
+- `text_delta` and `thinking_delta` events: `delta` events with the reply
+  and thinking text (thinking is Claude Code's summarized thinking, hence
+  `--thinking-display summarized`), at most one every 0.1 s and always
+  before anything else is reported;
+- each `tool_use` block: a `step`. A Rook call (`mcp__rook__call`) says its
+  cap, worker and why; following a Rook stream (`mcp__rook__stream`) its
+  worker and stream; any other tool its name and the first of `command`,
+  `file_path`, `path`, `pattern`, `url`, `query`, `description`, `prompt`
+  in its input, cut to 160 characters;
+- each `tool_result`: a `done`, `ok: false` when the CLI marks it an error
+  or Rook answered `ok: false`, with the first 160 characters of the result.
+  A Rook call that answered `{"stream": ...}` (or is still running) names
+  the worker and stream;
+- `message_start` and `message_delta`: `usage`, tokens in (input, cache
+  read and cache creation) and out so far and seconds since the turn
+  started; the result's totals last.
+
+A subagent's own events (`parent_tool_use_id`) stay inside its step. The
+plugin appends only to a session stream the turn's agent is in, on the hub;
+anything else, or no `progress`, and the turn runs as before without
+reporting. tests/fixtures/claude-stream-json has the CLI's real output
+(2.1.336) the tests replay.
 
 `agents-claude-code.models` answers the models its `model` setting and an
 agent's model take, without asking the worker: Claude Code's aliases
