@@ -1,0 +1,11 @@
+{
+  "name": "tasks",
+  "version": "0.1.0",
+  "hub": {"module": "hub.py"},
+  "site": {
+    "pages": [
+      {"segment": "Work", "title": "Tasks", "file": "site/tasks.js"},
+      {"segment": "Work", "title": "Projects", "file": "site/projects.js"}
+    ]
+  }
+}
