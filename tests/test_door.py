@@ -140,6 +140,8 @@ async def scenario(tmp_path):
                 "concept.archive", "concept.create", "concept.get", "concept.history", "concept.list",  # the tasks
                 "concept.pool", "concept.search", "concept.update",                               # plugin (P1)
                 "firmware.add", "firmware.list", "firmware.offer", "firmware.remove", "firmware.want",  # the firmware feed (E1)
+                "huddle.close", "huddle.get", "huddle.list", "huddle.post", "huddle.read",         # huddles (P3)
+                "huddle.search", "huddle.start",
                 "knowledge.archive", "knowledge.create", "knowledge.get", "knowledge.history",      # the wiki (cutover P2)
                 "knowledge.link", "knowledge.list", "knowledge.review", "knowledge.search", "knowledge.update",
                 "project.archive", "project.create", "project.get", "project.history", "project.list",  # the tasks
@@ -148,7 +150,8 @@ async def scenario(tmp_path):
                 "task.archive", "task.claim", "task.comment", "task.comment.list", "task.create",  # the tasks
                 "task.get", "task.handoff", "task.history", "task.link", "task.list", "task.release",  # plugin (P1)
                 "task.request_signoff", "task.search", "task.signoff", "task.signoff.list", "task.update",
-                "voice.stt", "voice.tts"]                                                          # the speech plugin (V1)
+                "voice.stt", "voice.tts",                                                          # the speech plugin (V1)
+                "whiteboard.clear", "whiteboard.read", "whiteboard.write"]                         # whiteboards (P3)
             failed, matched = await tool(session, "caps", match="join")
             assert [(g["worker"], [c["name"] for c in g["caps"]]) for g in matched["caps"]] == [
                 ("hub", ["worker.join-token"]), (moniker, [])]
