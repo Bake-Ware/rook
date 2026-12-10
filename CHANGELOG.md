@@ -55,6 +55,15 @@ version was `0.1.0`.
   plain chair and the persistent session. (manual: home-agent)
 
 ### Changed
+- A finished turn keeps its steps, not its text chunks: once the home agent's reply (or error)
+  lands, the streamed reply and thinking text (`delta` progress events) and all but the last
+  `usage` event are deleted from the chat session; the steps, their results, the last usage and
+  the reply stay, so the folded summary and its steps still show after a reload. Other events
+  keep their `seq`, so readers' cursors hold. A turn the hub never finished keeps its deltas until
+  the next turn in that session ends; at start every session is tidied once, which clears the
+  deltas saved since the streaming chat shipped. The dock's folded block shows the steps and the
+  meter, no thinking. New `Streams.forget(sid, seqs)` in rook.streams (a durable stream's owner
+  erases some of its events). Agents 0.6.1. (manual: agents)
 - The phone's default rules no longer sort "school board", "work or school" and "school account"
   as school (a work sign-in prompt and an employer named after school boards were shown as
   family); its quiet feed entries carry the app's package (0.4.24-beta.7).

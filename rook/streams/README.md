@@ -30,7 +30,8 @@ stream: { types: [bytes, status], input: true, durable: false }
 | `input` | exactly one of `{text}`, `{signal}`, `{resize: [cols, rows]}` | keystrokes, messages into an agent, Ctrl-C, window size |
 
 **Durability** (decided Oct 28): rooms, huddles and sessions are durable
-(`SqliteStore`, every event kept until `delete`). Terminals and processes
+(`SqliteStore`, every event kept until `delete`, or until its owner
+`forget`s it). Terminals and processes
 are bounded (`MemoryStore`, newest events up to a byte budget, 256 KiB by
 default like today's scrollback); a reader that fell behind gets `dropped`
 and a jump in `seq`. `export` copies a bounded buffer into a new durable
@@ -55,6 +56,7 @@ counts as taken when the producer asks for the next one.
 | `stream.close` | `Streams.close(sid, **status)`: kept and readable, takes no more events |
 | `stream.search` | `Streams.search(query, kind)` across both stores; the hub's searches the index's metadata |
 | `stream.delete` | `Streams.delete(sid)`: erase for good (its own cap, a hard stop) |
+| (no cap) | `Streams.forget(sid, seqs)`: a durable stream's owner erases some of its events (live telemetry once it served); the rest keep their `seq` and `last_seq` stays, so cursors hold |
 
 ## How today's plugins sit on it (no migration yet)
 

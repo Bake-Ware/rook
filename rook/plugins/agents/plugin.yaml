@@ -13,7 +13,7 @@
 # what both may. Code: scripts/agents.py.
 manifest: 1
 plugin: agent
-version: 0.6.0
+version: 0.6.1
 title: Agents
 doc: Agents with a persona, a backend, persistent sessions, a private notepad and curated memory.
 package: agents
@@ -124,7 +124,8 @@ caps:
     doc: >-
       Your session with an agent, after a cursor (owners may read anyone's with party), and whether a turn
       is running in it now (working). While a turn runs, an engine that reports progress adds status events
-      {state: working, progress: delta|step|done|usage, ...} before the reply (docs/manual.md).
+      {state: working, progress: delta|step|done|usage, ...} before the reply; once the turn ends its deltas
+      and all but its last usage are deleted, the rest keep their seq (docs/manual.md).
     risk: read
     scope: multi-user
     idempotent: true

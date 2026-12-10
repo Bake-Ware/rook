@@ -65,6 +65,7 @@ from rook.kit._types import parse_duration
 from rook.kit.ctx import Caller, KitError
 from rook.kit.manifest import _yaml
 from rook.streams import StreamError
+from rook.streams.streams import READ_LIMIT
 
 log = logging.getLogger("rook.plugin.agents")
 
@@ -346,6 +347,7 @@ class Runtime:
                     await self.turn(a, prod, ev, system)
                 finally:
                     self.working.discard(sid)
+                    self.tidy(sid)
         finally:
             # Let go before the first await, so a message sent from here on
             # starts a new runner instead of waiting on this one.
@@ -418,6 +420,54 @@ class Runtime:
         nxt = f" The next look-and-feel question is: {step}." if step else ""
         return ("\n\n---\nSetup isn't finished: you are walking this person through first-run setup. "
                 f"Carry on from the first step not done yet.{nxt} The first-run skill, in full:\n\n" + body.strip())
+
+    def tidy(self, sid: str) -> None:
+        """Live telemetry is ephemeral (Bake, Dec 10 2026: "drop the chunks
+        once the reply lands and keep only the steps and the final answer").
+        Once a turn's reply or error is in, its ``delta`` progress (the reply
+        and thinking text as they streamed) and all its ``usage`` but the last
+        leave the session; its steps, their results and that last usage stay,
+        for the folded summary after a reload. Looks from the session's
+        ``tidied`` mark up to its last finished turn only, so a running turn
+        is left alone, a turn the hub never finished goes when the next one in
+        that session finishes, and a session from before this is tidied once
+        (``start``). Deleting events leaves every other seq as it was, so a
+        reader's cursor holds (``Streams.forget``)."""
+        try:
+            mark = self.streams.get(sid).attrs.get("tidied")
+            mark = mark if isinstance(mark, int) else 0
+            drop, pending, usage, end, after = [], [], None, mark, mark
+            while True:
+                events, after, _ = self.streams.durable.read(sid, after, READ_LIMIT, ("turn", "status"))
+                for ev in events:
+                    b = ev.body
+                    if ev.type == "turn" and b.get("role") == "prompt":
+                        usage = None                                # a turn of its own: its last usage stays
+                    elif (ev.type == "turn" and b.get("role") == "reply"
+                          or ev.type == "status" and b.get("state") == "error"):
+                        drop, pending, usage, end = drop + pending, [], None, ev.seq
+                    elif ev.type == "status" and b.get("state") == "working":
+                        if b.get("progress") == "delta":
+                            pending.append(ev.seq)
+                        elif b.get("progress") == "usage":
+                            pending += [usage] if usage else []
+                            usage = ev.seq
+                if len(events) < READ_LIMIT:
+                    break
+            if drop:
+                self.streams.forget(sid, drop)
+            if end > mark:
+                self.streams.update(sid, attrs={"tidied": end})
+        except Exception:                  # noqa: BLE001 - tidying never costs a turn; the next one tries again
+            log.exception("session not tidied", extra={"fields": {"stream": sid}})
+
+    async def tidy_all(self) -> None:
+        """Every agent session, once at start: deltas left by turns finished
+        before sessions were tidied (and before a restart) go quietly."""
+        for m in self.streams.list(kind="session"):
+            if m.attrs.get("plugin") == "agent":
+                self.tidy(m.id)
+                await asyncio.sleep(0)     # one session at a time: calls keep flowing meanwhile
 
     def fail(self, prod, fut, error: str) -> None:
         prod.append("status", {"state": "error", "error": error})
@@ -703,6 +753,7 @@ async def start(ctx):
     rt = _rt(ctx)
     rt.ctx = ctx
     await rt.ready(force=True)
+    rt.spawn(rt.tidy_all())
     for a in rt.agents():
         rt.presence(a["name"])           # nobody is awake after a restart
         if a.get("always_on"):
