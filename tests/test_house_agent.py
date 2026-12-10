@@ -153,7 +153,7 @@ def test_send_and_read_through_the_door(tmp_path):
         bobs = rig.hub.auth.mint("agent", user=bob["guid"])
         failed, got = await rig.tool("call", token=bobs, worker="hub", cap="agent.chat.read",
                                      args={"agent": "house"}, why=WHY)
-        assert not failed and got == {"stream": None, "events": [], "next": 0, "closed": False}
+        assert not failed and got == {"stream": None, "events": [], "next": 0, "closed": False, "working": False}
         failed, got = await rig.tool("call", token=bobs, worker="hub", cap="agent.chat.read",
                                      args={"agent": "house", "party": "person:Alice"}, why=WHY)
         assert not failed and len(got["events"]) == 3
@@ -284,9 +284,11 @@ def test_the_claude_code_engine_is_on_every_python_worker(tmp_path):
     and the house agent uses it unless the backend setting says otherwise."""
     async def body(rig):
         caps = (await rig.tool("caps", worker=rig.moniker, match="agents-claude-code."))[1]["caps"][0]["caps"]
-        assert [c["name"] for c in caps] == ["agents-claude-code.turn"]
-        assert set(caps[0]["schema"]["properties"]) == {"prompt", "session", "cwd", "model", "effort", "system", "door",
-                                                        "fork", "schema", "precompact"}     # the last three: MEM5
+        assert [c["name"] for c in caps] == ["agents-claude-code.progress", "agents-claude-code.turn"]
+        assert caps[0]["returns"] == "stream"                                               # S3
+        assert set(caps[1]["schema"]["properties"]) == {"prompt", "session", "cwd", "model", "effort", "system", "door",
+                                                        "fork", "schema", "precompact",     # these three: MEM5
+                                                        "progress"}                         # S3
     run(tmp_path, body)
 
 
@@ -313,7 +315,9 @@ def test_the_claude_code_turn_runs_claude_with_0_5s_arguments(tmp_path, monkeypa
         sent = await rig.say("ping")
         assert sent["text"] == "hi from claude"
         args = log.read_text()
-        assert args.splitlines()[:5] == ["-p", "--output-format", "stream-json", "--verbose", "--model"]
+        assert args.splitlines()[:8] == ["-p", "--output-format", "stream-json", "--verbose",
+                                         "--include-partial-messages", "--thinking-display", "summarized",  # S3
+                                         "--model"]
         assert "--permission-mode\nauto\n" in args and "--strict-mcp-config" in args
         assert ", with person:Alice's token (not person:Alice's own words):\n\nping" in args and "Bearer ey" in args
         assert f'"url": "{rig.url}/mcp"' in args

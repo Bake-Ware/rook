@@ -86,7 +86,8 @@ const SHOWN = "[shown]";    // after a site note: the person's own words for it,
 const SETUP_KICKOFF = "First visit to a new hub";
 // chose: open or closed as the person last chose it with a control (null: not yet), which startDock
 // keeps over the choice it read before the conversation loaded (brief AP6).
-const dock = { agent: null, next: 0, shown: 0, replies: 0, kicking: false, kicked: false, chose: null };
+const dock = { agent: null, next: 0, shown: 0, replies: 0, kicking: false, kicked: false, chose: null,
+  working: false, doing: null };
 // A turn that failed because no worker serves the agent's backend yet (the
 // worker joins a few seconds after an install): not a message; wait and retry.
 const NOT_READY = /no single worker serves|nothing provides agent\.backend/i;
@@ -148,7 +149,7 @@ function rich(text) {
   return box.childNodes;
 }
 
-// One line in the chat log, above the "thinking" row while there is one.
+// One line in the chat log, above the live turn while there is one.
 function addRow(node) {
   const log = $("#dock-log");
   log.insertBefore(node, $("#dock-wait"));
@@ -171,6 +172,7 @@ function msg(cls, who) {
 // A message. The agent's may carry choices (buttons under it) and work-pane
 // directives (chat-widgets.js): [[open: ...]] and [[point: ...]] run when the
 // message arrives live; on a reload the last [[open: ...]] is shown again.
+// Returns the agent's message row (null when it had nothing to show).
 function bubble(cls, text, live, seq) {
   if (cls === "me" || cls === "them") retire();     // only the newest message's choices stay live
   if (cls === "aside" || cls === "bad") {
@@ -202,10 +204,12 @@ function bubble(cls, text, live, seq) {
       }
     }
   }
-  if (row.children.length > 1) addRow(row);
+  const shown = row.children.length > 1;
+  if (shown) addRow(row);
   // closed chat, no words of its own for Rookie: the reply's first few words
   if (live && cls === "them" && !said && chatClosed()) later.push(() => speak(shortLine(text), seq));
   for (const fn of later) fn();
+  return shown ? row : null;
 }
 
 function retire() {
@@ -533,17 +537,194 @@ function chatClosed() {
   return !document.body.classList.contains("dock-open") && !document.body.classList.contains("setup");
 }
 
+// -- the turn as it happens --------------------------------------------------------
+// Ported from 0.5 (PR 490, live ae1cabf7; cutover brief S3). Bake, Dec 2026: "I want to see what the
+// model is doing while it's doing stuff"; on a phone the chat is the whole screen, so it shows inline
+// while the agent works and folds into the reply once it lands. One live block (#dock-wait): the reply
+// text as it streams, thinking (folded), a row per step (running, then done or failed) with a few lines
+// of a step's terminal, and time and tokens. An engine that reports progress adds status events
+// {state: working, progress: delta|step|done|usage} to the conversation (the agents plugin's hub.py);
+// one that reports nothing shows just the dots, as before. Once the turn ends the hub drops its text
+// deltas (Bake, Dec 10, live PR 501: "keep only the steps and the final answer"), so the folded block is
+// the steps and the meter: thinking shows only while the turn runs, live or after a reload.
+
 function thinking(on) {
-  let wait = $("#dock-wait");
-  if (on && !wait) {
-    wait = msg("them wait", agentName());
-    wait.id = "dock-wait";
-    wait.append(el("div", { className: "dots" }, "\u2026"));
-    $("#dock-log").append(wait);
-  } else if (!on && wait) {
-    wait.remove();
-  }
+  if (on) doingBlock();
+  else endDoing(null, false);
+}
+
+function doingBlock(at) {
+  if (dock.doing) return dock.doing;
+  const row = msg("them wait doing", agentName());
+  row.id = "dock-wait";
+  const d = { row, reply: "", thought: "", steps: new Map(), count: 0, usage: null, closed: false,
+    since: Date.now() - (at ? Math.max(0, Date.now() / 1000 - at) * 1000 : 0), base: 0 };
+  d.dots = el("div", { className: "dots" }, "\u2026");
+  d.text = el("div", { className: "text" });
+  d.text.hidden = true;
+  d.think = el("details", { className: "think" });
+  d.think.append(el("summary", {}, "Thinking"), el("div", { className: "think-text" }));
+  d.think.hidden = true;
+  d.list = el("ol", { className: "turn-steps" });
+  d.meter = el("div", { className: "meter" });
+  row.append(d.think, d.list, d.text, d.dots, d.meter);
+  $("#dock-log").append(row);
+  d.timer = setInterval(() => meter(d), 1000);
+  dock.doing = d;
   scrollChat();
+  return d;
+}
+
+function nearBottom() {
+  const log = $("#dock-log");
+  return log.scrollHeight - log.scrollTop - log.clientHeight < 90;
+}
+
+function stepLine(b) {
+  if (b.tool === "rook") return (b.cap || "a call") + (b.worker ? " on " + b.worker : "");
+  if (b.tool === "rook.stream") return "Following a stream" + (b.worker ? " on " + b.worker : "");
+  if (b.tool && b.tool.startsWith("rook.")) return "Rook " + b.tool.slice(5);
+  return b.tool || "A step";
+}
+
+function tokens(n) {
+  return n >= 1000 ? (n / 1000).toFixed(n >= 10000 ? 0 : 1) + "k" : String(n || 0);
+}
+
+function seconds(d) {
+  return d.closed ? (d.usage ? d.usage.elapsed : 0) : d.base + (Date.now() - d.since) / 1000;
+}
+
+function meter(d) {
+  const s = seconds(d), u = d.usage;
+  const parts = [Math.round(s) + " s"];
+  if (u) {
+    parts.push(tokens(u.tokens_in) + " in", tokens(u.tokens_out) + " out");
+    if (u.elapsed > 0 && u.tokens_out) parts.push(Math.round(u.tokens_out / u.elapsed) + " tok/s");
+  }
+  d.meter.textContent = parts.join(" \u00b7 ");
+}
+
+// What the live block shows, after events came in (on a reload, once at the end).
+function paint(d) {
+  const stick = nearBottom();
+  // [[...]] widgets show once the reply lands, not as raw text while it streams
+  const shown = d.reply.replace(/\[\[[^\]]*(\]\])?/g, "").trim();
+  d.text.textContent = shown;
+  d.text.hidden = !shown;
+  d.think.lastChild.textContent = d.thought.trim();
+  d.think.hidden = !d.thought.trim();
+  d.dots.hidden = !!shown;
+  meter(d);
+  if (stick) scrollChat();
+}
+
+function doing(b, live) {
+  const d = doingBlock();
+  if (b.progress === "delta") {
+    d.reply += b.text || "";
+    d.thought += b.thinking || "";
+  } else if (b.progress === "step" && b.step && !d.steps.has(b.step)) {
+    const li = el("li", { className: "step running" });
+    li.append(el("span", { className: "mark" }), el("span", { className: "what" }, stepLine(b)));
+    const why = b.why || b.summary;
+    if (why) li.append(el("div", { className: "why" }, why));
+    d.steps.set(b.step, li);
+    d.count++;
+    d.list.append(li);
+    watch(d, li, b, live);
+  } else if (b.progress === "done" && d.steps.has(b.step)) {
+    const li = d.steps.get(b.step);
+    li.classList.remove("running");
+    li.classList.add(b.ok === false ? "bad" : "ok");
+    if (b.summary) li.append(el("div", { className: "out" }, b.summary));
+    watch(d, li, b, live);
+  } else if (b.progress === "usage") {
+    d.usage = b;
+    if (live) {
+      d.base = b.elapsed || 0;
+      d.since = Date.now();
+    }
+  }
+  if (live) paint(d);
+}
+
+// A step with a terminal or process (its worker and stream): shown under it
+// while the turn runs; on a reload, once the history is in (tails()).
+function watch(d, li, b, live) {
+  if (!b.worker || !b.stream || li.dataset.stream) return;
+  li.dataset.worker = b.worker;
+  li.dataset.stream = b.stream;
+  if (live) tail(d, li, b.worker, b.stream);
+}
+
+function tails(d) {
+  for (const li of d.list.querySelectorAll("li[data-stream]")) {
+    if (!li.querySelector(".tail")) tail(d, li, li.dataset.worker, li.dataset.stream);
+  }
+}
+
+// A step's terminal or process, its last few lines, while the turn runs.
+async function tail(d, li, worker, stream) {
+  const box = el("pre", { className: "tail" });
+  box.hidden = true;
+  li.append(box);
+  let after = 0, text = "";
+  while (!d.closed) {
+    let r;
+    try {
+      r = await callHeld("agent.chat.tail", { worker, stream, after, wait: 20 }, "Showing a step's output in the chat.");
+    } catch (x) {
+      return;                      // gone: the step says how it went
+    }
+    after = r.next;
+    if (r.text) {
+      const stick = nearBottom();
+      text = (text + r.text).slice(-4000);
+      const lines = text.split("\n").map((l) => l.slice(l.lastIndexOf("\r") + 1));
+      box.textContent = lines.slice(-8).join("\n").replace(/\n+$/, "");
+      box.hidden = !box.textContent;
+      box.scrollTop = box.scrollHeight;          // the newest line in view when lines wrap
+      if (stick) scrollChat();
+    }
+    if (r.closed) return;
+  }
+}
+
+// The turn ended: the block folds into a line under the reply ("6 steps ·
+// 41 s · 3.2k tokens"), which opens to its steps and the meter (no thinking:
+// the hub doesn't keep it past the turn). Nothing to fold (an engine that
+// reports nothing): the reply alone, as before. `row`: the
+// reply's message (none: the fold gets a row of its own); `finished`:
+// false when the turn failed or never ended.
+function endDoing(row, finished) {
+  const d = dock.doing;
+  if (!d) return;
+  dock.doing = null;
+  d.closed = true;
+  clearInterval(d.timer);
+  d.row.remove();
+  if (!d.count && !d.usage) return;
+  const bits = [];
+  if (d.count) bits.push(d.count + (d.count === 1 ? " step" : " steps"));
+  if (d.usage) bits.push(Math.round(d.usage.elapsed) + " s", tokens(d.usage.tokens_out) + " tokens");
+  if (!finished) bits.push("stopped");
+  const fold = el("details", { className: "did" });
+  fold.addEventListener("toggle", () => {
+    if (!fold.open) return;
+    for (const box of fold.querySelectorAll(".tail")) box.scrollTop = box.scrollHeight;   // its newest lines
+    fold.scrollIntoView({ block: "nearest" });
+  });
+  fold.append(el("summary", {}, bits.join(" \u00b7 ")));
+  meter(d);
+  fold.append(d.list);
+  if (d.usage) fold.append(d.meter);
+  if (row) row.append(fold);
+  else {
+    const alone = msg("them", agentName());
+    alone.append(fold);
+    addRow(alone);
+  }
 }
 
 // -- Rookie: the house agent's avatar beside its messages --------------------------
@@ -659,10 +840,14 @@ function show(ev, live) {
       text = rest;
     }
     bubble("me", text);
+  } else if (ev.type === "turn" && d.role === "prompt") {
+    if (dock.doing && (dock.doing.count + dock.doing.reply.length || dock.doing.usage)) endDoing(null, false);   // one that never finished
+    doingBlock(live ? 0 : ev.at);
+  } else if (ev.type === "status" && d.state === "working") {
+    doing(d, live);
   } else if (ev.type === "turn" && d.role === "reply") {
     dock.replies++;
-    thinking(false);
-    bubble("them", d.text, live, ev.seq);
+    endDoing(bubble("them", d.text, live, ev.seq), true);
     if (live) for (const hook of dockHooks.reply) hook(d.text, ev.seq);
   } else if (ev.type === "status" && d.state === "error") {
     thinking(false);
@@ -697,6 +882,9 @@ async function read(wait) {
     show(ev, wait > 0);
     if (wait && rookie.driver) rookie.driver.chat(ev);     // live only: history doesn't animate
   }
+  dock.working = !!r.working;
+  // a turn that ended without a word (the hub restarted mid-turn) stops showing as live
+  if (wait && dock.doing && !dock.working && !r.events.length) thinking(false);
   if (wait && r.events.some((ev) => ev.type === "turn")) refresh();   // it may have made, archived or started a page
   dock.shown += r.events.length;
   dock.next = r.next;
@@ -800,6 +988,11 @@ async function startDock(agent) {
     $("#dock").hidden = true;
     document.body.classList.remove("dock-open");
     return;
+  }
+  if (dock.doing && !dock.working) thinking(false);          // a turn the hub never finished
+  else if (dock.doing) {                                      // still running: it carries on live
+    paint(dock.doing);
+    tails(dock.doing);
   }
   if (setupMode()) {                // a new hub: the chat is the whole site until setup is done
     open = true;
