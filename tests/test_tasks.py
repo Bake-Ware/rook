@@ -317,3 +317,68 @@ def test_pages_are_served(rig):
     for file in ("site/tasks.js", "site/projects.js"):
         text = (DEFAULTS / "tasks" / file).read_text()
         assert "export default" in text and "call('hub', 'task.list'" in text
+
+
+# ------------------------------------------------------------------ the pages, in headless Chrome
+
+def test_the_tasks_and_projects_pages(tmp_path):
+    from test_site_dock import CHROME
+    if CHROME is None:
+        pytest.skip("no Chrome to drive the page with")
+    asyncio.run(_pages(tmp_path))
+
+
+async def _pages(tmp_path):
+    import yarl
+    from test_site import browser, login
+    from test_site_dock import Chrome
+    hub = Hub(tmp_path / "hub")
+    host, port = await hub.serve("127.0.0.1", 0)
+    base = f"http://{host}:{port}"
+    alice = hub.auth.create_user("Alice", "correct horse", first=True)["guid"]
+
+    async def ok(cap, **args):
+        reply = await hub.call("hub", cap, args, "a test of the tasks pages", user=alice)
+        assert reply["type"] == "result", reply
+        return reply["result"]
+    try:
+        shed = await ok("project.create", title="Shed", concepts=["woodwork"])
+        await ok("project.create", title="Garden")
+        floor = await ok("task.create", title="Floor laid", project=shed["id"], body="Joists first.", criteria=["level"])
+        await ok("task.create", title="Roof on", project=shed["id"], state="blocked")
+        await ok("task.create", title="Bought wood", state="done")
+        await ok("task.link", id=floor["id"], kind="url", ref="https://example.invalid/plan", note="the plan")
+        await ok("task.comment", id=floor["id"], text="Wood arrived.")
+        async with browser() as client:
+            assert (await login(client, base, "Alice", "correct horse"))[0] == 200
+            cookie = client.cookie_jar.filter_cookies(yarl.URL(base))["rook_session"].value
+        rows = "[...document.querySelectorAll('.tbl .tr')]"
+        async with Chrome() as page:
+            await page.cmd("Network.setCookie", name="rook_session", value=cookie, url=base)
+            await page.cmd("Page.navigate", url=f"{base}/plugins/tasks/tasks")
+            await page.until(f"{rows}.length === 2")                       # open tasks: not the done one
+            assert json.loads(await page.js(f"JSON.stringify({rows}.map(r => r.querySelector('.cell-title').textContent))")) \
+                == ["Floor laid", "Roof on"]          # last changed first (the link)
+            await page.js(f"{rows}.find(r => r.textContent.includes('Floor laid')).click()")
+            await page.until("document.body.textContent.includes('Wood arrived.')")
+            text = await page.js("document.querySelector('.wrap').textContent")
+            assert "Joists first." in text and "level" in text and "the plan" in text
+            await page.js("(() => { const i = document.querySelector('input[aria-label=\"Add a comment\"]'); i.value = 'Level checked.';"
+                          " i.dispatchEvent(new Event('input')); })()")
+            await page.js("document.querySelector('form button[type=submit]').click()")
+            await page.until("document.body.textContent.includes('Level checked.')")
+            said = await ok("task.comment.list", where={"task": floor["id"]}, order="created")
+            assert [c["text"] for c in said] == ["Wood arrived.", "Level checked."] and said[1]["creator"] == "person:Alice"
+            await page.js("(() => { const s = document.querySelector('select[aria-label=\"Which tasks\"]'); s.value = 'done';"
+                          " s.dispatchEvent(new Event('change')); })()")
+            await page.until(f"{rows}.length === 1 && {rows}[0].textContent.includes('Bought wood')")
+
+            await page.cmd("Page.navigate", url=f"{base}/plugins/tasks/projects")
+            await page.until(f"{rows}.length === 2")
+            counts = json.loads(await page.js(f"JSON.stringify({rows}.map(r => [...r.children].map(c => c.textContent.trim())))"))
+            assert {c[0]: c[2] for c in counts} == {"Shed": "2", "Garden": "0"}
+            await page.js(f"{rows}.find(r => r.textContent.includes('Shed')).click()")
+            await page.until("document.body.textContent.includes('woodwork') && document.body.textContent.includes('Roof on')")
+    finally:
+        await hub.stop_serving()
+        hub.close()
