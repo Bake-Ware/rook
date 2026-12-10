@@ -134,3 +134,11 @@ async def public(tmp_path):
     finally:
         await hub.stop_serving()
         hub.close()
+
+
+def test_the_public_page_draws_in_an_old_browser():
+    """/app is opened in whatever browser the device has, an older head unit's too: Chrome 74 (the stock
+    Android 10 browser and WebView) threw on replaceChildren (Chrome 86) and drew no QR code or button
+    (brief A1, cutover round). The page's script keeps to what that browser has."""
+    script = (pathlib.Path(site.__file__).parent / "site" / "phone-app.js").read_text("utf-8")
+    assert ".replaceChildren(" not in script
