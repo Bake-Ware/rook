@@ -71,9 +71,31 @@ A worker installed by `install-worker.sh` moves the same way, from build to buil
 machine back on what its unit starts. `setting.set worker ""` wants nothing. A machine with no 0.5 on its disk, whose
 hub wants `0.5` with no url, says so and stays.
 
+## Phones and the car's head unit
+
+A 0.5 phone does not move: someone holding it installs the new app (`systems.bake.rook.core`, installed beside the
+old one) after the flip, so the app keeps `castling.bakeforge.com`, the address it is downloaded from, for good. Tried
+on emulators shaped like a current Samsung phone (Android 15, 1080x2340) and the car's head unit (Android 10,
+1280x720), not on the devices:
+
+1. Settings > About phone: set the device name to what the band calls it (`Autumns-phone`, `Bakecar`). The hub
+   keeps the name the phone joins with; nothing renames it later.
+2. Head unit only: in the Play Store, update Android System WebView and Chrome. The hub's pages need WebView 89 or
+   newer (they are blank on 74, the stock Android 10 one); the worker runs either way.
+3. In the browser open `https://castling.bakeforge.com/app`, tap Download the app, then Open (or the file in
+   Downloads). Android asks to allow installs from the browser: Settings, Allow from this source, back, Install, Open.
+4. Sign in with a hub login. The phone joins as a worker of that person by itself; Log out afterwards if the
+   phone is someone else's: the worker stays. Allow notifications when Android asks (Android 13 and newer).
+5. For the screen and hands caps (ui.*, hid.*, phone.unlock): Android 13 and newer first need Settings > Apps >
+   Rook > ⋮ > Allow restricted settings. Then Settings > Accessibility (Samsung: Installed apps) > Rook > on > Allow.
+6. Everything else an agent asks for with `access.ask {name}`: the phone shows Android's own prompt (as a
+   notification while the app is closed) and the person taps it. `access.list` says what is given.
+
+The worker starts at boot and after a lost network without the app being opened.
+
 ## Not covered
 
-Phones (the APK), ESP32, the Rust net worker, 0.4 workers, 32-bit ARM and musl machines (what is proven on real
+ESP32, the Rust net worker, 0.4 workers, 32-bit ARM and musl machines (what is proven on real
 hardware, and the TVs' move: docs/hardware-proof.md). Live Windows workers do
 not move themselves: each is installed through the old band's shell (docs/upgrade-from-0.5.md, Windows), and from
 then on moves with `setting.set worker` like a Linux one. The live hub's data

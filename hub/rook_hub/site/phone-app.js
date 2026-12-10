@@ -52,6 +52,7 @@ export async function drawPhoneApp(container) {
     else note.append(' Whoever runs this hub can put it on: Settings > Phone app says where.');
     box.append(note);
   }
-  container.replaceChildren(box);
+  container.textContent = '';     // not replaceChildren: Chrome before 86 lacks it (an older head unit's browser, brief A1)
+  container.append(box);
   return state;
 }
