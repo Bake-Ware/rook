@@ -36,7 +36,9 @@ def test_on_the_app_they_announce_0_5s_caps_each_with_a_one_line_description_and
             assert cap.schema["type"] == "object" and cap.schema.get("additionalProperties") is False
 
 
-def test_a_linux_worker_loads_them_announces_none_of_their_caps_and_serves_the_rest(tmp_path):
+def test_a_linux_worker_loads_them_announces_none_of_their_caps_and_serves_the_rest(tmp_path, monkeypatch):
+    for name in ("WAYLAND_DISPLAY", "DISPLAY"):     # no desktop, so hid-desktop and the rest announce nothing either (P5)
+        monkeypatch.delenv(name, raising=False)
     async def go():
         async with Rig(tmp_path) as rig:
             loaded = {p["name"]: p for p in rig.hub.get_worker(rig.guid)["plugins"]}
