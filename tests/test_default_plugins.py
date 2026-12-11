@@ -97,7 +97,7 @@ class Rig:
 def test_a_new_hub_has_the_default_plugins_and_a_restart_keeps_them(tmp_path):
     hub = Hub(tmp_path / "hub")
     listed = hub.plugins.list()
-    assert [p["name"] for p in listed] == ["access-android", "agents", "agents-claude-code", "app-android", "appliance", "battery", "calendar", "call", "clipboard-android", "clock", "contact", "file", "firmware", "hid-android", "hid-desktop", "huddle", "knowledge", "location", "media-android", "net", "notification-android", "notification-desktop", "phone", "screen-android", "screen-desktop", "shell", "sms", "sound-android", "speech", "tasks", "tv", "tv-roku", "ui-android", "whiteboard", "worker"]
+    assert [p["name"] for p in listed] == ["access-android", "agents", "agents-claude-code", "app-android", "appliance", "battery", "calendar", "call", "clipboard-android", "clock", "contact", "discord", "file", "firmware", "hid-android", "hid-desktop", "huddle", "knowledge", "location", "media-android", "net", "notification-android", "notification-desktop", "notify", "phone", "screen-android", "screen-desktop", "shell", "sms", "sound-android", "speech", "tasks", "telegram", "tv", "tv-roku", "ui-android", "whiteboard", "worker"]
     agents = listed[1]
     speech = next(p for p in listed if p["name"] == "speech")
     tvs = {p["name"]: p for p in listed if p["name"] in ("appliance", "tv", "tv-roku")}
@@ -105,8 +105,12 @@ def test_a_new_hub_has_the_default_plugins_and_a_restart_keeps_them(tmp_path):
     tasks = next(p for p in listed if p["name"] == "tasks")
     knowledge = next(p for p in listed if p["name"] == "knowledge")
     workbench = [p for p in listed if p["name"] in ("huddle", "whiteboard")]
+    bridges = {p["name"]: p for p in listed if p["name"] in ("notify", "telegram", "discord")}
     assert all(p["worker"] and p["caps"] == [] and not p["site"] for p in listed
-               if p not in (agents, speech, firmware, tasks, knowledge, *tvs.values(), *workbench))    # worker parts only
+               if p not in (agents, speech, firmware, tasks, knowledge, *tvs.values(), *workbench, *bridges.values()))    # worker parts only
+    assert not any(p["worker"] or p["site"] for p in bridges.values())                  # but the bridges: the hub's (P4)
+    assert "notify.send" in bridges["notify"]["caps"] and bridges["telegram"]["record_types"] == ["telegram-link"]
+    assert "discord.send" in bridges["discord"]["caps"] and bridges["discord"]["record_types"] == ["discord-link"]
     assert all(not p["worker"] and not p["site"] for p in workbench)                    # huddle, whiteboard: the hub's (P3)
     assert "huddle.post" in workbench[0]["caps"] and "whiteboard.write" in workbench[1]["caps"]
     assert not tasks["worker"] and "task.claim" in tasks["caps"] and tasks["site"]   # but tasks: the hub's and the site's (P1)
@@ -124,7 +128,7 @@ def test_a_new_hub_has_the_default_plugins_and_a_restart_keeps_them(tmp_path):
 
     again = Hub(tmp_path / "hub")                       # present: loaded as installed, nothing reinstalled
     assert {p["name"]: p["guid"] for p in again.plugins.list()} == first
-    assert len(list((tmp_path / "hub" / "plugins").iterdir())) == 35
+    assert len(list((tmp_path / "hub" / "plugins").iterdir())) == 38
     again.close()
 
 
@@ -140,13 +144,13 @@ def test_a_plugin_a_person_installed_in_a_defaults_place_is_kept(tmp_path):
                                                                      "app-android": "0.2.1", "appliance": "0.1.0", "battery": "0.3.0",
                                                                      "calendar": "0.1.1", "call": "0.1.1",
                                                                      "clipboard-android": "0.1.0", "clock": "0.1.0",
-                                                                     "contact": "0.1.1", "file": "0.2.1", "firmware": "0.1.0",
+                                                                     "contact": "0.1.1", "discord": "0.1.0", "file": "0.2.1", "firmware": "0.1.0",
                                                                      "hid-android": "0.1.0", "hid-desktop": "0.1.0", "huddle": "0.1.0",
                                                                      "knowledge": "0.1.0", "location": "0.1.0",
                                                                      "media-android": "0.1.0", "net": "0.1.0", "notification-android": "0.2.0",
-                                                                     "notification-desktop": "0.1.0",
+                                                                     "notification-desktop": "0.1.0", "notify": "0.1.0",
                                                                      "phone": "0.2.0", "screen-android": "0.1.0", "screen-desktop": "0.1.0", "shell": "9.0.0", "sms": "0.1.2",
-                                                                     "sound-android": "0.1.0", "speech": "0.2.0", "tasks": "0.1.0", "tv": "0.1.0", "tv-roku": "0.1.0",
+                                                                     "sound-android": "0.1.0", "speech": "0.2.0", "tasks": "0.1.0", "telegram": "0.1.0", "tv": "0.1.0", "tv-roku": "0.1.0",
                                                                      "ui-android": "0.1.0", "whiteboard": "0.1.0", "worker": "0.1.0"}
     again.close()
 
@@ -156,7 +160,7 @@ def test_a_data_directory_made_before_the_default_plugins_gets_them_on_its_next_
     (tmp_path / "hub").mkdir()
     sqlite3.connect(tmp_path / "hub" / "hub.db").close()
     hub = Hub(tmp_path / "hub")
-    assert [p["name"] for p in hub.plugins.list()] == ["access-android", "agents", "agents-claude-code", "app-android", "appliance", "battery", "calendar", "call", "clipboard-android", "clock", "contact", "file", "firmware", "hid-android", "hid-desktop", "huddle", "knowledge", "location", "media-android", "net", "notification-android", "notification-desktop", "phone", "screen-android", "screen-desktop", "shell", "sms", "sound-android", "speech", "tasks", "tv", "tv-roku", "ui-android", "whiteboard", "worker"]
+    assert [p["name"] for p in hub.plugins.list()] == ["access-android", "agents", "agents-claude-code", "app-android", "appliance", "battery", "calendar", "call", "clipboard-android", "clock", "contact", "discord", "file", "firmware", "hid-android", "hid-desktop", "huddle", "knowledge", "location", "media-android", "net", "notification-android", "notification-desktop", "notify", "phone", "screen-android", "screen-desktop", "shell", "sms", "sound-android", "speech", "tasks", "telegram", "tv", "tv-roku", "ui-android", "whiteboard", "worker"]
     hub.close()
 
 
@@ -454,13 +458,13 @@ async def older_core(tmp_path, monkeypatch):
         made = [r for r in after["records"] if r[3] == "agent"]          # the house agent, made at that start (HA2)
         assert len(made) == 1 and dict(after, records=[r for r in after["records"] if r[3] != "agent"]) == before
         rows = plugin_rows(data)
-        assert len(list((data / "plugins").iterdir())) == 35   # one copy per plugin: shell 0.1.0's is gone
+        assert len(list((data / "plugins").iterdir())) == 38   # one copy per plugin: shell 0.1.0's is gone
 
         # A second start with nothing new changes nothing.
         hub = Hub(data, vault_key_file=key)
         hub.close()
         assert plugin_rows(data) == rows and kept(data) == after
-        assert len(list((data / "plugins").iterdir())) == 35
+        assert len(list((data / "plugins").iterdir())) == 38
     finally:
         worker.stop()
         await asyncio.wait_for(asyncio.gather(task, return_exceptions=True), 30)
@@ -519,6 +523,7 @@ RECORDED = {
     "file": {"0.1.0": "fabb70ed8cd611a826a9eae004f255cf3c282f7e20fb6853990780182655d216",
              "0.2.0": "be10d9d7242587b70941b096d90b21b8ea498ca0befa0c1f873dd5ec8b770bca",
              "0.2.1": "66be639ea10e4c21cdf6bd5d47f0e478ac8f9600e1046e429c63f0c6d9590b5b"},   # /sdcard before the phone's first unlock (AP8)
+    "discord": {"0.1.0": "5b67dfad59d07c53e596a19e2c98fe86aa373a13b62527771adf944d5ed8c290"},   # the band's Discord bot, a notify channel (cutover P4)
     "firmware": {"0.1.0": "91faad3eac30395d2275757396129f1d6cddde36a5b1b9e28cf23584a103ae3a"},   # the firmware feed (parity E1)
     "hid-android": {"0.1.0": "21dd8213339d8d7493122101e5cac124ede790b66950a347e5d889aa53de3630"},   # taps, swipes, typing, keys (AP5)
     "hid-desktop": {"0.1.0": "dae8047289f21b82f342485b9001ecfc8eaa558fca198b11fe9b13824e6c4188"},   # keyboard and mouse on a desktop (P5)
@@ -530,6 +535,7 @@ RECORDED = {
     "notification-android": {"0.1.0": "575ded1fb642196c6bcb3798002df77fa3f16d99f679d26f8bf4bfec31dc9c5f",   # AP4
                              "0.2.0": "640d6d737433e7eb4dd82848ab14580ad0f7cae2ad90c9dbc4c165a4cf97c817"},   # expires_at kept, notification-android.received (AP7)
     "notification-desktop": {"0.1.0": "2718364aa7eedcbb3d3135ca23f6d1409274e133272ffb62f1513617ace976fe"},   # a desktop notification (P5)
+    "notify": {"0.1.0": "ee7f409b93bbd072320d1f5fffc58b844f89e02e4e35392f2313d873964955ec"},   # notify.send and notify.channels: phone, then the bots (cutover P4)
     "phone": {"0.1.0": "08a6199454b9e2daa784b6233e183bff6bfebda3ece190491b5198c54a009806",   # find, vibrate, torch (AP2)
               "0.1.1": "624242a8be87a87b6d471331659841c06ed072b38f30c2ce4435bb371976dbb7",  # vibrate without ms: 300 ms (PR 465)
               "0.2.0": "8cf00ba1582b4c29630240ac022f9171d6349b086290087e6a3df74646ee059b"},   # phone.unlock (AP5)
@@ -548,6 +554,7 @@ RECORDED = {
     "speech": {"0.1.0": "d6d51352d71f1a7cd7205f7e78796b796fc028d26cfff11417343a1303b2aa0b",   # voice: stt, tts, voices, the dock's mic (V1)
                "0.2.0": "6ed698387ebe1ee9dc417813b3b7b6bee814ea24c5c54eba817fc9b88492a5ff"},   # the mic is a toggle: tap to start, tap to send (V2)
     "tasks": {"0.1.0": "f06470a87c507333a42b52987e82fbd3cb63ec01cdc3c3c891cc2a8046116230"},   # tasks, projects and concepts: live's task, project and concept plugins (cutover P1)
+    "telegram": {"0.1.0": "c244008791cf6e5a949081f25e734fc759d6f89bbd6945b1efa08811d03bb168"},   # the band's Telegram bot, a notify channel (cutover P4)
     "tv": {"0.1.0": "4a9ccc249e1f2bcd95bbf158a0c221b0e6d0fccaef438f6cd00cde71b02b6ef8"},   # LG webOS TVs as appliances: 0.5's tv driver and its worker part tv.drive (T1)
     "tv-roku": {"0.1.0": "8e1e7a802f81dd1318602da0ee76e84fd92832c4710e51b87f12cc1f0a20b711"},   # Roku players and TVs as appliances, over ECP by net.http (T1)
     "ui-android": {"0.1.0": "08679bb6e1d711a96d0899a8879f850f9b8d4518067eadfaf080c91342152d9e"},   # the screen by its labels (AP5)
@@ -704,11 +711,11 @@ async def before_brief_54(tmp_path, monkeypatch):
     alice = hub.auth.create_user("Alice", "a password")["guid"]
     assert {p["name"]: p["version"] for p in hub.plugins.list()} == {
         "access-android": "0.1.0", "agents": "0.7.0", "agents-claude-code": "0.5.0", "app-android": "0.2.1", "appliance": "0.1.0",
-        "battery": "0.3.0", "calendar": "0.1.1", "call": "0.1.1", "clipboard-android": "0.1.0", "clock": "0.1.0", "contact": "0.1.1",
+        "battery": "0.3.0", "calendar": "0.1.1", "call": "0.1.1", "clipboard-android": "0.1.0", "clock": "0.1.0", "contact": "0.1.1", "discord": "0.1.0",
         "file": "0.1.0", "firmware": "0.1.0", "hid-android": "0.1.0", "hid-desktop": "0.1.0", "huddle": "0.1.0", "knowledge": "0.1.0", "location": "0.1.0", "media-android": "0.1.0",
         "net": "0.1.0",
-        "notification-android": "0.2.0", "notification-desktop": "0.1.0", "phone": "0.2.0", "screen-android": "0.1.0", "screen-desktop": "0.1.0", "shell": "0.2.0", "sms": "0.1.2",
-        "sound-android": "0.1.0", "speech": "0.2.0", "tasks": "0.1.0", "tv": "0.1.0", "tv-roku": "0.1.0", "ui-android": "0.1.0",
+        "notification-android": "0.2.0", "notification-desktop": "0.1.0", "notify": "0.1.0", "phone": "0.2.0", "screen-android": "0.1.0", "screen-desktop": "0.1.0", "shell": "0.2.0", "sms": "0.1.2",
+        "sound-android": "0.1.0", "speech": "0.2.0", "tasks": "0.1.0", "telegram": "0.1.0", "tv": "0.1.0", "tv-roku": "0.1.0", "ui-android": "0.1.0",
         "whiteboard": "0.1.0", "worker": "0.1.0"}
     worker = Worker(tmp_path / "box", f"http://{host}:{port}", name="box", macs=[], knock_every=0.02)
     task = asyncio.create_task(worker.run())

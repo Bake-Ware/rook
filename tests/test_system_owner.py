@@ -27,8 +27,8 @@ def users(hub):
 
 
 def built_in(hub):
-    """The jobs the system owner owns, as job.list shows them."""
-    return [j for j in jobs.list_jobs(hub, {}, None)["jobs"] if j["owner"] == SYSTEM_MONIKER]
+    """The jobs the system owner owns, as job.list shows them, but the bots' persistent jobs (P4)."""
+    return [j for j in jobs.list_jobs(hub, {}, None)["jobs"] if j["owner"] == SYSTEM_MONIKER and "plugin" not in j]
 
 
 def call(hub, cap, args, user):
@@ -196,11 +196,11 @@ def test_the_jobs_page_journal_and_door_show_the_system(tmp_path):
     hub = Hub(tmp_path / "hub", clock=Clock(START))
     try:
         alice = hub.auth.create_user("Alice", "a password")
-        [job] = site.jobs_view(hub)["jobs"]
+        [job] = [j for j in site.jobs_view(hub)["jobs"] if "plugin" not in j]     # the bots' jobs (P4) aside
         assert job["owner"] == {"moniker": SYSTEM_MONIKER, "name": SYSTEM_NAME}
         assert job["title"] == "Heartbeat roll-up" and job["call"]["cap"] == "heartbeat.roll-up"
         assert {"name": SYSTEM_NAME, "moniker": SYSTEM_MONIKER} in site.journal_choices(hub)["users"]
-        [listed] = call(hub, "job.list", {}, alice["guid"])["jobs"]      # what an agent sees at the door
+        [listed] = [j for j in call(hub, "job.list", {}, alice["guid"])["jobs"] if "plugin" not in j]   # at the door
         assert listed["owner"] == SYSTEM_MONIKER
 
         # A job like any other: a person pauses it, and it stays paused, and not made again, at the next start.

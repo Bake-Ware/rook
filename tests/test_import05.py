@@ -255,7 +255,8 @@ def test_import_dry_run_then_apply_then_again(tmp_path):
         assert Settings(hub, "agents", bake).get("rookie") == "voxel" and Settings(hub, "agents", bake).get("sound") is True
         without = {(s["plugin"], s["key"]) for s in report["steps"]["settings"]["settings_without_counterpart"]}
         assert {("agent", "chat_side"), ("agents-claude-code", "door_url"), ("remote-voice", "voice_url"),
-                ("backup", "target"), ("github", "token"), ("telegram", "token")} <= without
+                ("backup", "target"), ("github", "token")} <= without
+        assert ("telegram", "token") not in without and Settings(hub, "telegram", None).get("token")   # P4's bot
         # agents: the house agent keeps this hub's persona, takes 0.5's fields; lead is a record
         call = Call(hub, "agents", {"user": hub.auth.system, "token": None}, hub.auth.system, None)
         agents = {r["body"]["name"]: r for r in call.search("agent", limit=-1)}

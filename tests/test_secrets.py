@@ -172,7 +172,7 @@ async def scenario(tmp_path, received):
             await eventually(lambda: x.seen[-1] == {"token": V_X})
             stored = hub._db.execute("SELECT args FROM jobs WHERE guid = ?", (made["job"]["guid"],)).fetchone()[0]
             assert json.loads(stored) == {"token": "secret:api-key"}
-            [run] = await eventually(lambda: entries(hub, kind="job"))
+            [run] = await eventually(lambda: entries(hub, kind="job", job=made["job"]["guid"]))
             assert "(secret:api-key)" in run["result"] and V_X not in journal_text(hub)
 
             # 8. Only a person views a value; the reveal is journaled without it (X3).

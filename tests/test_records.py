@@ -41,6 +41,7 @@ def test_records(tmp_path):
                                            {"type": "concept.concept", "plugin": "tasks"},    # tasks, projects and
                                            {"type": "concept.concept.history", "plugin": "tasks"},   # concepts (P1)
                                            {"type": "config", "plugin": "core"},
+                                           {"type": "discord-link", "plugin": "discord"},   # the bots' links (P4)
                                            {"type": "huddle.huddle", "plugin": "huddle"},     # huddles (P3)
                                            {"type": "knowledge", "plugin": "knowledge"},          # the wiki (cutover P2)
                                            {"type": "knowledge-revision", "plugin": "knowledge"},
@@ -49,6 +50,7 @@ def test_records(tmp_path):
                                            {"type": "project.project.history", "plugin": "tasks"},
                                            {"type": "task.comment", "plugin": "tasks"}, {"type": "task.signoff", "plugin": "tasks"},
                                            {"type": "task.task", "plugin": "tasks"}, {"type": "task.task.history", "plugin": "tasks"},
+                                           {"type": "telegram-link", "plugin": "telegram"},
                                            {"type": "whiteboard.board", "plugin": "whiteboard"}]   # whiteboards (P3)
 
         # 2. Alice directly and an agent holding Alice's token each create a note (K1, G1).
@@ -140,6 +142,7 @@ def test_records(tmp_path):
                                            {"type": "concept.concept", "plugin": "tasks"},    # tasks, projects and
                                            {"type": "concept.concept.history", "plugin": "tasks"},   # concepts (P1)
                                            {"type": "config", "plugin": "core"},
+                                           {"type": "discord-link", "plugin": "discord"},   # the bots' links (P4)
                                            {"type": "huddle.huddle", "plugin": "huddle"},     # huddles (P3)
                                            {"type": "knowledge", "plugin": "knowledge"},          # the wiki (cutover P2)
                                            {"type": "knowledge-revision", "plugin": "knowledge"},
@@ -148,6 +151,7 @@ def test_records(tmp_path):
                                            {"type": "project.project.history", "plugin": "tasks"},
                                            {"type": "task.comment", "plugin": "tasks"}, {"type": "task.signoff", "plugin": "tasks"},
                                            {"type": "task.task", "plugin": "tasks"}, {"type": "task.task.history", "plugin": "tasks"},
+                                           {"type": "telegram-link", "plugin": "telegram"},
                                            {"type": "whiteboard.board", "plugin": "whiteboard"}]   # whiteboards (P3)
     finally:
         hub.close()

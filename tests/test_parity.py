@@ -311,9 +311,12 @@ def test_jobs(tmp_path):
                                match={"event": "job.success", "payload": {"job_moniker": first["moniker"]}},
                                call={"worker": "hub", "cap": "secret.list", "args": {}}))["job"]
         await rig.ok("hub", "event.emit", name="parity.ping")
-        while len((await rig.tool("journal", kind="job"))[1]["entries"]) < 2:
+        async def ours():          # the bots' persistent jobs (P4) have runs too
+            return [r for r in (await rig.tool("journal", kind="job"))[1]["entries"]
+                    if r["job"] in (first["moniker"], second["moniker"])]
+        while len(await ours()) < 2:
             await asyncio.sleep(0.05)
-        runs = (await rig.tool("journal", kind="job"))[1]["entries"]
+        runs = await ours()
         assert {r["job"] for r in runs} == {first["moniker"], second["moniker"]}
         assert len({r["run"] for r in runs}) == 1
         ran = next(r for r in runs if r["job"] == first["moniker"])

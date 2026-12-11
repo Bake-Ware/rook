@@ -236,7 +236,8 @@ async def scenario(tmp_path, monkeypatch):
             failed, text = await tool(door, "journal", text=ids["demo.slow"])
             inner = text["entries"][0]["result"]
             assert inner["code"] == "call_stopped" and inner["id"] == ids["demo.slow"]
-            assert inner["message"] == reply["message"] and not hub._running and not hub._stops
+            assert inner["message"] == reply["message"] and not hub._stops
+            assert not [r for r in hub._running.values() if r["cap"] not in ("telegram.run", "discord.run")]   # the bots' jobs (P4) hold on
     finally:
         worker.stop()
         await asyncio.gather(running, return_exceptions=True)

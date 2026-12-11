@@ -218,7 +218,7 @@ def test_a_bad_persistent_jobs_entry_refuses_the_install(tmp_path, probe, shippe
             hub.plugins.install(folder, None)
         assert refused.value.message["code"] == "bad_manifest" and refused.value.message["next"]
         assert "probe" not in hub.plugins.loaded and not hub._db.execute(
-            "SELECT 1 FROM jobs WHERE event = 'persistent'").fetchone()
+            "SELECT 1 FROM jobs WHERE cap LIKE 'probe.%'").fetchone()
     finally:
         hub.close()
 
