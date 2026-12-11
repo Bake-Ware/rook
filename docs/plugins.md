@@ -1,6 +1,6 @@
 # Plugins
 
-A plugin is how anything above core reaches Rook: tasks, knowledge, device drivers, and core's own caps too (PL7, K5). It is one folder with a manifest that says what runs at the hub, what runs on workers and what it adds to the site (PL3). Plugins add, never replace (PL1), and none hooks into routing, auth or the journal (PL2).
+A plugin is how anything above core reaches Rook: tasks, knowledge, device drivers, and core's own caps too (PL7, K5). It is one folder with a manifest that says what runs at the hub, what runs on workers and what it adds to the site (PL3). Plugins add, never replace (PL1), and none hooks into routing, auth or the journal (PL2). The one opening Bake made (11 Dec, docs/cutover-signin-seam.md): a plugin may answer HTTP paths for which no core route exists (`plugin.http`) and check a person's name and password (`call.sign_in`), for sign-in plugins.
 
 What is built so far: the manifest, installing from a folder, hot loading, the library a plugin's hub code uses (with settings, skills, calls to workers, ordered work and its own streams, brief HA2), the worker part for Python workers, pushed to them and hot loaded there, the site section (pages, settings sections, Vue components and shell files), and core's own caps as plugins installed by default, the house agent among them.
 
@@ -66,6 +66,7 @@ In `setup(plugin)` a plugin declares:
 
 - **caps** with `@plugin.cap(name, description, schema)` on a function `handler(call, args)`. The name follows W3 (`note.create`). The description is one line and the schema is a JSON Schema object. The hub serves the cap like its own caps, so agents call it with worker `"hub"` and every call is journaled (L1). The handler returns any JSON value.
 - **record types** with `plugin.record_type(name)`. The plugin owns them (K2).
+- **HTTP paths** with `@plugin.http(path)` on `async handler(call, request)` (Bake, 11 Dec; docs/cutover-signin-seam.md; plugins/signin uses it for OAuth). The plugin answers `path` on the hub's own address, any method, with nobody signed in, but only where no core route exists: every path and method core answers stays core's (PL1). `call` is as the system owner; `request` is `{method, url, headers (lower-case names), body (bytes)}`; the handler returns `(status, body, headers)`, `body` bytes, a JSON value or None. Answers are never cached. A path another plugin already answers is refused at install (`path_taken`).
 
 Each handler gets a `call`, the plugin library (PL6), which is the plugin's only way to records:
 
@@ -79,6 +80,7 @@ Each handler gets a `call`, the plugin library (PL6), which is the plugin's only
 | `call.store_blob(data, mime, title="", description="")`, `call.read_blob(record)` | Blobs (K3). |
 | `call.emit(name, payload)` | Put an event on the bus, as the caller (PL1, J2). |
 | `call.install_facts()` | What the installer wrote about this hub in `<data>/install.json` (brief HA4), as a dict, or None (brief HA3: `agent.setup` gives it to the house agent as `install`). |
+| `call.sign_in(name, password)` | The person with this name and password, `{guid, moniker, name}`, checked as the site's login checks them (T4) and journaled as a login; else `Error`. For a sign-in plugin (docs/cutover-signin-seam.md). |
 | `call.has_users()` | Whether any person is a user of this hub yet, not counting the system owner (brief HA3: the agents plugin's first load tells a new hub from one made before setup existed). |
 
 Through `call` a plugin reaches only the records of the types it owns, plus blobs. Anything else is refused with `type_not_owned`. To refuse a call itself, a handler raises `Error(code, message, next_step)`. Any other exception becomes an error reply naming the plugin (`plugin_failed`), and the hub carries on (C3).

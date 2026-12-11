@@ -28,9 +28,10 @@ that reaches this hub gets that name back, so moving a name to this hub is only 
 Codes live in memory and are good once. The access token is also the refresh token: a refresh checks it
 is still a good agent token and hands it back.
 
-NEEDS A CORE SEAM (docs/cutover-signin-seam.md): `plugin.http` (a plugin answers HTTP paths no core route
-answers) and `call.sign_in` (a name and password checked as the site's login checks them). Today's hub
-has neither, so installing this plugin is refused with plugin_load_failed and nothing of it is kept.
+It reaches the hub through the core seam Bake chose on 11 Dec (docs/cutover-signin-seam.md): `plugin.http`
+(a plugin answers HTTP paths for which no core route exists) and `call.sign_in` (a name and password
+checked as the site's login checks them). It is not a default plugin: install it by hand, with
+plugin.install and this folder, on a hub that serves claude.ai.
 """
 
 import base64
@@ -260,4 +261,4 @@ def _redirect_ok(uri):
 def setup(plugin):
     signin = SignIn(METHOD)
     for path in (PRM, PRM + DOOR, ASM, OIDC, "/register", "/authorize", "/token"):
-        plugin.http(path)(signin.answer)          # the seam: docs/cutover-signin-seam.md
+        plugin.http(path)(signin.answer)

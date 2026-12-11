@@ -1,11 +1,10 @@
-"""Sign-in for claude.ai connectors (brief O1): the plugin in plugins/signin, against real served hubs.
+"""Sign-in for claude.ai connectors (brief O1): the plugin in plugins/signin, against real served hubs,
+through the core seam docs/cutover-signin-seam.md writes (Bake chose it, 11 Dec): `Plugin.http`,
+`Call.sign_in` and the hub's plugin_paths middleware.
 
-Today's core has no way for a plugin to answer an HTTP path or check a password, so:
-- without the seam (core as it is): the door is unchanged with the plugin absent, and installing the
-  plugin is refused whole, leaving the door as it was;
-- with the seam docs/cutover-signin-seam.md proposes, applied for the test only (signin_seam.py): the
-  full connector handshake, as claude.ai makes it, ends in an ordinary agent token the door takes, and
-  a broken sign-in plugin costs only its own paths.
+- Absent or failing, the plugin leaves the door and token access exactly as they are.
+- Installed, the full connector handshake, as claude.ai makes it, ends in an ordinary agent token the
+  door takes, and a stock MCP client signs in by itself.
 All names, passwords and addresses here are made up."""
 
 import asyncio
@@ -23,7 +22,6 @@ from mcp.client.auth import OAuthClientProvider
 from mcp.client.streamable_http import streamable_http_client
 from mcp.shared.auth import AuthorizationCodeResult, OAuthClientMetadata
 
-import signin_seam
 from rook_hub import Hub
 from rook_hub.errors import HubError
 from test_door import mcp_client, refusal, tool
@@ -47,11 +45,19 @@ async def served(tmp_path):
     return hub, f"http://{host}:{port}", alice
 
 
+def write_plugin(tmp_path, name, code):
+    folder = tmp_path / name
+    folder.mkdir()
+    (folder / "plugin.json").write_text(json.dumps({"name": name, "version": "1", "hub": {"module": "hub.py"}}))
+    (folder / "hub.py").write_text(code)
+    return folder
+
+
 def installed(hub):
     return [p["name"] for p in hub.plugins.list()]
 
 
-# ------------------------------------------------------------------ core as it is
+# ------------------------------------------------------------------ absent or failing
 
 def test_the_door_without_the_plugin(tmp_path):
     async def scenario():
@@ -73,16 +79,27 @@ def test_the_door_without_the_plugin(tmp_path):
     asyncio.run(scenario())
 
 
-def test_todays_hub_refuses_the_plugin_whole_and_the_door_is_unchanged(tmp_path):
+FAILS_TO_LOAD = '''
+def setup(plugin):
+    @plugin.http("/.well-known/oauth-authorization-server")
+    async def answer(call, request):
+        return 200, {}, {}
+    raise RuntimeError("this sign-in plugin cannot load")
+'''
+
+
+def test_a_signin_plugin_that_fails_to_load_is_refused_whole_and_the_door_is_unchanged(tmp_path):
     async def scenario():
         hub, base, alice = await served(tmp_path)
         try:
+            folder = write_plugin(tmp_path, "failing-signin", FAILS_TO_LOAD)
             with pytest.raises(HubError) as refused:
-                hub.plugins.install(PLUGIN, {"user": alice["guid"], "token": None})
+                hub.plugins.install(folder, {"user": alice["guid"], "token": None})
             assert refused.value.message["code"] == "plugin_load_failed"
-            assert "http" in refused.value.message["message"]          # the missing seam, named
-            assert "signin" not in installed(hub)                      # nothing of it kept
+            assert "failing-signin" not in installed(hub) and hub.plugins.paths == {}     # nothing of it kept
             agent = hub.auth.mint("agent", user=alice["guid"])
+            async with httpx2.AsyncClient(base_url=base) as http:
+                assert (await http.get("/.well-known/oauth-authorization-server")).status_code == 404
             async with mcp_client(base + "/mcp", agent) as session:
                 assert not (await tool(session, "caps", worker="hub"))[0]
             with pytest.raises(BaseExceptionGroup) as no_token:
@@ -94,14 +111,27 @@ def test_todays_hub_refuses_the_plugin_whole_and_the_door_is_unchanged(tmp_path)
     asyncio.run(scenario())
 
 
-# ------------------------------------------------------------------ with the proposed seam
+def test_core_answers_are_the_same_with_the_plugin_installed(tmp_path):
+    """Every path and method core answers, it answers the same: a plugin is reached only where routing
+    found no core route at all (core's 404), never on a 405."""
+    async def scenario():
+        hub, base, alice = await served(tmp_path)
+        try:
+            asks = [("PUT", "/mcp"), ("POST", "/"), ("GET", "/nowhere"), ("PATCH", "/api/workers"),
+                    ("POST", "/mcp"), ("GET", "/mcp"), ("POST", "/webhook"), ("GET", "/api/session")]
+            async with httpx2.AsyncClient(base_url=base) as http:
+                before = [(await http.request(m, p)).status_code for m, p in asks]
+                hub.plugins.install(PLUGIN, {"user": alice["guid"], "token": None})
+                after = [(await http.request(m, p)).status_code for m, p in asks]
+            assert before == after and before[:4] == [405, 405, 404, 405]
+        finally:
+            await hub.stop_serving()
+    asyncio.run(scenario())
 
-@pytest.fixture
-def seam(monkeypatch):
-    signin_seam.apply(monkeypatch)
 
+# ------------------------------------------------------------------ installed
 
-def test_the_connector_handshake_ends_in_an_ordinary_door_token(tmp_path, seam):
+def test_the_connector_handshake_ends_in_an_ordinary_door_token(tmp_path):
     async def scenario():
         hub, base, alice = await served(tmp_path)
         try:
@@ -178,7 +208,7 @@ def test_the_connector_handshake_ends_in_an_ordinary_door_token(tmp_path, seam):
     asyncio.run(scenario())
 
 
-def test_the_handshake_refuses_what_live_refuses(tmp_path, seam):
+def test_the_handshake_refuses_what_live_refuses(tmp_path):
     async def scenario():
         hub, base, alice = await served(tmp_path)
         try:
@@ -222,7 +252,7 @@ def test_the_handshake_refuses_what_live_refuses(tmp_path, seam):
     asyncio.run(scenario())
 
 
-def test_a_stock_mcp_client_signs_in_by_itself(tmp_path, seam):
+def test_a_stock_mcp_client_signs_in_by_itself(tmp_path):
     """The MCP Python SDK's own OAuth client finds the sign-in from the door's 401, registers, signs in
     (a person typing at the page, played by the browser below) and talks to the door, as any client
     following the MCP spec does."""
@@ -291,15 +321,11 @@ def setup(plugin):
 '''
 
 
-def test_a_broken_signin_plugin_costs_only_its_own_paths(tmp_path, seam):
+def test_a_broken_signin_plugin_costs_only_its_own_paths(tmp_path):
     async def scenario():
         hub, base, alice = await served(tmp_path)
         try:
-            folder = tmp_path / "broken-signin"
-            folder.mkdir()
-            (folder / "plugin.json").write_text(json.dumps({"name": "broken-signin", "version": "1",
-                                                            "hub": {"module": "hub.py"}}))
-            (folder / "hub.py").write_text(BROKEN)
+            folder = write_plugin(tmp_path, "broken-signin", BROKEN)
             hub.plugins.install(folder, {"user": alice["guid"], "token": None})
             async with httpx2.AsyncClient(base_url=base) as http:
                 assert (await http.get("/.well-known/oauth-authorization-server")).status_code == 500

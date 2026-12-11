@@ -165,6 +165,7 @@ class Plugins:
         self.declared = {}   # plugin name -> its library.Plugin as loaded: settings, skills, carried skills
         self._queues = {}    # (plugin, key) -> the last task asked of Call.later with that key
         self._later = set()  # every such task until it ends
+        self.paths = {}      # HTTP path -> (plugin name, handler) (Plugin.http)
 
     def _load(self, name, folder, manifest):
         """Import the plugin's hub module and run its setup(). Returns the declared Plugin."""
@@ -228,6 +229,11 @@ class Plugins:
             if owner is not None and owner != declared.name:
                 raise HubError("driver_taken", f"Driver {driver} is already declared by plugin {owner}.",
                                "Plugins add, never replace: give the driver another name and install again.")
+        for path in declared.paths:
+            owner = self.paths.get(path, (None,))[0]
+            if owner is not None and owner != declared.name:
+                raise HubError("path_taken", f"Path {path} is already answered by plugin {owner}.",
+                               "Plugins add, never replace: answer another path and install again.")
         with self.hub._lock:
             for kind in declared.record_types:
                 row = self.hub._db.execute("SELECT plugin FROM record_types WHERE type = ?", (kind,)).fetchone()
@@ -249,6 +255,9 @@ class Plugins:
         drivers = {name: entry for name, entry in self.drivers.items() if entry[0] != declared.name}
         drivers.update({name: (declared.name, driver) for name, driver in declared.drivers.items()})
         self.drivers = drivers
+        paths = {path: entry for path, entry in self.paths.items() if entry[0] != declared.name}
+        paths.update({path: (declared.name, handler) for path, handler in declared.paths.items()})
+        self.paths = paths
         self.declared[declared.name] = declared
         self.loaded.add(declared.name)
 

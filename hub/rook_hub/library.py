@@ -66,6 +66,7 @@ class Plugin:
         self.skills = {}          # skill name -> its file (a pathlib.Path inside the folder)
         self.carried = {}         # skill name -> when(call): the lead-in while it is carried, else None
         self.loaders = []         # fn(call), run each time the plugin is loaded, as the system owner
+        self.paths = {}           # HTTP path -> async handler(call, request): what it answers (Plugin.http)
 
     def cap(self, name, description, schema):
         """Declare a cap served by the hub, called with worker "hub" (W3). Use as a
@@ -121,6 +122,17 @@ class Plugin:
         """Declare a driver: what the hub uses to speak to one kind of device (D2)."""
         self.drivers[name] = Driver(name)
         return self.drivers[name]
+
+    def http(self, path):
+        """Answer HTTP requests to `path` on the hub's own address, any method, with nobody signed in (as
+        /knock and /webhook are). Only a path for which no core route exists reaches it (PL1: adds, never
+        replaces), and two plugins may not declare one path. Decorates `async handler(call, request)`:
+        `call` is as the hub's system owner; `request` is {"method", "url", "headers" (lower-case names),
+        "body" (bytes)}; it returns (status, body, headers), body bytes, a JSON value or None. Never cached."""
+        def register(handler):
+            self.paths[path] = handler
+            return handler
+        return register
 
 
 def _made(folder):
@@ -383,6 +395,12 @@ class Call:
             raise HubError("unknown_user", f"No user is called {who!r}.",
                            "List the users with users.list and use a name, moniker or GUID from there.")
         return {k: v for k, v in auth.get_user(row["guid"]).items() if k in ("guid", "moniker", "name")}
+
+    def sign_in(self, name, password):
+        """The person with this name and password, {guid, moniker, name}, checked as the site's login
+        checks them (T4) and journaled as a login; else HubError, as the site's login says it."""
+        user = self._hub.auth.login(name, password)
+        return {k: user[k] for k in ("guid", "moniker", "name")}
 
     def workers(self):
         """Every worker as the workers tool lists it: guid, moniker, name, online and the caps it announces."""
