@@ -163,7 +163,7 @@ class Streams:
             hub._db.execute(
                 "INSERT INTO streams (guid, moniker, worker, handle, title, description, cap, user, token, opened_at) "
                 "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
-                (guid, hub._new_moniker(guid), worker, uuid.uuid4().hex, f"{cap} on {hub._moniker(worker)}",
+                (guid, hub._new_moniker(guid), worker, uuid.uuid4().hex, f"{cap} on {HUB if worker == HUB else hub._moniker(worker)}",
                  scrub.scrub(why, hub.vault), cap, actor[0], actor[1], hub.clock()))
             hub._db.execute("INSERT INTO call_streams (stream, call) VALUES (?, ?)", (guid, call_id))
             record = self._record(self._row(guid))

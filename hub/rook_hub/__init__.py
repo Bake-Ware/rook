@@ -764,7 +764,7 @@ class Hub:
         try:
             request = encode({"type": "call", "id": call_id, "cap": cap, "args": args})
             if worker == caps.HUB:      # the hub's own caps (caps.py)
-                guid = caps.HUB
+                guid = running["worker"] = caps.HUB     # a long one is followed on a stream, as a worker's (C1)
                 used = args if cap in caps.KEEP_REFERENCES else self.vault.substitute(args, caps.HUB)
                 result = caps.run(self, cap, used, {"user": user, "token": token})
                 if inspect.isawaitable(result):     # one that waits on more than the hub: a download, a backup
