@@ -137,6 +137,8 @@ async def scenario(tmp_path):
                 "agent.memory.misses", "agent.memory.pin", "agent.memory.search", "agent.memory.show",  # look and setup:
                 "agent.memory.unpin", "agent.setup", "agent.site", "agent.skill",                  # HA3; memory: MEM5)
                 "appliance.add", "appliance.list", "appliance.remove",                             # the appliance plugin (T1)
+                "attention.archive", "attention.create", "attention.get", "attention.list",        # attention (cutover G2)
+                "attention.search", "attention.update",
                 "concept.archive", "concept.create", "concept.get", "concept.history", "concept.list",  # the tasks
                 "concept.pool", "concept.search", "concept.update",                               # plugin (P1)
                 "discord.link", "discord.post", "discord.run", "discord.send", "discord.status", "discord.unlink",  # the bots (P4)

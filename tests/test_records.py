@@ -37,6 +37,7 @@ def test_records(tmp_path):
         assert records.list_types(hub) == [{"type": "agent", "plugin": "agents"},           # the house agent (HA2)
                                            {"type": "agent-session", "plugin": "agents"},
                                            {"type": "appliance", "plugin": "appliance"},      # the appliances (T1)
+                                           {"type": "attention.attention", "plugin": "attention"},   # attention (cutover G2)
                                            {"type": "blob", "plugin": "core"},
                                            {"type": "concept.concept", "plugin": "tasks"},    # tasks, projects and
                                            {"type": "concept.concept.history", "plugin": "tasks"},   # concepts (P1)
@@ -138,6 +139,7 @@ def test_records(tmp_path):
         assert records.list_types(hub) == [{"type": "agent", "plugin": "agents"},           # the house agent (HA2)
                                            {"type": "agent-session", "plugin": "agents"},
                                            {"type": "appliance", "plugin": "appliance"},      # the appliances (T1)
+                                           {"type": "attention.attention", "plugin": "attention"},   # attention (cutover G2)
                                            {"type": "blob", "plugin": "core"},
                                            {"type": "concept.concept", "plugin": "tasks"},    # tasks, projects and
                                            {"type": "concept.concept.history", "plugin": "tasks"},   # concepts (P1)

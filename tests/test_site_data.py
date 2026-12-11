@@ -206,6 +206,7 @@ async def scenario(tmp_path):
             assert reply["types"] == [{"type": "agent", "plugin": "agents", "count": 1},      # the house agent (HA2)
                                       {"type": "agent-session", "plugin": "agents", "count": 0},
                                       {"type": "appliance", "plugin": "appliance", "count": 0},   # T1
+                                      {"type": "attention.attention", "plugin": "attention", "count": 0},   # attention (cutover G2)
                                       {"type": "blob", "plugin": "core", "count": 2},
                                       {"type": "concept.concept", "plugin": "tasks", "count": 0},   # P1
                                       {"type": "concept.concept.history", "plugin": "tasks", "count": 0},
