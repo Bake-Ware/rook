@@ -16,6 +16,7 @@ from rook_protocol import ProtocolError, decode, encode
 
 from . import door, events, link, site, updates
 from .errors import error
+from .library import Call
 
 
 class Turns:
@@ -53,6 +54,7 @@ class Turns:
 # Paths whose answers are data, not the site's files: never kept by a browser or a proxy (brief 66).
 # /band is the workers' carrier (a WebSocket), not a file of the site either.
 API_PATHS = ("/api/", "/mcp", "/knock", "/link", "/webhook", "/band", "/worker/")
+PLUGIN_HTTP = web.RequestKey("plugin_http", bool)   # answered by a plugin (Plugin.http): never cached
 # The phone app's page and APK (brief AP6): the APK is stamped per request with the address it was asked
 # at, and Cloudflare keeps .apk files by their extension, so neither is kept anywhere.
 PHONE_APP = ("/app", "/app/rook.apk")
@@ -72,7 +74,7 @@ async def cache_header(request, response):
 
     A site file asked for at its current version (`?v=`, house agent HA5) may be kept for good: those
     bytes never change at that address, and a changed file has a new one."""
-    if _is_api(request.path) or request.path in PHONE_APP:
+    if _is_api(request.path) or request.path in PHONE_APP or request.get(PLUGIN_HTTP):
         response.headers["Cache-Control"] = "no-store"
     elif response.status in (200, 304) and request.query.get("v") and _current(request):
         response.headers["Cache-Control"] = "public, max-age=31536000, immutable"
@@ -114,7 +116,23 @@ def app(hub):
         status = 200 if reply["type"] == "knock_reply" else 400 if reply["code"] == "bad_message" else 403
         return web.Response(body=encode(reply), status=status, content_type="application/json")
 
-    application = web.Application(middlewares=[in_turn])
+    @web.middleware
+    async def plugin_paths(request, handler):
+        """A path for which no core route exists, that a plugin answers (Plugin.http)."""
+        entry = hub.plugins.paths.get(request.path)
+        if entry is None or not isinstance(request.match_info.http_exception, web.HTTPNotFound):
+            return await handler(request)          # core's own answer, 404 and 405 included, untouched
+        name, answer = entry
+        system = hub.auth.system
+        request[PLUGIN_HTTP] = True
+        status, body, headers = await answer(Call(hub, name, {"user": system, "token": None}, system, None), {
+            "method": request.method, "url": str(request.url),
+            "headers": {k.lower(): v for k, v in request.headers.items()}, "body": await request.read()})
+        if body is None or isinstance(body, bytes):
+            return web.Response(status=status, body=body, headers=headers)
+        return web.json_response(body, status=status, headers=headers)
+
+    application = web.Application(middlewares=[in_turn, plugin_paths])
     application.on_response_prepare.append(cache_header)
     application.router.add_post("/knock", knock)
     link.add_routes(application, hub)
