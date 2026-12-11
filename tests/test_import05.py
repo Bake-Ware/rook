@@ -406,3 +406,33 @@ def test_a_credential_setting_with_a_counterpart_names_a_vault_secret(tmp_path):
             [tuple(r) for r in hub._db.execute("SELECT * FROM plugin_settings")])
     finally:
         hub.close()
+
+
+def test_a_live_person_is_found_here_whatever_the_case_of_the_name(tmp_path):
+    """Live hub.yaml names `bake`; the new hub's owner signed up as `Bake`. Every step finds him: his tokens,
+    his own settings, his conversation with the house agent, the jobs he made (the flip's dry run, 11 Dec)."""
+    make_live(tmp_path / "live")
+    run(COPY, "--hub", tmp_path / "live", "--to", tmp_path / "copy", "--keys")
+    data, key, out = tmp_path / "hub", tmp_path / "vault.key", tmp_path / "out"
+    hub = Hub(data, vault_key_file=key)
+    bake = hub.auth.create_user("Bake", "a password")["guid"]
+    hub.close()
+    printed = run(IMPORT, "--live", tmp_path / "copy", "--data", data, "--vault-key", key, "--apply", "--out", out)
+    seen = counts(printed)
+    assert seen[("people", "people")] == (2, 1, 1)                     # bake is Bake; autumn is made
+    assert seen[("tokens", "tokens")] == (3, 3, 0)
+    assert "person:bake is not on this hub" not in printed and "that person is not on this hub" not in printed
+    hub = Hub(data, vault_key_file=key)
+    try:
+        assert sorted(u["name"] for u in hub.auth.list_users()) == ["Bake", "autumn"]
+        for rec in json.loads((out / "tokens.json").read_text()).values():
+            assert hub.auth.verify(rec["token"], "client")["owner"] == bake
+        assert Settings(hub, "agents", bake).get("rookie") == "voxel"
+        call = Call(hub, "agents", {"user": hub.auth.system, "token": None}, hub.auth.system, None)
+        sessions = {r["body"]["party"]: r["body"] for r in call.search("agent-session", limit=-1)}
+        assert sessions["person:bake"]["user"] == bake                 # his conversation, not history
+        imported = {"every-quarter", "paused-daily", "secret-ref", "remote-voice"}
+        owners = {j["owner"] for j in hub_jobs_list(hub, bake) if j["title"] in imported}
+        assert owners == {hub.auth.get_user(bake)["moniker"]}           # the jobs he made are his
+    finally:
+        hub.close()

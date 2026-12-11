@@ -156,7 +156,8 @@ def _sessions(call, live, dry_run, ids, report):
             person, user = None, None
             if agent == HOUSE and party.startswith("person:"):
                 try:
-                    person = call.person(party[len("person:"):])
+                    # the people step put the live name's user here in ids, whatever its case (bake, Bake)
+                    person = call.person(ids.get(party) or party[len("person:"):])
                 except Exception:          # that person is not here: kept as history, said below
                     report["notes"].append(f"session {stream['title']}: {party} is not on this hub; kept as history.")
                 if person and person["guid"] in current:

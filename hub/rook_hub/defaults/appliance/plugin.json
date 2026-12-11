@@ -1,6 +1,6 @@
 {
   "name": "appliance",
-  "version": "0.1.1",
+  "version": "0.1.2",
   "hub": {"module": "hub.py"},
   "worker": {"python": {"module": "worker.py"}}
 }
