@@ -749,6 +749,7 @@ class Hub:
         A job's run passes its `job` and `run`; the journal keeps it as kind `job` (J8).
         The journal entry is written as the call starts, as running, and holds the reply once it ends."""
         call_id = call_id or uuid.uuid4().hex
+        worker = caps.HUB if worker == "rook" else worker   # live 0.5's name for the hub (C1); no worker is named so
         guid, reply = None, None
         try:
             with self._lock, self._db:
@@ -764,7 +765,10 @@ class Hub:
         try:
             request = encode({"type": "call", "id": call_id, "cap": cap, "args": args})
             if worker == caps.HUB:      # the hub's own caps (caps.py)
-                guid = caps.HUB
+                guid = running["worker"] = caps.HUB     # a long one is followed on a stream, as a worker's (C1)
+                plugin, _, short = cap.partition(".")   # live's <plugin>.<cap>, when that plugin serves <cap> (C1)
+                if cap not in self.plugins.caps and self.plugins.caps.get(short, (None,))[0] == plugin:
+                    running["called"], running["cap"], cap = cap, short, short
                 used = args if cap in caps.KEEP_REFERENCES else self.vault.substitute(args, caps.HUB)
                 result = caps.run(self, cap, used, {"user": user, "token": token})
                 if inspect.isawaitable(result):     # one that waits on more than the hub: a download, a backup
@@ -777,12 +781,16 @@ class Hub:
                 record = self.get_worker(worker)
                 guid, moniker = record["guid"], record["moniker"]
                 running["worker"] = guid
+                served, (plugin, _, short) = {c["name"] for c in record["caps"]}, cap.partition(".")
+                if cap not in served and short in served and any(   # live's <plugin>.<cap> (C1): that plugin is loaded there
+                        p["name"] == plugin and "error" not in p for p in record["plugins"] or []):
+                    running["called"], running["cap"], cap = cap, short, short
                 link = self._links.get(guid)
                 if link is None or not record["online"]:
                     reply = error("worker_offline", f"{moniker} is not connected.",
                                   f"Wait for {moniker} to come back online, or call another worker "
                                   f"that announces {cap}.", call_id)
-                elif cap not in {c["name"] for c in record["caps"]}:
+                elif cap not in served:
                     reply = error("unknown_cap", f"{moniker} does not announce {cap}.",
                                   f"List the caps {moniker} announces and call one of those.", call_id)
                 else:
@@ -833,9 +841,11 @@ class Hub:
             self._running.pop(call_id, None)
             if not running["left"]:
                 with self._lock, self._db:
-                    self._db.execute("UPDATE journal SET worker = ?, result = ? WHERE id = ? "
+                    kept = self._kept(guid, reply)       # a qualified name: the cap that ran, and what was called (C1)
+                    self._db.execute("UPDATE journal SET worker = ?, cap = ?, result = ? WHERE id = ? "
                                      "AND json_extract(result, '$.type') = 'running'",
-                                     (guid, json.dumps(self._kept(guid, reply)), entry))
+                                     (guid, cap, json.dumps(dict(kept, called=running["called"]) if "called" in running
+                                                            else kept), entry))
                 if running["stream"] is not None:   # its stream ends with its reply (left running: the next start ends it)
                     self.streams.call_ended(running["stream"]["guid"], self._kept(guid, reply))
             if self._stops.get(running["task"], (None,))[0] == call_id:    # a stop that came as it ended

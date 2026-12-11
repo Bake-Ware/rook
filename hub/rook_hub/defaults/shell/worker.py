@@ -24,7 +24,11 @@ Ctrl-Break event, sent to the command's console, which a program may handle as i
 keys. A command it ends has exit code 1.
 
 Nothing here bounds a command: no timeout, no size cap, no list of what may run.
-The plan defers all of that (Build rules). shell.exec's output is sent as the command
+The plan defers all of that (Build rules). A caller may give shell.exec a `timeout` for that one
+call, as live 0.5's shell.exec took one (cutover C1, Bake 11 Dec): applied only when given, with no
+default and no ceiling; a command still running then is ended, with everything it started, and the
+call fails as live's did. shell.open takes live's `stdin` too: text fed to the command first, after
+which, on pipes, its input ends. shell.exec's output is sent as the command
 writes it, so a command that says a lot is never held whole (brief 54): a result over
 about a megabyte goes in pieces (docs/protocol.md, "A big result"), and one under it is
 the same reply as ever.
@@ -451,9 +455,12 @@ async def run(args):
     """stdout is sent as the command writes it (brief 54). stderr goes to a file as it comes, and is
     sent once the command has ended, then its code: a command that writes much to both is never
     stopped on a full pipe, and neither is held whole. Text as UTF-8, a bad byte as U+FFFD."""
-    _check(args, "shell.exec", ("argv", "cmd", "shell", "stdin", "cwd", "env"))
+    _check(args, "shell.exec", ("argv", "cmd", "shell", "stdin", "cwd", "env", "timeout"))
     argv, ran = _command(args)
     stdin = _text(args, "stdin")
+    timeout = args.get("timeout")
+    if timeout is not None and (not isinstance(timeout, (int, float)) or isinstance(timeout, bool) or timeout <= 0):
+        raise ValueError("timeout must be a number of seconds, more than 0")
     errors = tempfile.TemporaryFile()
     try:
         proc = await _start(argv, args, stdin=subprocess.PIPE if stdin is not None else subprocess.DEVNULL,
@@ -467,12 +474,28 @@ async def run(args):
     if stdin is not None:
         _running.add(feeding := asyncio.ensure_future(_feed(proc, stdin.encode("utf-8"))))
         feeding.add_done_callback(_running.discard)
-    exited = asyncio.ensure_future(proc.wait())
+    exited = asyncio.ensure_future(_exited(proc, timeout))
+    ok = asyncio.ensure_future(_ok(exited))
+    ok.add_done_callback(lambda done: done.cancelled() or done.exception())   # a timeout fails the call at stderr
     reply = {"stdout": Text(_output(proc.stdout)), "stderr": Text(_errors(errors, exited)),
-             "code": exited, "ok": asyncio.ensure_future(_ok(exited))}
+             "code": exited, "ok": ok}
     if ran is not None and ran != "sh":
         reply["shell"] = ran            # a reply names the shell that ran cmd, unless it was sh
     return reply
+
+
+async def _exited(proc, timeout):
+    """The command's exit code. With a timeout (the caller's, for this call only), a command still
+    running then is ended, with everything it started, and the call fails saying so, in live's words."""
+    if timeout is None:
+        return await proc.wait()
+    try:
+        return await asyncio.wait_for(proc.wait(), timeout)
+    except asyncio.TimeoutError:          # TimeoutError itself from Python 3.11
+        _end(proc)
+        await proc.wait()
+        raise RuntimeError(f"timed out after {timeout:g}s and was killed; anything it already did still "
+                           "happened. Use shell.open for long jobs.") from None
 
 
 async def _feed(proc, data):
@@ -544,7 +567,8 @@ def _size(args, name, default):
 
 
 async def open_terminal(args, stream):
-    _check(args, "shell.open", ("argv", "cmd", "shell", "cwd", "env", "pty", "cols", "rows", "title"))
+    _check(args, "shell.open", ("argv", "cmd", "shell", "cwd", "env", "pty", "cols", "rows", "title", "stdin"))
+    stdin = _text(args, "stdin")
     if args.get("argv") is None and args.get("cmd") is None:
         # An interactive login shell; on Windows, PowerShell.
         args = dict(args, argv=[_powershell(), "-NoLogo"] if WINDOWS else [os.environ.get("SHELL") or "/bin/sh", "-l"])
@@ -567,7 +591,7 @@ async def open_terminal(args, stream):
                             start_new_session=True)
         master = None
         description = f"{shown} in {where}, on pipes, its output and errors together."
-    task = asyncio.create_task(_serve(stream, proc, master))
+    task = asyncio.create_task(_serve(stream, proc, master, stdin))
     _running.add(task)
     task.add_done_callback(_running.discard)
     return {"title": title, "description": description}
@@ -620,10 +644,10 @@ def _resize(fd, cols, rows):
     fcntl.ioctl(fd, termios.TIOCSWINSZ, struct.pack("HHHH", rows, cols, 0, 0))
 
 
-async def _serve(stream, proc, master):
+async def _serve(stream, proc, master, stdin=None):
     """Output to the stream and input from it, until the process's output ends; then the
     stream closes. A stream closed by a client (or by the plugin going) ends the process."""
-    jobs = [asyncio.create_task(_typed(stream, proc, master)), asyncio.create_task(_signalled(stream, proc, master))]
+    jobs = [asyncio.create_task(_typed(stream, proc, master, stdin)), asyncio.create_task(_signalled(stream, proc, master))]
     if master is not None:
         jobs.append(asyncio.create_task(_sizes(stream, master)))
     try:
@@ -672,20 +696,30 @@ async def _terminal_output(stream, master):
         loop.remove_reader(master)
 
 
-async def _typed(stream, proc, master):
-    """What clients type goes to the process. When the stream closes, the process ends."""
+async def _typed(stream, proc, master, stdin=None):
+    """What clients type goes to the process; `stdin`, when given, goes first, and on pipes the
+    process's input then ends (live's shell.open). When the stream closes, the process ends."""
+    if stdin is not None:
+        await _put(proc, master, stdin.encode("utf-8"))
+        if master is None:
+            proc.stdin.close()
     while (data := await stream.read()) is not None:
-        try:
-            if WINDOWS and master is not None:
-                await master.write(data)
-            elif master is not None:
-                await _write(master, data)
-            else:
-                proc.stdin.write(data)
-                await proc.stdin.drain()
-        except (OSError, ConnectionError):
-            pass                        # the process no longer reads its input; its output still comes
+        if master is not None or not proc.stdin.is_closing():   # on pipes after stdin, its input has ended
+            await _put(proc, master, data)
     _end(proc)
+
+
+async def _put(proc, master, data):
+    try:
+        if WINDOWS and master is not None:
+            await master.write(data)
+        elif master is not None:
+            await _write(master, data)
+        else:
+            proc.stdin.write(data)
+            await proc.stdin.drain()
+    except (OSError, ConnectionError):
+        pass                            # the process no longer reads its input; its output still comes
 
 
 async def _write(fd, data):
@@ -762,7 +796,10 @@ CAPS = {
         "Run a command and wait for it to end: argv (a list, no shell) or cmd (a string for a shell); gives ok, code, stdout, stderr.",
         {"type": "object", "additionalProperties": False, "properties": {
             "argv": _ARGV, "cmd": _CMD, "shell": _SHELL, "cwd": _CWD, "env": _ENV,
-            "stdin": {"type": "string", "description": "Text fed to the command's standard input."}}},
+            "stdin": {"type": "string", "description": "Text fed to the command's standard input."},
+            "timeout": {"type": "number", "exclusiveMinimum": 0,
+                        "description": "Seconds, for this call only: a command still running then is ended, with "
+                                       "everything it started, and the call fails. No timeout unless given."}}},
         run),
     "shell.which": Cap(
         "The full path of a program on this worker's PATH, or null if it is not there.",
@@ -783,6 +820,8 @@ CAPS = {
             "pty": {"type": "boolean", "description": "Run it on a terminal (true unless given); false runs it on pipes, output and errors together."},
             "cols": {"type": "integer", "minimum": 1, "description": "The terminal's columns at the start; 120 unless given."},
             "rows": {"type": "integer", "minimum": 1, "description": "The terminal's rows at the start; 32 unless given."},
-            "title": {"type": "string", "description": "The stream's title; the command unless given."}}},
+            "title": {"type": "string", "description": "The stream's title; the command unless given."},
+            "stdin": {"type": "string", "description": "Text fed to the command's input first; on pipes (pty false) "
+                                                       "its input then ends."}}},
         open_terminal, opens_stream=True),
 }
