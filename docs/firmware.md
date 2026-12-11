@@ -145,5 +145,7 @@ keeps it once it reaches the 0.5 hub, or goes back to Core.
 ## Next (not in this PR)
 
 The gamepad node, the onn-remote variants and the ATOM Echo voice mote. Of the remote's 0.5 caps: `remote.bt`
-(pairing a Bluetooth remote) and voice through it (`remote.voice`, 0.5's remote-voice plugin), and `remote.scan`,
+(pairing a Bluetooth remote) and voice through it (`remote.voice`; the hub's side is the default plugin
+`remote-voice`, which takes 0.5's events as they are: `remote.voice.part {id, seq, data}`, then `remote.voice {id,
+parts, codec}`), and `remote.scan`,
 `remote.devices`, `remote.device` (the TVs it drove on its own network). The network primitives on ESP32 workers (D3).

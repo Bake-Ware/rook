@@ -81,7 +81,8 @@ def make_live(folder):
         ("on-button", {"on": "remote.button", "filter": {"button": "ok"}}, "tv.hid.key", "office-tv", {"key": "ENTER"}, 1, {}),
         ("weekly", {"cron": "0 9 * * 1"}, "job.list", "rook", {}, 1, {}),
         ("scripted", {"cron": "30 4 * * *"}, None, None, {}, 0, {"script": "print(1)"}),
-        ("not-here", {"on": "x.y"}, "remote-voice.hear", "rook", {}, 1, {}),
+        ("not-here", {"on": "x.y"}, "remote-update.check", "rook", {}, 1, {}),
+        ("remote-voice", {"on": "remote.voice"}, "remote-voice.hear", "rook", {}, 1, {}),
     ]
     for i, (name, trigger, cap, worker, args, enabled, extra) in enumerate(jobs):
         _insert(records, "r:job.job", id=f"r_job{i:013d}", created=T0 + i, person="person:bake", name=name,
@@ -139,7 +140,8 @@ def make_live(folder):
                                                     "agents-claude-code": {"worker": "rig", "door_url": "https://old/mcp",
                                                                            "permission_mode": "bypassPermissions"},
                                                     "github": {"token": "gh-token"},
-                                                    "remote-voice": {"voice_url": "https://voice"}}))
+                                                    "remote-voice": {"voice_url": "https://voice"},
+                                                    "remote-update": {"firmware_url": "https://firmware"}}))
     (data / "person-settings.json").write_text(json.dumps({"person:bake": {"agent": {"rookie": "voxel", "sound": True,
                                                                                      "chat_side": "left"}}}))
     (data / "passwords.json").write_text(json.dumps({"bake": {"hash": "made-up"}}))
@@ -194,7 +196,7 @@ def test_copy_hides_credentials_without_keys(tmp_path):
     for path in [copy, *copy.rglob("*")]:
         assert stat.S_IMODE(path.stat().st_mode) == (0o700 if path.is_dir() else 0o600), path
     # The live databases were read, not changed.
-    assert sqlite3.connect(copy / "data" / "records.db").execute('SELECT COUNT(*) FROM "r:job.job"').fetchone()[0] == 9
+    assert sqlite3.connect(copy / "data" / "records.db").execute('SELECT COUNT(*) FROM "r:job.job"').fetchone()[0] == 10
 
 
 def test_import_dry_run_then_apply_then_again(tmp_path):
@@ -223,7 +225,7 @@ def test_import_dry_run_then_apply_then_again(tmp_path):
             assert value not in path.read_text()
     seen = counts(first)
     assert seen[("secrets", "secrets")] == (3, 3, 0)
-    assert seen[("jobs", "jobs")] == (8, 3, 0)
+    assert seen[("jobs", "jobs")] == (9, 4, 0)
 
     hub = Hub(data, vault_key_file=key)
     try:
@@ -247,14 +249,17 @@ def test_import_dry_run_then_apply_then_again(tmp_path):
         assert jobs["secret-ref"]["call"]["args"] == {"token": "secret:gh-token"}
         assert jobs["secret-ref"]["match"]["event"] == "manual"
         assert not {"secret-in-text", "on-button", "weekly", "scripted", "not-here", "gone"} & set(jobs)
+        assert jobs["remote-voice"]["match"] == {"event": "remote.voice", "payload": {}}      # live's, on the hub (G6)
+        assert jobs["remote-voice"]["call"] == {"worker": "hub", "cap": "remote-voice.hear", "args": {}}
         notes = " ".join(report["steps"]["jobs"]["notes"])
         assert "worker office-tv is not on this hub yet" in notes and "inside a longer text" in notes
-        assert "cron 0 9 * * 1" in notes and "runs a script" in notes and "serves no remote-voice.hear" in notes
+        assert "cron 0 9 * * 1" in notes and "runs a script" in notes and "serves no remote-update.check" in notes
         # settings: counterparts set, the rest listed
         assert Settings(hub, "agents", None).get("house_name") == "Sojourn"
+        assert Settings(hub, "remote-voice", None).get("voice_url") == "https://voice"         # G6
         assert Settings(hub, "agents", bake).get("rookie") == "voxel" and Settings(hub, "agents", bake).get("sound") is True
         without = {(s["plugin"], s["key"]) for s in report["steps"]["settings"]["settings_without_counterpart"]}
-        assert {("agent", "chat_side"), ("agents-claude-code", "door_url"), ("remote-voice", "voice_url"),
+        assert {("agent", "chat_side"), ("agents-claude-code", "door_url"), ("remote-update", "firmware_url"),
                 ("backup", "target"), ("github", "token")} <= without
         assert ("telegram", "token") not in without and Settings(hub, "telegram", None).get("token")   # P4's bot
         # agents: the house agent keeps this hub's persona, takes 0.5's fields; lead is a record
