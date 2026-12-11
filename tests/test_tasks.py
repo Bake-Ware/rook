@@ -374,7 +374,10 @@ async def _pages(tmp_path):
             await page.until(f"{rows}.length === 1 && {rows}[0].textContent.includes('Bought wood')")
 
             await page.cmd("Page.navigate", url=f"{base}/plugins/tasks/projects")
-            await page.until(f"{rows}.length === 2")
+            # Both hub calls must have landed: `tasks` starts [] (projects.js), so the counts read
+            # before task.list answers are 0. Wait on the page's own data, not a sleep.
+            await page.until(f"{rows}.length === 2 && document.querySelector('.callout.bad') === null"
+                            f" && [...{rows}].filter(r => r.children[2].textContent.trim() === '0').length === 1")
             counts = json.loads(await page.js(f"JSON.stringify({rows}.map(r => [...r.children].map(c => c.textContent.trim())))"))
             assert {c[0]: c[2] for c in counts} == {"Shed": "2", "Garden": "0"}
             await page.js(f"{rows}.find(r => r.textContent.includes('Shed')).click()")
