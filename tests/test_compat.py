@@ -5,7 +5,8 @@
    test_default_plugins.py beside the shell plugin's other tests.
 2. Worker `rook`, live's name for the hub, is the hub: a call to it is a call to `hub`.
 3. A hub cap's call still running when the door stops waiting answers as a worker's does,
-   {id, running, worker, stream}, and its reply arrives on the stream (it answered HTTP 500)."""
+   {id, running, worker, stream}, and its reply arrives on the stream (it answered HTTP 500).
+4. Live's plugin-qualified cap names: `<plugin>.<cap>` is an alias of `<cap>` when that plugin serves it."""
 
 import asyncio
 import base64
@@ -201,3 +202,51 @@ async def rook_is_hub(tmp_path, folder, state):
         state.gate.set()
         await hub.stop_serving()
         hub.close()
+
+
+# ------------------------------------------------------- 4. <plugin>.<cap> is <cap>
+
+def test_a_plugin_qualified_cap_name_is_an_alias(tmp_path, probe):
+    asyncio.run(qualified(tmp_path, *probe))
+
+
+async def qualified(tmp_path, folder, state):
+    from test_default_plugins import Rig
+    async with Rig(tmp_path) as rig:
+        hub = rig.hub
+        hub.plugins.install(folder, {"user": rig.alice, "token": None})
+
+        def journaled(call_id):
+            [row] = hub._db.execute("SELECT cap, result FROM journal WHERE json_extract(result, '$.id') = ?",
+                                    (call_id,)).fetchall()
+            return row["cap"], json.loads(row["result"])
+
+        # A worker's cap: shell.which, served by plugin shell, called as live named it.
+        reply = await rig.call("shell.shell.which", name="sh")
+        assert reply["type"] == "result" and reply["result"] == (await rig.ok("shell.which", name="sh")), reply
+        cap, kept = journaled(reply["id"])
+        assert cap == "shell.which" and kept["called"] == "shell.shell.which"     # what ran, and what was called
+        # The short name stays the real one: no qualified name in the worker's caps, and a short call
+        # is journaled as ever.
+        assert "shell.shell.which" not in rig.announced() and "shell.which" in rig.announced()
+        reply = await rig.call("shell.which", name="sh")
+        assert journaled(reply["id"]) == ("shell.which", reply)
+        # Not a plugin the worker holds, or not a cap it serves: refused as before.
+        for name in ("nosuch.shell.which", "shell.shell.nothing", "shell.nothing"):
+            refused = await rig.refused(name, name="sh")
+            assert refused["code"] == "unknown_cap" and name in refused["message"], refused
+
+        # A hub plugin's cap, through the door: probe.quick, served by plugin probe, as probe.probe.quick.
+        reply = await hub.call("hub", "probe.probe.quick", {"n": 3}, "qualified", user=rig.alice)
+        assert reply["type"] == "result" and reply["result"] == {"quick": True, "args": {"n": 3}}, reply
+        cap, kept = journaled(reply["id"])
+        assert cap == "probe.quick" and kept["called"] == "probe.probe.quick"
+        # A real cap whose own name starts with its plugin (as tv-roku's do) is called as it is.
+        reply = await hub.call("hub", "probe.quick", {}, "its own name", user=rig.alice)
+        assert reply["type"] == "result" and journaled(reply["id"])[1] == reply
+        # The hub knows which plugin serves each of its caps: another plugin's name in front is refused,
+        # and so is a built-in hub cap (no plugin serves it).
+        for name in ("shell.probe.quick", "probe.users.list"):
+            refused = await hub.call("hub", name, {}, "wrong plugin", user=rig.alice)
+            assert refused["type"] == "error" and refused["code"] == "unknown_cap", refused
+        assert not [c for c in rook_hub.caps.descriptors(hub) if c["name"] == "probe.probe.quick"]
