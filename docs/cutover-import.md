@@ -1,8 +1,8 @@
 # Importing the live 0.5 hub at cutover
 
 Brief I1. One copy step on the live hub's machine, one import command on the new hub's machine. P1 (tasks,
-projects, concepts), P2 (knowledge) and P3 (huddle, whiteboard) bring their record types through the same
-command: each ships `import05.py` in its plugin's folder and the command runs it. I1 owns the copy step and
+projects, concepts), P2 (knowledge), P3 (huddle, whiteboard) and G2 (attention) bring their record types
+through the same command: each ships `import05.py` in its plugin's folder and the command runs it. I1 owns the copy step and
 the command.
 
 Never run `journalctl` on bakenetus or bakenetcanada (REVIEW-LOG: it stalled both machines).
