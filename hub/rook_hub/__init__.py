@@ -749,6 +749,7 @@ class Hub:
         A job's run passes its `job` and `run`; the journal keeps it as kind `job` (J8).
         The journal entry is written as the call starts, as running, and holds the reply once it ends."""
         call_id = call_id or uuid.uuid4().hex
+        worker = caps.HUB if worker == "rook" else worker   # live 0.5's name for the hub (C1); no worker is named so
         guid, reply = None, None
         try:
             with self._lock, self._db:

@@ -162,3 +162,42 @@ async def long_hub_call(tmp_path, folder, state):
         state.gate.set()
         await hub.stop_serving()
         hub.close()
+
+
+# ------------------------------------------------------------ 2. worker rook is the hub
+
+def test_worker_rook_is_the_hub(tmp_path, monkeypatch, probe):
+    monkeypatch.setattr(rook_hub, "CALL_WAIT", WAIT)
+    asyncio.run(rook_is_hub(tmp_path, *probe))
+
+
+async def rook_is_hub(tmp_path, folder, state):
+    state.gate = asyncio.Event()
+    hub, base, alice = await started(tmp_path, folder)
+    agent = hub.auth.mint("agent", user=alice["guid"])
+    try:
+        async with mcp_client(f"{base}/mcp", agent) as door:
+            # The same answer for rook as for hub: a plugin's hub cap and a built-in one.
+            for cap, args in (("probe.quick", {"n": 1}), ("users.list", {})):
+                answers = [await tool(door, "call", worker=name, cap=cap, args=args, why=f"{cap} on {name}")
+                           for name in ("hub", "rook")]
+                assert answers[0] == answers[1] and not answers[0][0], answers
+            # Journaled as calls to the hub, whichever name the caller used.
+            failed, read = await tool(door, "journal", cap="probe.quick")
+            assert [e["worker"] for e in read["entries"]] == ["hub", "hub"]
+            # A cap the hub does not serve: the hub's own refusal, not unknown_worker.
+            failed, text = await tool(door, "call", worker="rook", cap="no.such", args={}, why="a wrong cap")
+            assert failed and text.startswith("unknown_cap: The hub does not serve no.such."), text
+            # A long one answers running on the hub, and ends on its stream.
+            failed, answer = await tool(door, "call", worker="rook", cap="probe.slow", args={"what": "late"},
+                                        why="a long one on rook")
+            assert not failed and answer["running"] is True and answer["worker"] == "hub", answer
+            state.gate.set()
+            assert json.loads((await follow(door, answer["stream"]))[-1]["out"])["result"] == {"done": "late"}
+        # A plugin's or a job's call (Hub.call itself) reaches the hub the same way.
+        reply = await hub.call("rook", "probe.quick", {"n": 2}, "from inside the hub", user=alice["guid"])
+        assert reply["type"] == "result" and reply["result"] == {"quick": True, "args": {"n": 2}}
+    finally:
+        state.gate.set()
+        await hub.stop_serving()
+        hub.close()
