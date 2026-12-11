@@ -117,7 +117,7 @@ async def scenario(tmp_path):
         seen = counts(dry)
         assert seen[("appliance", "appliances")] == (3, 2, 0)
         assert seen[("tv", "learned-macs")] == (1, 1, 0)
-        assert seen[("jobs", "jobs")] == (8, 4, 0)                       # on-button too: office-tv will be here
+        assert seen[("jobs", "jobs")] == (9, 5, 0)                       # on-button too: office-tv will be here
         assert "appliance office-tv (tv): pinned to rig" in dry and "rig-net stays on 0.5" in dry
         assert "appliance.office-tv.client_key in the live vault" in dry
         assert "appliance.bedroom-tv.client_key NOT in the live vault" in dry      # never paired on the made-up hub
@@ -128,7 +128,7 @@ async def scenario(tmp_path):
         run(COPY, "--hub", live, "--to", tmp_path / "keys-copy", "--keys")
         first = run(IMPORT, "--live", tmp_path / "keys-copy", *base, "--apply", "--out", out)
         assert counts(first)[("appliance", "appliances")] == (3, 2, 0)
-        assert counts(first)[("jobs", "jobs")] == (8, 4, 0)
+        assert counts(first)[("jobs", "jobs")] == (9, 5, 0)
         assert OFFICE_KEY not in first and OFFICE_KEY not in dry
         for path in out.iterdir():
             assert OFFICE_KEY not in path.read_text()
