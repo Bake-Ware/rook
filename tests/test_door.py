@@ -139,17 +139,20 @@ async def scenario(tmp_path):
                 "appliance.add", "appliance.list", "appliance.remove",                             # the appliance plugin (T1)
                 "concept.archive", "concept.create", "concept.get", "concept.history", "concept.list",  # the tasks
                 "concept.pool", "concept.search", "concept.update",                               # plugin (P1)
+                "discord.link", "discord.post", "discord.run", "discord.send", "discord.status", "discord.unlink",  # the bots (P4)
                 "firmware.add", "firmware.list", "firmware.offer", "firmware.remove", "firmware.want",  # the firmware feed (E1)
                 "huddle.close", "huddle.get", "huddle.list", "huddle.post", "huddle.read",         # huddles (P3)
                 "huddle.search", "huddle.start",
                 "knowledge.archive", "knowledge.create", "knowledge.get", "knowledge.history",      # the wiki (cutover P2)
                 "knowledge.link", "knowledge.list", "knowledge.review", "knowledge.search", "knowledge.update",
+                "notify.channels", "notify.send",                                                  # notify (P4)
                 "project.archive", "project.create", "project.get", "project.history", "project.list",  # the tasks
                 "project.search", "project.update",                                               # plugin (P1)
                 "speech.status", "speech.voices",                                                  # the speech plugin (V1)
                 "task.archive", "task.claim", "task.comment", "task.comment.list", "task.create",  # the tasks
                 "task.get", "task.handoff", "task.history", "task.link", "task.list", "task.release",  # plugin (P1)
                 "task.request_signoff", "task.search", "task.signoff", "task.signoff.list", "task.update",
+                "telegram.link", "telegram.post", "telegram.run", "telegram.send", "telegram.status", "telegram.unlink",  # the bots (P4)
                 "voice.stt", "voice.tts",                                                          # the speech plugin (V1)
                 "whiteboard.clear", "whiteboard.read", "whiteboard.write"]                         # whiteboards (P3)
             failed, matched = await tool(session, "caps", match="join")

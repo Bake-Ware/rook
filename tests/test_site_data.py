@@ -175,9 +175,9 @@ async def scenario(tmp_path):
             assert {(w["moniker"], w["device"]) for w in choices["workers"]} >= {
                 ("hub", False), (desk.moniker, False), (added["moniker"], True), (tv["moniker"], True)}
             assert {"shell.exec", "lamp.on", "journal.redact", "note.create"} <= set(choices["caps"])
-            assert choices["jobs"][1:] == [{"title": "door light", "moniker": first["moniker"]},   # after the system's
+            assert choices["jobs"][3:] == [{"title": "door light", "moniker": first["moniker"]},   # after the system's
                                        {"title": "lights out", "moniker": second["moniker"]}]
-            assert choices["jobs"][0]["title"] == "Heartbeat roll-up"
+            assert [j["title"] for j in choices["jobs"][:3]] == ["Discord bot", "Telegram bot", "Heartbeat roll-up"]
 
             # 5. Redact through the site (L5): a journal.redact call by the user; the value is gone
             #    from the journal and the stream's recording, and is in neither the reply nor the journal.
@@ -210,6 +210,7 @@ async def scenario(tmp_path):
                                       {"type": "concept.concept", "plugin": "tasks", "count": 0},   # P1
                                       {"type": "concept.concept.history", "plugin": "tasks", "count": 0},
                                       {"type": "config", "plugin": "core", "count": 2},   # desk's and nas's (CF1)
+                                      {"type": "discord-link", "plugin": "discord", "count": 0},   # the bots' links (P4)
                                       {"type": "huddle.huddle", "plugin": "huddle", "count": 0},   # P3
                                       {"type": "knowledge", "plugin": "knowledge", "count": 0},   # the wiki (cutover P2)
                                       {"type": "knowledge-revision", "plugin": "knowledge", "count": 0},
@@ -220,6 +221,7 @@ async def scenario(tmp_path):
                                       {"type": "task.signoff", "plugin": "tasks", "count": 0},
                                       {"type": "task.task", "plugin": "tasks", "count": 0},
                                       {"type": "task.task.history", "plugin": "tasks", "count": 0},
+                                      {"type": "telegram-link", "plugin": "telegram", "count": 0},
                                       {"type": "whiteboard.board", "plugin": "whiteboard", "count": 0}]   # P3
             status, reply = await ask(client, "GET", base + "/api/records?type=note")
             assert [r["title"] for r in reply["records"]] == ["Desk", "Lamp setup"]

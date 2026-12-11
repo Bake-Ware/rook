@@ -154,7 +154,7 @@ async def scenario(tmp_path):
             status, view = await ask(client, "GET", base + "/api/jobs")
             assert status == 200
             listed = {j["title"]: j for j in view["jobs"]}
-            assert list(listed) == ["Heartbeat roll-up", "a", "b", "c", "x", "y"]   # the system owner's job first
+            assert list(listed) == ["Discord bot", "Telegram bot", "Heartbeat roll-up", "a", "b", "c", "x", "y"]   # the system owner's first
             assert listed["Heartbeat roll-up"]["owner"] == {"moniker": "hub-system-owner", "name": "system"}
             assert listed["b"]["match"] == {"event": "job.success", "payload": {"job_moniker": m["a"]}}
             assert listed["b"]["call"] == {"worker": box.moniker, "name": "desk", "cap": "demo.fail", "args": {"text": "b"}}
@@ -193,8 +193,10 @@ async def scenario(tmp_path):
             # 5. Runs, grouped by run ID (J5), newest first, each step with its call's reply (P8).
             for steps in (3, 6):                     # one chain run at a time: a ok, b fails, c ok
                 hub.events.emit("go", {})
-                await eventually(lambda: len(journal.read(hub, kind="job", limit=100)) == steps)
+                await eventually(lambda: len([e for e in journal.read(hub, kind="job", limit=100)
+                                              if e["cap"] not in ("telegram.run", "discord.run")]) == steps)   # the bots' jobs (P4) aside
             status, reply = await ask(client, "GET", base + "/api/jobs/runs")
+            reply = {"runs": [r for r in reply["runs"] if r["steps"][0]["cap"] not in ("telegram.run", "discord.run")]}
             assert status == 200 and len(reply["runs"]) == 2
             newest, oldest = reply["runs"]
             assert newest["run"] != oldest["run"] and newest["at"] >= oldest["at"]

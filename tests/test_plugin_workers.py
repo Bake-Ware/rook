@@ -337,7 +337,7 @@ def test_install_checks_the_worker_section(tmp_path):
                 assert e.message["next"].startswith("Fix ")
             else:
                 raise AssertionError(f"{module!r} was accepted")
-        assert [p["name"] for p in hub.plugins.list()] == ["access-android", "agents", "agents-claude-code", "app-android", "appliance", "battery", "calendar", "call", "clipboard-android", "clock", "contact", "file", "firmware", "hid-android", "hid-desktop", "huddle", "knowledge", "location", "media-android", "net", "notification-android", "notification-desktop", "phone", "screen-android", "screen-desktop", "shell", "sms", "sound-android", "speech", "tasks", "tv", "tv-roku", "ui-android", "whiteboard", "worker"]     # only the defaults (PL7)
+        assert [p["name"] for p in hub.plugins.list()] == ["access-android", "agents", "agents-claude-code", "app-android", "appliance", "battery", "calendar", "call", "clipboard-android", "clock", "contact", "discord", "file", "firmware", "hid-android", "hid-desktop", "huddle", "knowledge", "location", "media-android", "net", "notification-android", "notification-desktop", "notify", "phone", "screen-android", "screen-desktop", "shell", "sms", "sound-android", "speech", "tasks", "telegram", "tv", "tv-roku", "ui-android", "whiteboard", "worker"]     # only the defaults (PL7)
         folder = write_plugin(tmp_path / "esp-only", {"name": "esp-only", "version": "1",
                                                       "worker": {"esp32": {"image": "anything"}}})
         assert hub.plugins.install(folder, actor)["worker"] is True
