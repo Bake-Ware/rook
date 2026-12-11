@@ -261,7 +261,10 @@ async def serves(tmp_path):
                 ({"cmd": "ls", "shell": "fish"}, "shell must be one of"),
                 ({"argv": ["no-such-program-here"]}, "find it with shell.which"),
                 ({"argv": ["ls"], "cwd": str(tmp_path / "missing")}, "does not exist on this worker"),
-                ({"cmd": "sleep 100", "timeout": 1}, "takes no argument timeout")]:
+                ({"argv": ["true"], "timeout": 0}, "timeout must be a number of seconds, more than 0"),
+                ({"argv": ["true"], "timeout": "soon"}, "timeout must be a number of seconds"),
+                ({"argv": ["true"], "timeout": True}, "timeout must be a number of seconds"),
+                ({"argv": ["sh"], "stdin": 5}, "stdin must be a string")]:
             reply = await rig.refused("shell.exec", **args)
             assert reply["code"] == "cap_failed" and said in reply["message"], (args, reply)
         assert "give name" in (await rig.refused("shell.which"))["message"]
@@ -344,6 +347,50 @@ async def terminal(tmp_path):
         # Refused with a reason and a next step.
         assert "cols must be a whole number" in (await rig.refused("shell.open", cols=0))["message"]
         assert "pty must be true or false" in (await rig.refused("shell.open", pty="yes"))["message"]
+
+
+# ------------------------------------------- live's timeout and stdin (cutover C1, Bake 11 Dec)
+
+def test_shell_exec_takes_timeout_and_shell_open_takes_stdin(tmp_path):
+    """Live's shell.exec timeout and shell.open stdin, as live's plugin took them: the caller's own
+    choice for that one call, applied only when given."""
+    asyncio.run(timeout_and_stdin(tmp_path))
+
+
+async def timeout_and_stdin(tmp_path):
+    async with Rig(tmp_path) as rig:
+        # A command that ends within its timeout answers as it would without one, int or float.
+        assert await rig.ok("shell.exec", argv=["echo", "in time"], timeout=30) == \
+            {"ok": True, "code": 0, "stdout": "in time\n", "stderr": ""}
+        assert (await rig.ok("shell.exec", cmd="cat; exit 4", stdin="fed", timeout=2.5))["stdout"] == "fed"
+        # One still running then: it, and what it started, are ended, and the call fails in live's words.
+        pids = tmp_path / "pids"
+        began = time.monotonic()
+        reply = await rig.refused("shell.exec", cmd=f"sleep 1000 & echo $$ $! > '{pids}'; echo started; wait",
+                                  timeout=0.5)
+        assert time.monotonic() - began < 10
+        assert reply["code"] == "cap_failed" and reply["message"] == (
+            "shell.exec failed: timed out after 0.5s and was killed; anything it already did still happened. "
+            "Use shell.open for long jobs."), reply
+        for pid in map(int, pids.read_text().split()):
+            await until(lambda: gone(pid))
+        # Without one, nothing ends it: a command longer than the one above runs to its end.
+        assert (await rig.ok("shell.exec", cmd="sleep 1; echo done"))["stdout"] == "done\n"
+
+        # shell.open's stdin on pipes: fed first, then its input ends, so cat ends and the stream closes.
+        opened = await rig.call("shell.open", argv=["cat"], pty=False, stdin="fed first\n")
+        assert opened["type"] == "stream_open", opened
+        assert "fed first" in await rig.output(opened["stream"], "fed first")
+        await until(lambda: closed(rig, opened["stream"]))
+        with rig.hub._lock:
+            assert rig.hub.streams._row(opened["stream"])["closed_by"] == "worker"
+        # On a terminal: typed first, and the terminal stays open for more.
+        opened = await rig.call("shell.open", argv=["/bin/sh"], stdin="echo mark-$((40+3))\n")
+        assert "mark-43" in await rig.output(opened["stream"], "mark-43")
+        await rig.hub.streams.write(opened["stream"], "echo mark-$((40+4))\n", user=rig.alice)
+        assert "mark-44" in await rig.output(opened["stream"], "mark-44")
+        await rig.hub.streams.close(opened["stream"], "done", user=rig.alice)
+        assert "stdin must be a string" in (await rig.refused("shell.open", stdin=["no"]))["message"]
 
 
 def closed(rig, stream):
@@ -549,7 +596,8 @@ RECORDED = {
               "0.3.0": "31b456adeaa73e0063c4a8e18b19268d8a21bdba41cd5acdfd8d3770f14b09db",
               "0.4.0": "d40819a1ad1615bd82667077ebeb5ee6cc14be84684a2832b5d6ed09b157b37f",
               "0.5.0": "f57565e2f29bb6eb1ba20b4d33ab3efa329f9699bd9280d3e27b54dac8f73733",
-              "0.6.0": "53bc9736646d3d53c55e96e2671286e848f77be4da0ce49134750a1ddc1cf1f5"},   # Windows: PowerShell, cmd, ConPTY (W1)
+              "0.6.0": "53bc9736646d3d53c55e96e2671286e848f77be4da0ce49134750a1ddc1cf1f5",   # Windows: PowerShell, cmd, ConPTY (W1)
+              "0.7.0": "0c6358cfd4d71f98d94d0f910033f7ba650a5f5034f8d443e0c3772eba957af5"},   # live's shell.exec timeout and shell.open stdin (cutover C1)
     "signin": {"0.1.0": "4d88796630a35bd582b770a7ce967db706c5fd31fb2f50a5bf726c0ed16ba773"},   # sign-in for claude.ai connectors: OAuth for the door (cutover O1)
     "sms": {"0.1.0": "4100a8e434df14f9f46ddd4667b37e82acc30e66e5a9b0343ab487cc62c75372",   # AP3
             "0.1.1": "1fc3002fcc08228936cf2862a9fcdcdc0de43118ad3daabb5e014c5d8684c027",   # names sms.received (AP7)
@@ -670,8 +718,8 @@ def test_the_version_guard_catches_what_it_should(tmp_path):
     (shipped / "net" / "plugin.json").write_text((shipped / "net" / "plugin.json").read_text().replace("0.1.0", "0.1.1"))
     [problem] = unversioned_changes(shipped, RECORDED)
     assert f"'0.1.1': '{files_hash(shipped / 'net')}'," in problem
-    (shipped / "shell" / "plugin.json").write_text((shipped / "shell" / "plugin.json").read_text().replace("0.6.0", "0.4.5"))
-    assert any("shell is 0.4.5, which is not newer than 0.6.0" in p for p in unversioned_changes(shipped, RECORDED))
+    (shipped / "shell" / "plugin.json").write_text((shipped / "shell" / "plugin.json").read_text().replace("0.7.0", "0.4.5"))
+    assert any("shell is 0.4.5, which is not newer than 0.7.0" in p for p in unversioned_changes(shipped, RECORDED))
 
     # A new built-in, and one gone.
     shutil.copytree(shipped / "worker", shipped / "extra")
