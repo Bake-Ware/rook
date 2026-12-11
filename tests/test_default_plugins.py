@@ -146,7 +146,7 @@ def test_a_plugin_a_person_installed_in_a_defaults_place_is_kept(tmp_path):
     hub.close()
     again = Hub(tmp_path / "hub")
     assert {p["name"]: p["version"] for p in again.plugins.list()} == {"access-android": "0.1.0", "agents": "0.7.0", "agents-claude-code": "0.5.0",
-                                                                     "app-android": "0.2.1", "appliance": "0.1.0", "attention": "0.1.0", "battery": "0.3.0",
+                                                                     "app-android": "0.2.1", "appliance": "0.1.1", "attention": "0.1.0", "battery": "0.3.0",
                                                                      "calendar": "0.1.1", "call": "0.1.1",
                                                                      "clipboard-android": "0.1.0", "clock": "0.1.0",
                                                                      "contact": "0.1.1", "discord": "0.1.0", "file": "0.2.1", "firmware": "0.1.0",
@@ -155,7 +155,7 @@ def test_a_plugin_a_person_installed_in_a_defaults_place_is_kept(tmp_path):
                                                                      "media-android": "0.1.0", "net": "0.1.0", "notification-android": "0.2.0",
                                                                      "notification-desktop": "0.1.0", "notify": "0.1.0",
                                                                      "phone": "0.2.0", "screen-android": "0.1.0", "screen-desktop": "0.1.0", "shell": "9.0.0", "signin": "0.1.0", "sms": "0.1.2",
-                                                                     "sound-android": "0.1.0", "speech": "0.2.0", "tasks": "0.1.0", "telegram": "0.1.0", "tv": "0.1.0", "tv-roku": "0.1.0",
+                                                                     "sound-android": "0.1.0", "speech": "0.2.0", "tasks": "0.1.0", "telegram": "0.1.0", "tv": "0.1.1", "tv-roku": "0.1.0",
                                                                      "ui-android": "0.1.0", "whiteboard": "0.1.0", "worker": "0.1.0"}
     again.close()
 
@@ -560,7 +560,8 @@ RECORDED = {
     "app-android": {"0.1.0": "186e318f162c98e13f358d4f3bd568c0de8923038b93a987967d3e47e16be06c",   # the phone's apps (AP2)
                     "0.2.0": "0a908a78c34f3fcf29e22e7af0b664e1482dd88ca3b53dbe6d22fdc4d1e2b0c0",   # screen: true reads the screen (AP5)
                     "0.2.1": "07e43ed16a9d61ec5370afa8ed7487b7536219f5bfb18fc43f35ab7e66823cfc"},   # every app, and why one cannot open, before the first unlock (AP8)
-    "appliance": {"0.1.0": "5efebf1cd08211d5009998a46d2437a607e5ec96c31303dcabfa344500811fe1"},   # the appliance registry: add, list, remove, discover (T1)
+    "appliance": {"0.1.0": "5efebf1cd08211d5009998a46d2437a607e5ec96c31303dcabfa344500811fe1",   # the appliance registry: add, list, remove, discover (T1)
+                  "0.1.1": "d021515c656a54da765b85b4c7756df44e274f1095f1f4f8fd104e2daa4f2fbd"},  # import05.py: the live hub's TVs at cutover (G4)
     "attention": {"0.1.0": "0b7ce70da25384634f396e454787a13631dcebb86cdec05208b000dd8c7ca101"},   # what wants the person's attention, from the live band (cutover G2)
     "battery": {"0.1.0": "eb0cab1ebe8c526ac06b274905516c07cff649a18cf65c61f7708e31641cdd5a",
                 "0.2.0": "51134f64c5cc2d0ec08126c0ca81b967deb2010763506f930c791f8c5e0f8a53",   # the phone's battery (AP2)
@@ -610,7 +611,8 @@ RECORDED = {
                "0.2.0": "6ed698387ebe1ee9dc417813b3b7b6bee814ea24c5c54eba817fc9b88492a5ff"},   # the mic is a toggle: tap to start, tap to send (V2)
     "tasks": {"0.1.0": "f06470a87c507333a42b52987e82fbd3cb63ec01cdc3c3c891cc2a8046116230"},   # tasks, projects and concepts: live's task, project and concept plugins (cutover P1)
     "telegram": {"0.1.0": "c244008791cf6e5a949081f25e734fc759d6f89bbd6945b1efa08811d03bb168"},   # the band's Telegram bot, a notify channel (cutover P4)
-    "tv": {"0.1.0": "4a9ccc249e1f2bcd95bbf158a0c221b0e6d0fccaef438f6cd00cde71b02b6ef8"},   # LG webOS TVs as appliances: 0.5's tv driver and its worker part tv.drive (T1)
+    "tv": {"0.1.0": "4a9ccc249e1f2bcd95bbf158a0c221b0e6d0fccaef438f6cd00cde71b02b6ef8",   # LG webOS TVs as appliances: 0.5's tv driver and its worker part tv.drive (T1)
+           "0.1.1": "db5fc30a9c6acbbe676ec38e3d3fbd70555a3f8fda0ca0f022877a33696b33e4"},  # import05.py: the live TVs' learned MACs at cutover (G4)
     "tv-roku": {"0.1.0": "8e1e7a802f81dd1318602da0ee76e84fd92832c4710e51b87f12cc1f0a20b711"},   # Roku players and TVs as appliances, over ECP by net.http (T1)
     "ui-android": {"0.1.0": "08679bb6e1d711a96d0899a8879f850f9b8d4518067eadfaf080c91342152d9e"},   # the screen by its labels (AP5)
     "whiteboard": {"0.1.0": "dbb52476317225b056b5b96cd24249a48868a075a782bbb6446abf227734c38b"},   # live's whiteboards, and their import (cutover P3)
@@ -765,12 +767,12 @@ async def before_brief_54(tmp_path, monkeypatch):
     host, port = await hub.serve("127.0.0.1", 0)
     alice = hub.auth.create_user("Alice", "a password")["guid"]
     assert {p["name"]: p["version"] for p in hub.plugins.list()} == {
-        "access-android": "0.1.0", "agents": "0.7.0", "agents-claude-code": "0.5.0", "app-android": "0.2.1", "appliance": "0.1.0",
+        "access-android": "0.1.0", "agents": "0.7.0", "agents-claude-code": "0.5.0", "app-android": "0.2.1", "appliance": "0.1.1",
         "attention": "0.1.0", "battery": "0.3.0", "calendar": "0.1.1", "call": "0.1.1", "clipboard-android": "0.1.0", "clock": "0.1.0", "contact": "0.1.1", "discord": "0.1.0",
         "file": "0.1.0", "firmware": "0.1.0", "hid-android": "0.1.0", "hid-desktop": "0.1.0", "huddle": "0.1.0", "knowledge": "0.1.0", "location": "0.1.0", "media-android": "0.1.0",
         "net": "0.1.0",
         "notification-android": "0.2.0", "notification-desktop": "0.1.0", "notify": "0.1.0", "phone": "0.2.0", "screen-android": "0.1.0", "screen-desktop": "0.1.0", "shell": "0.2.0", "signin": "0.1.0", "sms": "0.1.2",
-        "sound-android": "0.1.0", "speech": "0.2.0", "tasks": "0.1.0", "telegram": "0.1.0", "tv": "0.1.0", "tv-roku": "0.1.0", "ui-android": "0.1.0",
+        "sound-android": "0.1.0", "speech": "0.2.0", "tasks": "0.1.0", "telegram": "0.1.0", "tv": "0.1.1", "tv-roku": "0.1.0", "ui-android": "0.1.0",
         "whiteboard": "0.1.0", "worker": "0.1.0"}
     worker = Worker(tmp_path / "box", f"http://{host}:{port}", name="box", macs=[], knock_every=0.02)
     task = asyncio.create_task(worker.run())

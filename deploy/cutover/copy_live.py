@@ -17,7 +17,9 @@ plain files are copied byte for byte. The copy is a folder readable by --owner o
     data/streams.db       streams, and data/stream-events.db their events (agent sessions, huddles)
     data/vault.db         secrets: names and descriptions in plain, values sealed
     data/*.json           tokens.json (hashes only), settings.json, person-settings.json, enrolled.json,
-                          pages.json, appliances.json, workers.json
+                          pages.json, appliances.json (the appliances: names, delegates, hosts, settings,
+                          a pairing key by vault name only), workers.json; data/plugins/tv/macs.json, the
+                          MACs the TVs reported while on (brief G4)
     data/keys/root.key    ONLY with --keys: what opens vault.db. The steward copies it at cutover; a test
                           copy never has it, and the importer then reports secrets by name only.
     last-used.json        per (person, agent): the time of the newest journal entry, read from the live
@@ -41,7 +43,7 @@ import time
 
 DATABASES = ("records.db", "streams.db", "stream-events.db", "vault.db")
 FILES = ("tokens.json", "settings.json", "person-settings.json", "enrolled.json", "pages.json",
-         "appliances.json", "workers.json", "passwords.json")
+         "appliances.json", "workers.json", "passwords.json", "plugins/tv/macs.json")
 SECRETISH = re.compile(r"(token|key|psk|password|secret)", re.I)
 HIDDEN = "<not copied>"
 
@@ -120,6 +122,7 @@ def main():
         text = (data / name).read_text(encoding="utf-8")
         if not args.keys and name != "tokens.json":       # tokens.json holds hashes only
             text = json.dumps(hide(json.loads(text)), indent=1)
+        (to / "data" / name).parent.mkdir(parents=True, exist_ok=True, mode=0o700)
         (to / "data" / name).write_text(text, encoding="utf-8")
         copied["files"].append(name)
     if (data / "passwords.json").exists():
