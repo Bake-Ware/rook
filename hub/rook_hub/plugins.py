@@ -56,7 +56,7 @@ import uuid
 
 from rook_protocol import ProtocolError, encode, validate
 
-from . import records
+from . import jobs, records
 from .errors import HubError
 from .library import Call, Plugin
 from .journal import iso
@@ -281,6 +281,7 @@ class Plugins:
             owner_only(folder)          # the copy kept the source's modes; the hub's data is owner-only
             declared, module_name = self._load(name, folder, manifest)
             self._clashes(declared)
+            jobs.check_shipped(name, manifest, declared.caps)     # its persistent jobs (Bake, 10 Dec)
             site_clashes(self.hub, manifest)
             for kind in declared.record_types:
                 records.declare_type(self.hub, kind, name)
@@ -303,6 +304,7 @@ class Plugins:
             raise
         self._serve(declared, module_name)
         self._loaded(declared)
+        jobs.installed(self.hub, name, manifest, actor)   # old kept calls end; shipped persistent jobs made
         if old is not None and old["folder"] != folder.name:
             shutil.rmtree(self.root / old["folder"], ignore_errors=True)   # the replaced code; one copy per plugin
         self.push()

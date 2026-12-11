@@ -17,6 +17,17 @@ stops a run that is still running: its call ends with `call_stopped` and its
 worker ends the work (Hub.stop_call), and the run then ends as a failure (J3);
 `job.update` changes a job in place, keeping its GUID, moniker, owner, pause and
 created time, so its runs in the journal stay its own.
+
+Persistent jobs (Bake, 10 Dec): a job whose trigger is `persistent` has its one call kept running.
+The call starts when the hub starts serving, when the job is made or un-paused, and again whenever
+it ends, ok or failed; after a failed run the next starts after the pause the worker link waits
+between its own tries (0.5 s doubling to 30 s, core/python/rook_worker.py), for ever. Each run is a
+run like any other, journaled with its run ID and ending in job.success or job.fail. Pausing or
+deleting the job ends its running call. A plugin ships its persistent jobs in its manifest
+(`persistent_jobs`), made when it is installed; installing it again ends their running calls, so
+the new code's start in their place. job.list says of each persistent job whether its call is
+running and since when, and of every job calling a plugin's hub cap, the plugin. Nothing here
+waits on a persistent job: its runs are tasks on the bus, started by the bus's tick (events.py).
 """
 
 import asyncio
@@ -52,6 +63,8 @@ CREATE INDEX IF NOT EXISTS jobs_event ON jobs (event);
 """
 
 COMPLETIONS = ("job.success", "job.fail")
+PERSISTENT = "persistent"   # the trigger of a job whose call is kept running (Bake, 10 Dec)
+RETRY_FIRST, RETRY_MOST = 0.5, 30.0     # after a failed run: as the worker link retries (rook_worker.py)
 
 # Schedules (J2): "every <N>m" fires at each multiple of N minutes since the Unix
 # epoch; "at HH:MM" fires once a day at that time on the hub's local clock.
@@ -130,9 +143,20 @@ def _record(hub, row, warnings):
                  "cap": row["cap"], "args": json.loads(row["args"])},
         "paused": bool(row["paused"]), "created_at": iso(row["created_at"]),
     }
+    plugin = _plugin(hub, row)
+    if plugin is not None:
+        record["plugin"] = plugin
+    if row["event"] == PERSISTENT:
+        kept = hub.events.kept.get(row["guid"], {})
+        record["running"] = {"run": kept["run"], "since": iso(kept["since"])} if kept.get("run") else None
     if row["guid"] in warnings:
         record["warning"] = warnings[row["guid"]]
     return record
+
+
+def _plugin(hub, row):
+    """The plugin whose hub cap the job calls, or None."""
+    return hub.plugins.caps.get(row["cap"], (None,))[0] if row["worker"] == "hub" else None
 
 
 def _all(hub):
@@ -273,9 +297,13 @@ def list_jobs(hub, args, actor):
 
 def _set_paused(hub, args, actor, paused):
     with hub._lock, hub._db:
-        hub.auth.actor(**actor)
+        who = hub.auth.actor(**actor)
         row = _job(hub, _need(args, "job"))
         hub._db.execute("UPDATE jobs SET paused = ? WHERE guid = ?", (int(paused), row["guid"]))
+    if paused:
+        _stop_kept(hub, row["guid"], who, "with job.pause")
+    elif row["guid"] in hub.events.kept:
+        hub.events.kept[row["guid"]].update(wait=0, after=0)    # un-paused: it starts at the next tick
     return {"job": row["moniker"], "paused": paused}
 
 
@@ -290,9 +318,11 @@ def unpause(hub, args, actor):
 def delete(hub, args, actor):
     """A hard delete: the row is gone. Its past runs stay in the journal (J7)."""
     with hub._lock, hub._db:
-        hub.auth.actor(**actor)
+        who = hub.auth.actor(**actor)
         row = _job(hub, _need(args, "job"))
         hub._db.execute("DELETE FROM jobs WHERE guid = ?", (row["guid"],))
+    _stop_kept(hub, row["guid"], who, "with job.delete")
+    hub.events.kept.pop(row["guid"], None)
     return {"deleted": row["moniker"]}
 
 
@@ -314,7 +344,8 @@ CAPS = {
     "job.create": (create, {
         "description": "Create a job: when an event matching `match` happens, the hub calls one cap with fixed "
                        "arguments, as you. Events: worker.online, worker.offline, schedule, webhook, token.used, "
-                       "job.success, job.fail, or any name an agent or worker emits.",
+                       "job.success, job.fail, or any name an agent or worker emits; or persistent: the call is "
+                       "kept running, started again whenever it ends.",
         "schema": {"type": "object", "required": ["title", "match", "call"], "additionalProperties": False,
                    "properties": {
                        "title": {"type": "string"},
@@ -371,7 +402,9 @@ CAPS = {
 # --------------------------------------------------------------- running (J7)
 
 def matching(hub, event):
-    """The jobs, not paused, whose match this event meets."""
+    """The jobs, not paused, whose match this event meets. Persistent jobs match no event: they are kept."""
+    if event["name"] == PERSISTENT:
+        return []
     with hub._lock:
         rows = hub._db.execute("SELECT * FROM jobs WHERE event = ? AND paused = 0", (event["name"],)).fetchall()
     return [row for row in rows
@@ -404,3 +437,88 @@ async def run(hub, job, event, run_id=None, why=None):
     outcome = "job.fail" if reply["type"] == "error" else "job.success"
     hub.events.emit(outcome, {"job": job["guid"], "job_moniker": job["moniker"], "run": run_id, "result": reply},
                     user=job["owner"])
+    return outcome
+
+
+# ------------------------------------------------------ persistent jobs (Bake, 10 Dec)
+
+def keep(hub):
+    """Start the call of each persistent job that is not paused, has no kept call running, and is
+    not waiting out the pause after a failed run. Called by the bus as it starts and at every tick;
+    it only starts tasks, so it never waits on a job."""
+    now = hub.clock()
+    with hub._lock:
+        rows = hub._db.execute("SELECT * FROM jobs WHERE event = ? AND paused = 0", (PERSISTENT,)).fetchall()
+    for row in rows:
+        kept = hub.events.kept.setdefault(row["guid"], {"run": None, "since": None, "wait": 0, "after": 0})
+        if kept["run"] is None and now >= kept["after"]:
+            kept.update(run=uuid.uuid4().hex, since=now, plugin=_plugin(hub, row))
+            hub.events._spawn(_kept(hub, row, kept))
+
+
+async def _kept(hub, row, kept):
+    """One kept run. When it ends the next may start: at the next tick after one that went well,
+    or after the worker link's pause after one that failed, doubling while runs fail in a row; a
+    run that lasted the longest pause starts the doubling again, as a link that worked does."""
+    outcome = None
+    try:
+        outcome = await run(hub, row, {"name": PERSISTENT, "payload": {}}, run_id=kept["run"],
+                            why=f"Job {row['moniker']} ({row['title']}), kept running.")
+    finally:
+        now = hub.clock()
+        if outcome == "job.success":
+            kept["wait"] = 0
+        elif kept["wait"] == 0 or now - kept["since"] >= RETRY_MOST:
+            kept["wait"] = RETRY_FIRST
+        else:
+            kept["wait"] = min(kept["wait"] * 2, RETRY_MOST)
+        kept.update(run=None, after=now + kept["wait"])
+
+
+def _stop_kept(hub, guid, who, how):
+    """End the kept call of persistent job `guid`, if one runs, as job.cancel ends a run: its call
+    ends with call_stopped, saying who and `how`, and the run ends as a failure."""
+    kept = hub.events.kept.get(guid)
+    if kept is None or kept["run"] is None:
+        return
+    for call_id, running in list(hub._running.items()):
+        if running["run"] == kept["run"] and running["task"] is not asyncio.current_task():
+            hub.stop_call(call_id, who, how)
+
+
+def check_shipped(name, manifest, declared_caps):
+    """A plugin's `persistent_jobs`, checked at install: a list of {title, description, cap, args},
+    each cap one of the plugin's own hub caps. Else HubError, and nothing of the plugin is kept."""
+    shipped = manifest.get("persistent_jobs", [])
+    fix = f"Fix persistent_jobs in plugin {name}'s plugin.json as docs/plugins.md describes, then install again."
+    if not isinstance(shipped, list):
+        raise HubError("bad_manifest", f"Plugin {name}: persistent_jobs must be a list.", fix)
+    for job in shipped:
+        if not (isinstance(job, dict) and isinstance(job.get("title"), str) and job["title"]
+                and isinstance(job.get("description", ""), str) and isinstance(job.get("args", {}), dict)
+                and job.get("cap") in declared_caps):
+            raise HubError("bad_manifest", f"Plugin {name}: each persistent job needs a title, one of the plugin's "
+                                           f"own hub caps as cap, and optionally a description and args (an "
+                                           f"object); {job!r} has not.", fix)
+
+
+def installed(hub, name, manifest, actor):
+    """Plugin `name` was installed or replaced by `actor` (None: the hub's own defaults): end the kept
+    calls into its hub caps, so its new code's start in their place (no old connection beside a new
+    one), and make each persistent job its manifest ships that the system owner does not have."""
+    with hub._lock:
+        who = (hub.auth.system, None) if actor is None else hub.auth.actor(**actor)
+    for guid, kept in list(hub.events.kept.items()):
+        if kept.get("plugin") == name:
+            _stop_kept(hub, guid, who, f"as plugin {name} was installed again")
+    with hub._lock, hub._db:
+        for job in manifest.get("persistent_jobs", []):
+            if hub._db.execute("SELECT 1 FROM jobs WHERE owner = ? AND worker = 'hub' AND cap = ?",
+                               (hub.auth.system, job["cap"])).fetchone():
+                continue
+            guid = str(uuid.uuid4())
+            hub._db.execute(
+                "INSERT INTO jobs (guid, moniker, title, description, owner, event, payload, worker, cap, args, "
+                "created_at) VALUES (?, ?, ?, ?, ?, ?, '{}', 'hub', ?, ?, ?)",
+                (guid, hub._new_moniker(guid), job["title"], job.get("description", ""), hub.auth.system,
+                 PERSISTENT, job["cap"], json.dumps(job.get("args", {})), hub.clock()))

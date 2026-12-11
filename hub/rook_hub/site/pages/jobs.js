@@ -17,6 +17,7 @@ const TRIGGERS = [
   { id: 'job success', event: 'job.success', desc: 'After another job succeeds' },
   { id: 'job fail', event: 'job.fail', desc: 'After another job fails' },
   { id: 'custom event', event: '', desc: 'An event any worker or agent emits by name' },
+  { id: 'persistent', event: 'persistent', desc: 'Kept running: started again whenever its call ends' },
 ];
 
 const short = v => typeof v === 'string' ? (/\s/.test(v) ? JSON.stringify(v) : v) : JSON.stringify(v);
@@ -77,7 +78,7 @@ const JobForm = {
       const d = this.d;
       return { schedule: d.schedule, 'worker.online': d.worker || 'any worker', 'worker.offline': d.worker || 'any worker',
         webhook: 'any webhook', 'job success': 'after ' + (d.job || 'any job'), 'job fail': 'after ' + (d.job || 'any job'),
-        'custom event': d.event }[d.trig];
+        'custom event': d.event, persistent: 'kept running' }[d.trig];
     },
     missing() {
       const m = this.required.filter(n => this.d.args[n] === '' || this.d.args[n] == null);
@@ -263,6 +264,7 @@ export default {
       if (e === 'schedule') return p.schedule;
       if (e === 'job.success' || e === 'job.fail') return p.job_moniker ? 'after ' + ((this.byMoniker[p.job_moniker] || {}).title || p.job_moniker) : 'after any job';
       if (e.startsWith('worker.')) return p.worker_moniker || 'any worker';
+      if (e === 'persistent') return j.paused ? 'paused' : j.running ? 'running since ' + ago(j.running.since) : 'starting again';
       return argText(p);
     },
     trigClass(e) { return { 'job.success': 'ok', 'job.fail': 'fail', schedule: '' }[e] ?? 'neutral'; },
@@ -329,6 +331,8 @@ export default {
               <span class="k">moniker</span><span class="v">{{ selJob.moniker }}</span>
               <span class="k">matches</span><span class="v">{{ selJob.match.event }} {{ json(selJob.match.payload) === '{}' ? '' : json(selJob.match.payload) }}</span>
               <span class="k">owner</span><span class="v">{{ selJob.owner.name }} <span class="dim2">{{ selJob.owner.moniker }}</span></span>
+              <span v-if="selJob.plugin" class="k">plugin</span><span v-if="selJob.plugin" class="v">{{ selJob.plugin }}</span>
+              <span v-if="selJob.running" class="k">running</span><span v-if="selJob.running" class="v">since {{ ago(selJob.running.since) }} <span class="dim2">run {{ selJob.running.run.slice(0, 8) }}</span></span>
               <span class="k">created</span><span class="v">{{ ago(selJob.created_at) }}</span>
             </div>
             <p v-if="selJob.warning && selJob.warning !== warning" class="callout bad" style="margin:12px 0 0">⚠ {{ selJob.warning }}</p>
@@ -359,7 +363,7 @@ export default {
             <div v-for="j in shown" :key="j.moniker" class="tr click" @click="sel=j.moniker" tabindex="0" @keydown.enter="sel=j.moniker">
               <span class="trig"><span class="t" :class="trigClass(j.match.event)">{{ j.match.event }}</span><small>{{ trigger(j) }}</small></span>
               <cap-call :call="j.call"></cap-call>
-              <span><span class="cell-title">{{ j.title }} <span v-if="j.warning" class="badge bad" :title="j.warning">loop</span></span><span class="cell-sub">{{ j.description }}</span></span>
+              <span><span class="cell-title">{{ j.title }} <span v-if="j.warning" class="badge bad" :title="j.warning">loop</span><span v-if="j.plugin" class="badge plain" :title="'calls a cap of plugin ' + j.plugin">{{ j.plugin }}</span></span><span class="cell-sub">{{ j.description }}</span></span>
               <span class="cell-mono" :title="j.owner.moniker">{{ j.owner.name }}</span>
               <span @click.stop><button class="toggle" type="button" :class="{on: !j.paused}" @click="setPaused(j, !j.paused)" :aria-pressed="!j.paused" :aria-label="(j.paused ? 'Un-pause ' : 'Pause ') + j.title"></button></span>
               <span @click.stop><row-menu :items="rowMenu(j)"></row-menu></span>

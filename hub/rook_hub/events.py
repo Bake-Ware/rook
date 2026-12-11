@@ -37,6 +37,7 @@ class Events:
         self._tasks = set()
         self._online = {}        # workers the hub has seen come online and not yet go offline -> event payload
         self._last_tick = None
+        self.kept = {}           # persistent job GUID -> its kept call: run, since, the pause after a failure (jobs.keep)
 
     def emit(self, name, payload, *, user=None, token=None, worker=None, journal=True):
         """Put an event on the bus. Never blocks and never touches the database."""
@@ -53,6 +54,7 @@ class Events:
         self._last_tick = self.hub.clock()
         for loop in (self._dispatch(), self._watch()):
             self._spawn(loop)
+        jobs.keep(self.hub)      # persistent jobs start as the hub starts serving
 
     async def stop(self):
         for task in list(self._tasks):
@@ -109,6 +111,7 @@ class Events:
                 self.emit("schedule", {"schedule": spec})
         for device in devices.due(self.hub, now):       # device status polls (D6)
             self._spawn(devices.poll(self.hub, device))
+        jobs.keep(self.hub)      # persistent jobs whose call is not running start again
 
     def heartbeat(self, record):
         """A worker heartbeated: worker.online if it was not online before."""
