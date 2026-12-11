@@ -48,6 +48,7 @@ Ordered by use and by what scheduled or always-on work depends on them. "Owner" 
 - Live: 68 enabled jobs; 39 of them press TV keys (`tv.hid.key` 30 jobs, `tv.app.launch` 6, `tv.power.toggle` 3) and 23 run `shell.exec` on desktops, all on `remote.button` events. In 30 days: 1,345 remote-button runs (916 `tv.hid.key`, 410 `shell.exec`, 17 power, 2 app). The TVs are appliances held in the live hub's `appliances.json` with their pairing keys, and their MAC addresses for wake-on-LAN in the tv plugin's data.
 - Core: the `tv` and `tv-roku` caps match live's names and arguments (T1, PR 483), and Core firmware emits `remote.button` with the same `button`, `action`, `target` fields the job filters use. But a job's call names a device by name, and nothing brings the appliances (with pairing keys and MACs) to the new hub. Re-pairing an LG TV needs a person at the TV to accept.
 - I1 imports the jobs but not the appliances; H1 proves TVs on the new hub but adds nothing. Owner: I1 (add appliances, pairing keys by vault name, MACs) or a small new brief.
+- Closed by brief G4: the import brings the TVs as devices with their keys (by vault name) and MACs, and the jobs step resolves the remote-button jobs to them (docs/cutover-import.md).
 
 ### 5. The onn-remote, gamepad and ATOM firmware: the caps people use are not in Core's firmware
 

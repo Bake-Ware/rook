@@ -30,7 +30,8 @@ Steps, in this order (--only takes these names):
     <plugins>  every loaded plugin whose installed folder has import05.py, in the order tasks, knowledge,
                agents, huddle, whiteboard, then the rest by name: run(call, live, dry_run, ids), the
                plugin's own code writing its own record types (K2). `ids` is shared by all of them:
-               live record id -> new GUID.
+               live record id -> new GUID; the appliance plugin adds device:<name> -> the TV's moniker
+               (brief G4), which the jobs step reads.
     jobs       every job that is not archived: trigger, call, arguments; a disabled job is paused
     tokens     the list of every live token and agent identity, and with --apply one new token per
                live token, minted for the same person
@@ -505,7 +506,8 @@ def step_jobs(live, hub, apply, out, ids):
             elif live_worker in ("rook", "hub") or (not live_worker and job["call"] in served):
                 worker = "hub"
             elif live_worker:
-                worker = worker_named(hub, live_worker)
+                # A TV the appliance step brought (or, in a dry run, would bring) is a device by its live name.
+                worker = worker_named(hub, live_worker) or ids.get(f"device:{live_worker}")
                 if worker is None:
                     why = (f"worker {live_worker} is not on this hub yet (or several have that name): "
                            "run the jobs step again once it has joined")
