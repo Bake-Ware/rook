@@ -150,6 +150,7 @@ async def scenario(tmp_path):
                 "notify.channels", "notify.send",                                                  # notify (P4)
                 "project.archive", "project.create", "project.get", "project.history", "project.list",  # the tasks
                 "project.search", "project.update",                                               # plugin (P1)
+                "remote-voice.hear",                                                               # a remote's voice (cutover G6)
                 "speech.status", "speech.voices",                                                  # the speech plugin (V1)
                 "task.archive", "task.claim", "task.comment", "task.comment.list", "task.create",  # the tasks
                 "task.get", "task.handoff", "task.history", "task.link", "task.list", "task.release",  # plugin (P1)
