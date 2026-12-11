@@ -1,0 +1,316 @@
+"""Sign-in for claude.ai connectors (brief O1): the plugin in plugins/signin, against real served hubs.
+
+Today's core has no way for a plugin to answer an HTTP path or check a password, so:
+- without the seam (core as it is): the door is unchanged with the plugin absent, and installing the
+  plugin is refused whole, leaving the door as it was;
+- with the seam docs/cutover-signin-seam.md proposes, applied for the test only (signin_seam.py): the
+  full connector handshake, as claude.ai makes it, ends in an ordinary agent token the door takes, and
+  a broken sign-in plugin costs only its own paths.
+All names, passwords and addresses here are made up."""
+
+import asyncio
+import base64
+import hashlib
+import json
+import pathlib
+import secrets
+from urllib.parse import parse_qs, urlsplit
+
+import httpx2
+import pytest
+from mcp import ClientSession
+from mcp.client.auth import OAuthClientProvider
+from mcp.client.streamable_http import streamable_http_client
+from mcp.shared.auth import AuthorizationCodeResult, OAuthClientMetadata
+
+import signin_seam
+from rook_hub import Hub
+from rook_hub.errors import HubError
+from test_door import mcp_client, refusal, tool
+
+PLUGIN = pathlib.Path(__file__).resolve().parents[1] / "plugins" / "signin"
+CALLBACK = "https://claude.example/api/mcp/auth_callback"
+INIT = {"jsonrpc": "2.0", "id": 1, "method": "initialize",
+        "params": {"protocolVersion": "2025-06-18", "capabilities": {}, "clientInfo": {"name": "t", "version": "0"}}}
+
+
+def pkce():
+    verifier = secrets.token_urlsafe(48)
+    challenge = base64.urlsafe_b64encode(hashlib.sha256(verifier.encode()).digest()).rstrip(b"=").decode()
+    return verifier, challenge
+
+
+async def served(tmp_path):
+    hub = Hub(tmp_path / "hub")
+    host, port = await hub.serve("127.0.0.1", 0)
+    alice = hub.auth.create_user("Alice", "a made-up password")
+    return hub, f"http://{host}:{port}", alice
+
+
+def installed(hub):
+    return [p["name"] for p in hub.plugins.list()]
+
+
+# ------------------------------------------------------------------ core as it is
+
+def test_the_door_without_the_plugin(tmp_path):
+    async def scenario():
+        hub, base, alice = await served(tmp_path)
+        try:
+            agent = hub.auth.mint("agent", user=alice["guid"])
+            async with httpx2.AsyncClient() as http:
+                bare = await http.post(base + "/mcp", json=INIT)
+                assert bare.status_code == 401 and bare.json()["error"]["data"]["code"] == "token_missing"
+                for path in ("/.well-known/oauth-protected-resource/mcp", "/.well-known/oauth-authorization-server"):
+                    assert (await http.get(base + path)).status_code == 404
+                assert (await http.post(base + "/token", data={"grant_type": "refresh_token"})).status_code == 404
+            async with mcp_client(base + "/mcp", agent) as session:
+                failed, workers = await tool(session, "workers")
+                assert not failed and workers == {"workers": [], "knocking": []}
+            assert "signin" not in installed(hub)
+        finally:
+            await hub.stop_serving()
+    asyncio.run(scenario())
+
+
+def test_todays_hub_refuses_the_plugin_whole_and_the_door_is_unchanged(tmp_path):
+    async def scenario():
+        hub, base, alice = await served(tmp_path)
+        try:
+            with pytest.raises(HubError) as refused:
+                hub.plugins.install(PLUGIN, {"user": alice["guid"], "token": None})
+            assert refused.value.message["code"] == "plugin_load_failed"
+            assert "http" in refused.value.message["message"]          # the missing seam, named
+            assert "signin" not in installed(hub)                      # nothing of it kept
+            agent = hub.auth.mint("agent", user=alice["guid"])
+            async with mcp_client(base + "/mcp", agent) as session:
+                assert not (await tool(session, "caps", worker="hub"))[0]
+            with pytest.raises(BaseExceptionGroup) as no_token:
+                async with mcp_client(base + "/mcp", None):
+                    pass
+            assert "needs a token" in refusal(no_token.value)
+        finally:
+            await hub.stop_serving()
+    asyncio.run(scenario())
+
+
+# ------------------------------------------------------------------ with the proposed seam
+
+@pytest.fixture
+def seam(monkeypatch):
+    signin_seam.apply(monkeypatch)
+
+
+def test_the_connector_handshake_ends_in_an_ordinary_door_token(tmp_path, seam):
+    async def scenario():
+        hub, base, alice = await served(tmp_path)
+        try:
+            hub.plugins.install(PLUGIN, {"user": alice["guid"], "token": None})
+            async with httpx2.AsyncClient(base_url=base) as http:
+                # 1. The connector tries the door with no token and is turned away.
+                assert (await http.post("/mcp", json=INIT)).status_code == 401
+                # 2. Discovery: the door's metadata names this hub as who signs in for it.
+                prm = await http.get("/.well-known/oauth-protected-resource/mcp")
+                assert prm.status_code == 200 and prm.headers["Cache-Control"] == "no-store"
+                assert prm.json()["resource"] == base + "/mcp" and prm.json()["authorization_servers"] == [base]
+                assert (await http.get("/.well-known/oauth-protected-resource")).json() == prm.json()
+                asm = (await http.get("/.well-known/oauth-authorization-server")).json()
+                assert asm["issuer"] == base and asm["code_challenge_methods_supported"] == ["S256"]
+                assert (asm["authorization_endpoint"], asm["token_endpoint"], asm["registration_endpoint"]) == (
+                    base + "/authorize", base + "/token", base + "/register")
+                # 3. Registration: any client, nothing kept.
+                reg = await http.post("/register", json={"redirect_uris": [CALLBACK], "client_name": "Claude"})
+                assert reg.status_code == 201
+                client_id = reg.json()["client_id"]
+                assert (await http.post("/register", json={"redirect_uris": ["http://evil.example/cb"]})).json()[
+                    "error"] == "invalid_redirect_uri"
+                # 4. Authorize: the sign-in page, a wrong password, then the right one.
+                verifier, challenge = pkce()
+                q = {"response_type": "code", "client_id": client_id, "redirect_uri": CALLBACK, "state": "s-1",
+                     "code_challenge": challenge, "code_challenge_method": "S256", "scope": "rook",
+                     "resource": base + "/mcp"}
+                page = await http.get("/authorize", params=q)
+                assert page.status_code == 200 and page.headers["Content-Type"].startswith("text/html")
+                assert "claude.example" in page.text and 'name="password"' in page.text
+                assert f'name="state" value="s-1"' in page.text
+                wrong = await http.post("/authorize", data={**q, "user": "Alice", "password": "not it"})
+                assert wrong.status_code == 200 and "No user has that name and password." in wrong.text
+                signed = await http.post("/authorize", data={**q, "user": "alice", "password": "a made-up password"})
+                assert signed.status_code == 302
+                back = urlsplit(signed.headers["Location"])
+                assert f"{back.scheme}://{back.netloc}{back.path}" == CALLBACK
+                code, state = parse_qs(back.query)["code"][0], parse_qs(back.query)["state"][0]
+                assert state == "s-1"
+                # 5. Token: the code and the PKCE verifier, with the client id in HTTP Basic.
+                basic = "Basic " + base64.b64encode(f"{client_id}:".encode()).decode()
+                got = await http.post("/token", headers={"Authorization": basic}, data={
+                    "grant_type": "authorization_code", "code": code, "redirect_uri": CALLBACK,
+                    "code_verifier": verifier})
+                assert got.status_code == 200 and got.headers["Cache-Control"] == "no-store"
+                issued = got.json()
+                token = issued["access_token"]
+                assert issued["token_type"] == "Bearer" and issued["refresh_token"] == token
+                again = await http.post("/token", data={"grant_type": "authorization_code", "code": code,
+                                                        "redirect_uri": CALLBACK, "code_verifier": verifier})
+                assert again.json()["error"] == "invalid_grant"                     # a code is good once
+            # 6. What it hands out is an ordinary agent token of Alice's: the door takes it.
+            record = hub.auth.verify(token)
+            assert record["purpose"] == "agent" and record["owner"] == alice["guid"]
+            async with mcp_client(base + "/mcp", token) as session:
+                failed, workers = await tool(session, "workers")
+                assert not failed and "workers" in workers
+                failed, journal = await tool(session, "journal", cap="token.create")
+            minted = journal["entries"][0]
+            assert not failed and "claude.ai connector signed in" in minted["why"]
+            assert minted["user"] == alice["moniker"] and minted["token"] is None   # Alice herself, signing in
+            # 7. A refresh hands the same token back while it is good; revoked, it is refused everywhere.
+            async with httpx2.AsyncClient(base_url=base) as http:
+                fresh = await http.post("/token", data={"grant_type": "refresh_token", "refresh_token": token})
+                assert fresh.json()["access_token"] == token
+                assert (await http.post("/token", data={"grant_type": "refresh_token",
+                                                        "refresh_token": "not.a.token"})).json()["error"] == "invalid_grant"
+                hub.auth.revoke_token(record["guid"], user=alice["guid"])
+                assert (await http.post("/token", data={"grant_type": "refresh_token",
+                                                        "refresh_token": token})).json()["error"] == "invalid_grant"
+                assert (await http.post("/mcp", json=INIT, headers={"Authorization": f"Bearer {token}"})).status_code == 401
+        finally:
+            await hub.stop_serving()
+    asyncio.run(scenario())
+
+
+def test_the_handshake_refuses_what_live_refuses(tmp_path, seam):
+    async def scenario():
+        hub, base, alice = await served(tmp_path)
+        try:
+            hub.plugins.install(PLUGIN, {"user": alice["guid"], "token": None})
+            verifier, challenge = pkce()
+            q = {"response_type": "code", "client_id": "c", "redirect_uri": CALLBACK, "code_challenge": challenge}
+            async with httpx2.AsyncClient(base_url=base) as http:
+                async def authorize(**changes):
+                    return await http.post("/authorize", data={**q, **changes, "user": "Alice",
+                                                               "password": "a made-up password"})
+                assert (await authorize(redirect_uri="http://claude.example/cb")).json()["error"] == "invalid_request"
+                assert (await authorize(response_type="token")).json()["error"] == "unsupported_response_type"
+                assert (await authorize(code_challenge="")).json()["error"] == "invalid_request"
+                assert (await authorize(code_challenge_method="plain")).json()["error"] == "invalid_request"
+
+                async def code():
+                    return parse_qs(urlsplit((await authorize()).headers["Location"]).query)["code"][0]
+
+                async def token(**form):
+                    return (await http.post("/token", data={"grant_type": "authorization_code", **form})).json()
+                assert (await token(code=await code(), code_verifier="wrong"))["error"] == "invalid_grant"
+                assert (await token(code=await code(), code_verifier=verifier,
+                                    redirect_uri="https://other.example/cb"))["error"] == "invalid_grant"
+                assert (await token(code=await code(), code_verifier=verifier, client_id="d"))["error"] == "invalid_grant"
+                assert (await token(code=await code(), code_verifier=verifier))["token_type"] == "Bearer"
+                assert (await http.post("/token", data={"grant_type": "password"})).json()["error"] == \
+                    "unsupported_grant_type"
+                # A session token is not a connector's token, even though it is Alice's.
+                session = hub.auth.mint("session", user=alice["guid"])
+                assert (await http.post("/token", data={"grant_type": "refresh_token",
+                                                        "refresh_token": session})).json()["error"] == "invalid_grant"
+                # The addresses are the one the request came in on, as a proxy names it.
+                behind = await http.get("/.well-known/oauth-protected-resource/mcp",
+                                        headers={"Host": "rook.example", "X-Forwarded-Proto": "https"})
+                assert behind.json() == {"resource": "https://rook.example/mcp",
+                                         "authorization_servers": ["https://rook.example"],
+                                         "bearer_methods_supported": ["header"], "scopes_supported": ["rook"]}
+                assert (await http.get("/token")).status_code == 405
+        finally:
+            await hub.stop_serving()
+    asyncio.run(scenario())
+
+
+def test_a_stock_mcp_client_signs_in_by_itself(tmp_path, seam):
+    """The MCP Python SDK's own OAuth client finds the sign-in from the door's 401, registers, signs in
+    (a person typing at the page, played by the browser below) and talks to the door, as any client
+    following the MCP spec does."""
+    class Memory:
+        tokens = client = None
+
+        async def get_tokens(self):
+            return self.tokens
+
+        async def set_tokens(self, tokens):
+            self.tokens = tokens
+
+        async def get_client_info(self):
+            return self.client
+
+        async def set_client_info(self, client):
+            self.client = client
+
+    async def scenario():
+        hub, base, alice = await served(tmp_path)
+        try:
+            hub.plugins.install(PLUGIN, {"user": alice["guid"], "token": None})
+            back = {}
+
+            async def browser(url):              # the person: opens the page, types their name and password
+                async with httpx2.AsyncClient() as http:
+                    page = await http.get(url)
+                    assert 'name="password"' in page.text
+                    fields = dict(parse_qs(urlsplit(url).query, keep_blank_values=True))
+                    signed = await http.post(base + "/authorize", data={
+                        **{k: v[0] for k, v in fields.items()}, "user": "Alice", "password": "a made-up password"})
+                    assert signed.status_code == 302, signed.text
+                    back.update({k: v[0] for k, v in parse_qs(urlsplit(signed.headers["Location"]).query).items()})
+
+            async def callback():
+                return AuthorizationCodeResult(code=back["code"], state=back.get("state"))
+
+            store = Memory()
+            auth = OAuthClientProvider(base + "/mcp", OAuthClientMetadata(
+                redirect_uris=["http://127.0.0.1:9/callback"], client_name="stock client",
+                grant_types=["authorization_code", "refresh_token"], response_types=["code"]),
+                store, redirect_handler=browser, callback_handler=callback)
+            async with httpx2.AsyncClient(auth=auth) as http:
+                async with streamable_http_client(base + "/mcp", http_client=http) as (read, write):
+                    async with ClientSession(read, write) as session:
+                        await session.initialize()
+                        failed, workers = await tool(session, "workers")
+                        assert not failed and "knocking" in workers
+            record = hub.auth.verify(store.tokens.access_token)
+            assert record["purpose"] == "agent" and record["owner"] == alice["guid"]
+            assert store.client.client_id.startswith("rook-")
+        finally:
+            await hub.stop_serving()
+    asyncio.run(scenario())
+
+
+BROKEN = '''
+def setup(plugin):
+    @plugin.http("/.well-known/oauth-authorization-server")
+    async def answer(call, request):
+        raise RuntimeError("this sign-in plugin is broken")
+
+    @plugin.http("/mcp")                      # a core path: core's route answers first, always
+    async def door(call, request):
+        return 200, {"taken": True}, {}
+'''
+
+
+def test_a_broken_signin_plugin_costs_only_its_own_paths(tmp_path, seam):
+    async def scenario():
+        hub, base, alice = await served(tmp_path)
+        try:
+            folder = tmp_path / "broken-signin"
+            folder.mkdir()
+            (folder / "plugin.json").write_text(json.dumps({"name": "broken-signin", "version": "1",
+                                                            "hub": {"module": "hub.py"}}))
+            (folder / "hub.py").write_text(BROKEN)
+            hub.plugins.install(folder, {"user": alice["guid"], "token": None})
+            async with httpx2.AsyncClient(base_url=base) as http:
+                assert (await http.get("/.well-known/oauth-authorization-server")).status_code == 500
+                assert (await http.post("/mcp", json=INIT)).status_code == 401      # the door, not the plugin
+            agent = hub.auth.mint("agent", user=alice["guid"])
+            async with mcp_client(base + "/mcp", agent) as session:
+                assert not (await tool(session, "workers"))[0]
+            # A second plugin may not take a path the first answers (PL1); nothing of it is kept.
+            with pytest.raises(HubError) as taken:
+                hub.plugins.install(PLUGIN, {"user": alice["guid"], "token": None})
+            assert taken.value.message["code"] == "path_taken" and "signin" not in installed(hub)
+        finally:
+            await hub.stop_serving()
+    asyncio.run(scenario())

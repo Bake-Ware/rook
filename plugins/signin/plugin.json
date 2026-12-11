@@ -1,0 +1,6 @@
+{
+  "name": "signin",
+  "version": "0.1.0",
+  "description": "Sign-in for claude.ai connectors: OAuth in front of the MCP door, handing out ordinary agent tokens.",
+  "hub": {"module": "hub.py"}
+}
