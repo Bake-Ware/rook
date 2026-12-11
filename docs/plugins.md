@@ -28,8 +28,15 @@ A JSON object (JSON, because the standard library reads it).
 | `site` | object | no | What it adds to the site: pages, settings sections, Vue components. See below. |
 | `worker_config` | object | no | The settings its worker part reads from its section of a worker's config (`WORKER.config`), each name with a line saying what it is: `{"model": "the model when the agent names none (opus)"}`, or `{"line": "...", "secret": true}` for one best kept in the vault. A worker's card on the Workers page offers them by name (brief AP9, part 3). `plugin.list` gives them as `worker_config`. Install never refuses a plugin for it: an entry that is not one of those two forms is offered as nothing, and so is a `worker_config` that is not an object. |
 | `skill` | string | no | A file in the folder that teaches an agent how to set up and use the plugin (PL5). |
+| `persistent_jobs` | list | no | The persistent jobs the plugin needs: work that runs for as long as the hub runs (a bot's connection, say). Each is `{"title", "description", "cap", "args"}`, `cap` one of the plugin's own hub caps, one that holds on and returns only when its work ends. Installing the plugin makes each as a job of the system owner with trigger `persistent`, unless the system owner has a job calling that cap; installing it again ends their running calls, so the new code's start in their place. They are jobs like any other: on the Jobs page and in `job.list` (with the plugin, and whether the call is running and since when), their runs in the journal, paused, un-paused and deleted as any job is. This is the only way a plugin runs something for as long as the hub runs (Bake, 10 Dec). See "Persistent jobs" below. |
 
 The hub refuses a manifest that is missing, is not JSON, or breaks any rule above, and the error says what to fix. Fields it does not know are kept and ignored.
+
+### Persistent jobs
+
+A job whose trigger is `persistent` (`match: {"event": "persistent"}`) has its one call kept running. The hub starts it when it starts serving, when the job is made or un-paused, and again whenever the call ends, ok or failed: at the next tick of the bus (a second) after a run that went well, and after a failed one, after the pause the worker link waits between its own tries (0.5 s, doubling while runs fail in a row, to 30 s; a run that lasted 30 s starts the doubling again), for ever. Each run has its run ID, is journaled as the job's, and ends in `job.success` or `job.fail`, so a failing one costs one run a pause. Pausing or deleting the job ends its running call (`call_stopped`, naming who), and `job.cancel` on its run ends the call, which then starts again: a restart. `job.update` changes the next run, not the running one. An event named `persistent` matches no job. Nothing waits on a persistent job: the hub starts, links workers and serves calls whether one runs, fails or never returns.
+
+A cap meant for one holds its work (a connection) and returns only when the work ends. When the call is stopped its handler is cancelled (`asyncio.CancelledError`), and should let that through.
 
 ### `hub`: what runs at the hub (built)
 
