@@ -2,7 +2,7 @@
 
 Brief O1, cutover gap 1 (docs/cutover-gaps.md). Bake, 11 Dec: "it has to be a plugin because HOW signin works should be configurable", and if the plugin cannot do its job without a seam in core, write down the smallest seam and stop. This is that note.
 
-**Status (11 Dec 10:49 CT): Bake chose this seam ("1"), exactly as written below and nothing wider. It is applied in PR 503. The plugin stays outside `defaults/` and is installed by hand on hubs that serve claude.ai. Plugin removal is wanted in Core after cutover, not in this round.** The sections below are the note as Bake read it; "today" in them means before the seam.
+**Status (11 Dec 10:49 and 10:59 CT): Bake chose this seam ("1"), exactly as written below and nothing wider. It is applied in PR 503. The plugin ships as a default, `hub/rook_hub/defaults/signin/` (Bake, 10:59 CT: Claude app access depends on it), replaceable by another sign-in plugin. A broken one does not stop hub start, and the door and tokens then work as before. Plugin removal is wanted in Core after cutover, not in this round.** The sections below are the note as Bake read it; "today" in them means before the seam, and `plugins/signin/` is now `hub/rook_hub/defaults/signin/`.
 
 ## What a connector needs
 

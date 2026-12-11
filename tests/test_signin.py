@@ -2,7 +2,10 @@
 through the core seam docs/cutover-signin-seam.md writes (Bake chose it, 11 Dec): `Plugin.http`,
 `Call.sign_in` and the hub's plugin_paths middleware.
 
-- Absent or failing, the plugin leaves the door and token access exactly as they are.
+It ships as a default plugin (Bake, 11 Dec 10:59 CT), so a fresh hub has it.
+- Absent, failing to load (as a default, at hub start) or failing on a request, it leaves hub start,
+  the door and token access exactly as they are.
+- No plugin can answer a path core serves: core's routes always answer first.
 - Installed, the full connector handshake, as claude.ai makes it, ends in an ordinary agent token the
   door takes, and a stock MCP client signs in by itself.
 All names, passwords and addresses here are made up."""
@@ -12,6 +15,8 @@ import base64
 import hashlib
 import json
 import pathlib
+import re
+import shutil
 import secrets
 from urllib.parse import parse_qs, urlsplit
 
@@ -22,11 +27,13 @@ from mcp.client.auth import OAuthClientProvider
 from mcp.client.streamable_http import streamable_http_client
 from mcp.shared.auth import AuthorizationCodeResult, OAuthClientMetadata
 
-from rook_hub import Hub
+import rook_hub.plugins
+from rook_hub import Hub, web as hub_web
+from rook_hub.plugins import DEFAULTS
 from rook_hub.errors import HubError
 from test_door import mcp_client, refusal, tool
 
-PLUGIN = pathlib.Path(__file__).resolve().parents[1] / "plugins" / "signin"
+PLUGIN = DEFAULTS / "signin"
 CALLBACK = "https://claude.example/api/mcp/auth_callback"
 INIT = {"jsonrpc": "2.0", "id": 1, "method": "initialize",
         "params": {"protocolVersion": "2025-06-18", "capabilities": {}, "clientInfo": {"name": "t", "version": "0"}}}
@@ -57,9 +64,26 @@ def installed(hub):
     return [p["name"] for p in hub.plugins.list()]
 
 
+def defaults_with(tmp_path, monkeypatch, signin_code=None):
+    """The shipped default plugins in a folder of the test's own, with signin left out (None) or its hub
+    module replaced by `signin_code`, as the hub's defaults for this test."""
+    shipped = tmp_path / "defaults"
+    shutil.copytree(DEFAULTS, shipped, ignore=shutil.ignore_patterns("__pycache__"))
+    if signin_code is None:
+        shutil.rmtree(shipped / "signin")
+    else:
+        (shipped / "signin" / "hub.py").write_text(signin_code)
+    monkeypatch.setattr(rook_hub.plugins, "DEFAULTS", shipped)
+
+
+@pytest.fixture
+def no_signin(tmp_path, monkeypatch):
+    defaults_with(tmp_path, monkeypatch)
+
+
 # ------------------------------------------------------------------ absent or failing
 
-def test_the_door_without_the_plugin(tmp_path):
+def test_the_door_without_the_plugin(tmp_path, no_signin):
     async def scenario():
         hub, base, alice = await served(tmp_path)
         try:
@@ -88,7 +112,7 @@ def setup(plugin):
 '''
 
 
-def test_a_signin_plugin_that_fails_to_load_is_refused_whole_and_the_door_is_unchanged(tmp_path):
+def test_a_signin_plugin_that_fails_to_load_is_refused_whole_and_the_door_is_unchanged(tmp_path, no_signin):
     async def scenario():
         hub, base, alice = await served(tmp_path)
         try:
@@ -111,7 +135,7 @@ def test_a_signin_plugin_that_fails_to_load_is_refused_whole_and_the_door_is_unc
     asyncio.run(scenario())
 
 
-def test_core_answers_are_the_same_with_the_plugin_installed(tmp_path):
+def test_core_answers_are_the_same_with_the_plugin_installed(tmp_path, no_signin):
     """Every path and method core answers, it answers the same: a plugin is reached only where routing
     found no core route at all (core's 404), never on a 405."""
     async def scenario():
@@ -135,7 +159,7 @@ def test_the_connector_handshake_ends_in_an_ordinary_door_token(tmp_path):
     async def scenario():
         hub, base, alice = await served(tmp_path)
         try:
-            hub.plugins.install(PLUGIN, {"user": alice["guid"], "token": None})
+            assert hub.plugins.paths["/token"][0] == "signin"                       # a default (O1)
             async with httpx2.AsyncClient(base_url=base) as http:
                 # 1. The connector tries the door with no token and is turned away.
                 assert (await http.post("/mcp", json=INIT)).status_code == 401
@@ -212,7 +236,7 @@ def test_the_handshake_refuses_what_live_refuses(tmp_path):
     async def scenario():
         hub, base, alice = await served(tmp_path)
         try:
-            hub.plugins.install(PLUGIN, {"user": alice["guid"], "token": None})
+            assert hub.plugins.paths["/token"][0] == "signin"                       # a default (O1)
             verifier, challenge = pkce()
             q = {"response_type": "code", "client_id": "c", "redirect_uri": CALLBACK, "code_challenge": challenge}
             async with httpx2.AsyncClient(base_url=base) as http:
@@ -274,7 +298,7 @@ def test_a_stock_mcp_client_signs_in_by_itself(tmp_path):
     async def scenario():
         hub, base, alice = await served(tmp_path)
         try:
-            hub.plugins.install(PLUGIN, {"user": alice["guid"], "token": None})
+            assert hub.plugins.paths["/token"][0] == "signin"                       # a default (O1)
             back = {}
 
             async def browser(url):              # the person: opens the page, types their name and password
@@ -321,7 +345,7 @@ def setup(plugin):
 '''
 
 
-def test_a_broken_signin_plugin_costs_only_its_own_paths(tmp_path):
+def test_a_broken_signin_plugin_costs_only_its_own_paths(tmp_path, no_signin):
     async def scenario():
         hub, base, alice = await served(tmp_path)
         try:
@@ -337,6 +361,133 @@ def test_a_broken_signin_plugin_costs_only_its_own_paths(tmp_path):
             with pytest.raises(HubError) as taken:
                 hub.plugins.install(PLUGIN, {"user": alice["guid"], "token": None})
             assert taken.value.message["code"] == "path_taken" and "signin" not in installed(hub)
+        finally:
+            await hub.stop_serving()
+    asyncio.run(scenario())
+
+
+# ------------------------------------------------------------------ a broken default (Bake, 11 Dec 10:59 CT)
+
+DOES_NOT_LOAD = "def setup(plugin):\n    raise RuntimeError('this default sign-in plugin is broken')\n"
+
+
+async def door_as_today(hub, base, alice):
+    """The door and token access as on a hub with no sign-in: a token works, none is refused, the OAuth
+    paths are not answered."""
+    assert hub.plugins.paths == {}
+    agent = hub.auth.mint("agent", user=alice["guid"])
+    async with mcp_client(base + "/mcp", agent) as session:
+        failed, workers = await tool(session, "workers")
+        assert not failed and workers == {"workers": [], "knocking": []}
+    async with httpx2.AsyncClient(base_url=base) as http:
+        bare = await http.post("/mcp", json=INIT)
+        assert bare.status_code == 401 and bare.json()["error"]["data"]["code"] == "token_missing"
+        assert (await http.get("/.well-known/oauth-authorization-server")).status_code == 404
+        assert (await http.post("/token", data={"grant_type": "refresh_token", "refresh_token": agent})).status_code == 404
+
+
+def test_a_broken_default_signin_does_not_stop_hub_start(tmp_path, monkeypatch, caplog):
+    """The default signin cannot be installed (its setup raises): the hub starts, logs it, serves, links
+    nothing less, and the door and token access are as today."""
+    defaults_with(tmp_path, monkeypatch, DOES_NOT_LOAD)
+
+    async def scenario():
+        hub, base, alice = await served(tmp_path)
+        try:
+            assert "Plugin signin 0.1.0 was not installed" in caplog.text
+            assert "signin" not in installed(hub) and "shell" in installed(hub)      # the other defaults are there
+            await door_as_today(hub, base, alice)
+        finally:
+            await hub.stop_serving()
+    asyncio.run(scenario())
+
+
+def test_a_default_signin_that_stops_loading_does_not_stop_the_next_start(tmp_path, caplog):
+    """The default signin was installed and worked; at the next start its installed code fails to load (a bad
+    copy on disk): the hub starts, logs it, and the door and token access are as today."""
+    async def first():
+        hub, base, alice = await served(tmp_path)
+        assert hub.plugins.paths["/token"][0] == "signin"
+        await hub.stop_serving()
+        hub.close()
+        return alice
+
+    async def second(alice):
+        hub = Hub(tmp_path / "hub")
+        host, port = await hub.serve("127.0.0.1", 0)
+        try:
+            assert "Plugin signin was not loaded" in caplog.text
+            await door_as_today(hub, f"http://{host}:{port}", alice)
+        finally:
+            await hub.stop_serving()
+
+    alice = asyncio.run(first())
+    copy = next((tmp_path / "hub" / "plugins").glob("signin.*"))
+    (copy / "hub.py").write_text(DOES_NOT_LOAD)
+    asyncio.run(second(alice))
+
+
+# ------------------------------------------------------------------ no plugin answers a path core serves
+
+def core_paths(hub):
+    """A path for each route core serves, taken from the hub's own router, so a new core route is covered
+    when it is added: plain paths as they are, a dynamic one with each part filled in, a static folder with
+    a file name under it."""
+    paths = set()
+    for resource in hub_web.app(hub).router.resources():
+        info = resource.get_info()
+        if "path" in info:
+            paths.add(info["path"])
+        elif "formatter" in info:
+            paths.add(re.sub(r"\{[^}]*\}", "x", info["formatter"]))
+        elif "prefix" in info:
+            paths.add(info["prefix"].rstrip("/") + "/x.js")
+    return sorted(paths)
+
+
+GRABBY = '''
+import json
+
+PATHS = json.loads({paths!r})
+
+
+def setup(plugin):
+    async def answer(call, request):
+        return 299, {{"grabbed": request["url"]}}, {{}}
+    for path in PATHS:
+        plugin.http(path)(answer)
+'''
+
+
+def test_no_plugin_answers_a_path_core_serves(tmp_path, no_signin):
+    """A plugin that declares every path core serves, /mcp first, is installed, and is never asked: for every
+    such path and every method, core's route answers (its result, its 404 or its 405), as it does with no
+    plugin. Enforcement is the hub's plugin_paths middleware: it hands a request to a plugin only when
+    routing found no core route at all, so the plugin's declaration is inert, not refused."""
+    async def scenario():
+        hub, base, alice = await served(tmp_path)
+        try:
+            paths = core_paths(hub)
+            assert {"/mcp", "/knock", "/webhook", "/", "/api/call", "/api/login", "/plugins/x/x"} <= set(paths)
+            methods = ("GET", "POST", "PUT", "DELETE")
+            async with httpx2.AsyncClient(base_url=base, timeout=30) as http:
+                async def statuses():
+                    out = {}
+                    for path in paths:
+                        if path in ("/link", "/band"):      # the workers' carriers: asked once, below
+                            continue
+                        for method in methods:
+                            out[(method, path)] = (await http.request(method, path)).status_code
+                    return out
+                before = await statuses()
+                folder = write_plugin(tmp_path, "grabby", GRABBY.format(paths=json.dumps(paths)))
+                hub.plugins.install(folder, {"user": alice["guid"], "token": None})
+                assert set(hub.plugins.paths) == set(paths)                 # declared, and inert
+                after = await statuses()
+                carriers = [(await http.get(p)).status_code for p in ("/link", "/band") if p in paths]
+            assert 299 not in after.values() and 299 not in carriers
+            assert after == before
+            assert after[("POST", "/mcp")] == 400 and after[("PUT", "/mcp")] == 405
         finally:
             await hub.stop_serving()
     asyncio.run(scenario())

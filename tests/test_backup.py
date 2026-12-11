@@ -249,7 +249,7 @@ async def scenario(tmp_path):
             assert await call("hub", "keep.get", "read it back", record=kept) == {"title": "Launch checklist",
                                                                                    "text": TEXT}
             listed = (await call("hub", "plugin.list", "see the plugins"))["plugins"]
-            assert [p["name"] for p in listed] == ["access-android", "agents", "agents-claude-code", "app-android", "appliance", "battery", "calendar", "call", "clipboard-android", "clock", "contact", "discord", "file", "firmware", "hid-android", "hid-desktop", "huddle", "knowledge", "location", "media-android", "net", "notification-android", "notification-desktop", "notify", "phone", "screen-android", "screen-desktop", "shell", "sms", "sound-android", "speech", "tasks", "telegram", "tv", "tv-roku", "ui-android", "whiteboard", "worker", "keep"] and "keep.put" in listed[38]["caps"]   # PL7
+            assert [p["name"] for p in listed] == ["access-android", "agents", "agents-claude-code", "app-android", "appliance", "battery", "calendar", "call", "clipboard-android", "clock", "contact", "discord", "file", "firmware", "hid-android", "hid-desktop", "huddle", "knowledge", "location", "media-android", "net", "notification-android", "notification-desktop", "notify", "phone", "screen-android", "screen-desktop", "shell", "signin", "sms", "sound-android", "speech", "tasks", "telegram", "tv", "tv-roku", "ui-android", "whiteboard", "worker", "keep"] and "keep.put" in listed[39]["caps"]   # PL7
             # The journal and the recorded stream read back.
             failed, found = await tool(door, "journal", text="launch checklist")
             assert any(e["why"] == WHY for e in found["entries"])

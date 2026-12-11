@@ -30,8 +30,8 @@ is still a good agent token and hands it back.
 
 It reaches the hub through the core seam Bake chose on 11 Dec (docs/cutover-signin-seam.md): `plugin.http`
 (a plugin answers HTTP paths for which no core route exists) and `call.sign_in` (a name and password
-checked as the site's login checks them). It is not a default plugin: install it by hand, with
-plugin.install and this folder, on a hub that serves claude.ai.
+checked as the site's login checks them). It ships as a default plugin (Bake, 11 Dec 10:59 CT: Claude app
+access depends on it), so a fresh hub has it; another sign-in plugin of the same name replaces it.
 """
 
 import base64
