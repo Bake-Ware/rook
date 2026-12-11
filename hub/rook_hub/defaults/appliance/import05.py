@@ -167,7 +167,7 @@ def run(call, live, dry_run, ids):
             continue
         by = str(rec.get("added_by") or "").removeprefix("person:")
         try:
-            owner = call.as_caller(call.person(by)["guid"]) if by else call
+            owner = call.as_caller(call.person(ids.get(f"person:{by}") or by)["guid"]) if by else call
         except HubError:
             owner = call
             out["notes"].append(f"appliance {name}: its live owner {by} is not on this hub; the hub's system owner "

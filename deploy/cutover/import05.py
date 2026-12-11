@@ -131,15 +131,16 @@ def at(hub, when):
 
 
 def person_name(who):
-    """"person:bake" or "bake" -> "bake"; None for anything else."""
+    """"person:Bake" or "Bake" -> "bake" (casefolded, as users() keys them); None for anything else."""
     if not isinstance(who, str) or not who:
         return None
-    return who.removeprefix("person:") if ":" not in who.removeprefix("person:") else None
+    return who.removeprefix("person:").casefold() if ":" not in who.removeprefix("person:") else None
 
 
 def users(hub):
-    """name -> GUID of every user that is a person."""
-    return {u["name"]: u["guid"] for u in hub.auth.list_users()}
+    """casefolded name -> GUID of every user that is a person: a live name finds its user here whatever
+    its case (live `bake`, this hub `Bake`), as the people step matches them."""
+    return {u["name"].casefold(): u["guid"] for u in hub.auth.list_users()}
 
 
 def first_person(hub):
@@ -172,8 +173,7 @@ def count(live, new=0, skipped=0):
 
 def step_people(live, hub, apply, out, ids):
     report, notes = count(0), []
-    have = users(hub)
-    keyed = {name.casefold(): guid for name, guid in have.items()}
+    keyed = users(hub)
     for name, spec in sorted((live.config.get("users") or {}).items()):
         report["live"] += 1
         guid = keyed.get(name.casefold())

@@ -147,8 +147,8 @@ def test_a_plugin_a_person_installed_in_a_defaults_place_is_kept(tmp_path):
     hub.plugins.install(replacement, {"user": hub.auth.create_user("Alice", "a password")["guid"], "token": None})
     hub.close()
     again = Hub(tmp_path / "hub")
-    assert {p["name"]: p["version"] for p in again.plugins.list()} == {"access-android": "0.1.0", "agents": "0.7.0", "agents-claude-code": "0.5.0",
-                                                                     "app-android": "0.2.1", "appliance": "0.1.1", "attention": "0.1.0", "battery": "0.3.0",
+    assert {p["name"]: p["version"] for p in again.plugins.list()} == {"access-android": "0.1.0", "agents": "0.7.1", "agents-claude-code": "0.5.0",
+                                                                     "app-android": "0.2.1", "appliance": "0.1.2", "attention": "0.1.0", "battery": "0.3.0",
                                                                      "calendar": "0.1.1", "call": "0.1.1",
                                                                      "clipboard-android": "0.1.0", "clock": "0.1.0",
                                                                      "contact": "0.1.1", "discord": "0.1.0", "file": "0.2.1", "firmware": "0.1.0",
@@ -550,7 +550,8 @@ RECORDED = {
                "0.6.3": "fd7bf7036abda5d8a16f8e93a1734d06e272348f6bc857d09a6298bcc4d75919",    # dockHooks.reply, for the mic's spoken replies (V1)
                "0.6.4": "f2879b66a10982867f5e851916e8d2e5ea181e0db73f0f904ad0ad96999ddd9d",   # import05.py: 0.5's agents at cutover; history sessions left alone (I1)
                "0.6.5": "5b7bbb4461397ebe3fc0965a3011c0c66aaf0c783deed84a9cc6051f3854ce57",   # agent.skill reads a knowledge page of kind skill (cutover P2)
-               "0.7.0": "0cb90b75c86d454e9315a6862fa0acd401c718f8fb3288ff3c671b0a1b276a05"},   # the turn as it happens: progress, working, agent.chat.tail; deltas go once the reply lands (S3)
+               "0.7.0": "0cb90b75c86d454e9315a6862fa0acd401c718f8fb3288ff3c671b0a1b276a05",   # the turn as it happens: progress, working, agent.chat.tail; deltas go once the reply lands (S3)
+               "0.7.1": "c9a0d3cc7e3ab64cad9bbfb7efc37f9b28eafb54a957d4a6862d68d0d0ee6380"},   # import05.py finds a live person whatever the case of the name (fix/import-person-case)
     "agents-claude-code": {"0.1.0": "79653aecb79c275eb65a7f1d5d88081c22f33e3f31767d3ef963aa47c26b8eeb",
                            "0.2.0": "8ba8ef43fb7160bc68a51939eb74dd0d074349f965c6e1f52ce15caa88e784e9",   # fork, schema, precompact
                            "0.2.1": "7d348fd4df50731a87406c363072e095badb72d58b24266f9f7fa3a7e2ef0b3a",   # the hook names itself (User-Agent)
@@ -563,7 +564,8 @@ RECORDED = {
                     "0.2.0": "0a908a78c34f3fcf29e22e7af0b664e1482dd88ca3b53dbe6d22fdc4d1e2b0c0",   # screen: true reads the screen (AP5)
                     "0.2.1": "07e43ed16a9d61ec5370afa8ed7487b7536219f5bfb18fc43f35ab7e66823cfc"},   # every app, and why one cannot open, before the first unlock (AP8)
     "appliance": {"0.1.0": "5efebf1cd08211d5009998a46d2437a607e5ec96c31303dcabfa344500811fe1",   # the appliance registry: add, list, remove, discover (T1)
-                  "0.1.1": "d021515c656a54da765b85b4c7756df44e274f1095f1f4f8fd104e2daa4f2fbd"},  # import05.py: the live hub's TVs at cutover (G4)
+                  "0.1.1": "d021515c656a54da765b85b4c7756df44e274f1095f1f4f8fd104e2daa4f2fbd",  # import05.py: the live hub's TVs at cutover (G4)
+                  "0.1.2": "d31b7d55b85928dd43e37e7b7dfa097cf470dd862f223b34ddd55aca34a77873"},  # import05.py finds a TV's owner whatever the case of the name (fix/import-person-case)
     "attention": {"0.1.0": "0b7ce70da25384634f396e454787a13631dcebb86cdec05208b000dd8c7ca101"},   # what wants the person's attention, from the live band (cutover G2)
     "battery": {"0.1.0": "eb0cab1ebe8c526ac06b274905516c07cff649a18cf65c61f7708e31641cdd5a",
                 "0.2.0": "51134f64c5cc2d0ec08126c0ca81b967deb2010763506f930c791f8c5e0f8a53",   # the phone's battery (AP2)
@@ -770,7 +772,7 @@ async def before_brief_54(tmp_path, monkeypatch):
     host, port = await hub.serve("127.0.0.1", 0)
     alice = hub.auth.create_user("Alice", "a password")["guid"]
     assert {p["name"]: p["version"] for p in hub.plugins.list()} == {
-        "access-android": "0.1.0", "agents": "0.7.0", "agents-claude-code": "0.5.0", "app-android": "0.2.1", "appliance": "0.1.1",
+        "access-android": "0.1.0", "agents": "0.7.1", "agents-claude-code": "0.5.0", "app-android": "0.2.1", "appliance": "0.1.2",
         "attention": "0.1.0", "battery": "0.3.0", "calendar": "0.1.1", "call": "0.1.1", "clipboard-android": "0.1.0", "clock": "0.1.0", "contact": "0.1.1", "discord": "0.1.0",
         "file": "0.1.0", "firmware": "0.1.0", "hid-android": "0.1.0", "hid-desktop": "0.1.0", "huddle": "0.1.0", "knowledge": "0.1.0", "location": "0.1.0", "media-android": "0.1.0",
         "net": "0.1.0",
