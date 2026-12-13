@@ -109,8 +109,10 @@ def test_a_new_hub_has_the_default_plugins_and_a_restart_keeps_them(tmp_path):
     bridges = {p["name"]: p for p in listed if p["name"] in ("notify", "telegram", "discord")}
     signin = next(p for p in listed if p["name"] == "signin")
     remote_voice = next(p for p in listed if p["name"] == "remote-voice")
+    browser = next(p for p in listed if p["name"] == "browser")
     assert all(p["worker"] and p["caps"] == [] and not p["site"] for p in listed
-               if p not in (agents, speech, firmware, tasks, knowledge, signin, remote_voice, *tvs.values(), *workbench, *bridges.values(), attention))    # worker parts only
+               if p not in (agents, speech, firmware, tasks, knowledge, signin, remote_voice, browser, *tvs.values(), *workbench, *bridges.values(), attention))    # worker parts only
+    assert browser["worker"] and browser["caps"] == ["browser.watch.keep"] and not browser["site"]   # a standing watch (cutover B3)
     assert not attention["worker"] and not attention["site"] and "attention.list" in attention["caps"]   # the hub's (cutover G2)
     assert not signin["worker"] and signin["caps"] == [] and not signin["site"]        # signin: HTTP paths alone (O1)
     assert not remote_voice["worker"] and remote_voice["caps"] == ["remote-voice.hear"] and not remote_voice["site"]   # the hub's (cutover G6)
@@ -148,7 +150,7 @@ def test_a_plugin_a_person_installed_in_a_defaults_place_is_kept(tmp_path):
     hub.close()
     again = Hub(tmp_path / "hub")
     assert {p["name"]: p["version"] for p in again.plugins.list()} == {"access-android": "0.1.0", "agents": "0.7.1", "agents-claude-code": "0.5.0",
-                                                                     "app-android": "0.2.1", "appliance": "0.1.2", "attention": "0.1.0", "battery": "0.3.0", "browser": "0.2.0",
+                                                                     "app-android": "0.2.1", "appliance": "0.1.2", "attention": "0.1.0", "battery": "0.3.0", "browser": "0.3.0",
                                                                      "calendar": "0.1.1", "call": "0.1.1",
                                                                      "clipboard-android": "0.1.0", "clock": "0.1.0",
                                                                      "contact": "0.1.1", "discord": "0.1.0", "file": "0.2.1", "firmware": "0.1.0",
@@ -571,7 +573,8 @@ RECORDED = {
                 "0.2.0": "51134f64c5cc2d0ec08126c0ca81b967deb2010763506f930c791f8c5e0f8a53",   # the phone's battery (AP2)
                 "0.3.0": "19fb662978c74d9119a3394b9ba6e505f9ead0ab0fee0edfc06f71abb001f5c6"},  # Windows' battery (W1)
     "browser": {"0.1.0": "7d9f8557481c8cb151484d82d676351a0d94b9b6d25a7f111f3c740a84049196",   # a real Chrome on a worker, over CDP (cutover B1)
-                "0.2.0": "d404795b7d83bb056e32fbc04119639cafb2c35db077952e835558fa7a087cad"},   # passwords from the vault; Chrome saves none (cutover B2)
+                "0.2.0": "d404795b7d83bb056e32fbc04119639cafb2c35db077952e835558fa7a087cad",   # passwords from the vault; Chrome saves none (cutover B2)
+                "0.3.0": "a6b850997a5305f4561a893acdc4ee33fc9ddc69893e4017168316a18b65fcd2"},   # page events: browser.watch, and browser.watch.keep for a standing watch (cutover B3)
     "calendar": {"0.1.0": "8ed79a12329783b54e293365758b4e20bd4f652b6a5fd964d0d69b4ea27aebe5",   # AP3
                  "0.1.1": "92bf977ba8a86ca9f21d83be5d97d20e92b2b346536d1829d6efc7d3cf6154c7"},   # says so before the first unlock (AP8)
     "call": {"0.1.0": "1d9208c5d348f7d89cbcf9531912a800ee1dd5405a1094faf18cdae87e6b3e5c",   # AP3
@@ -775,7 +778,7 @@ async def before_brief_54(tmp_path, monkeypatch):
     alice = hub.auth.create_user("Alice", "a password")["guid"]
     assert {p["name"]: p["version"] for p in hub.plugins.list()} == {
         "access-android": "0.1.0", "agents": "0.7.1", "agents-claude-code": "0.5.0", "app-android": "0.2.1", "appliance": "0.1.2",
-        "attention": "0.1.0", "battery": "0.3.0", "browser": "0.2.0", "calendar": "0.1.1", "call": "0.1.1", "clipboard-android": "0.1.0", "clock": "0.1.0", "contact": "0.1.1", "discord": "0.1.0",
+        "attention": "0.1.0", "battery": "0.3.0", "browser": "0.3.0", "calendar": "0.1.1", "call": "0.1.1", "clipboard-android": "0.1.0", "clock": "0.1.0", "contact": "0.1.1", "discord": "0.1.0",
         "file": "0.1.0", "firmware": "0.1.0", "hid-android": "0.1.0", "hid-desktop": "0.1.0", "huddle": "0.1.0", "knowledge": "0.1.0", "location": "0.1.0", "media-android": "0.1.0",
         "net": "0.1.0",
         "notification-android": "0.2.0", "notification-desktop": "0.1.0", "notify": "0.1.0", "phone": "0.2.0", "remote-voice": "0.1.0", "screen-android": "0.1.0", "screen-desktop": "0.1.0", "shell": "0.2.0", "signin": "0.1.0", "sms": "0.1.2",

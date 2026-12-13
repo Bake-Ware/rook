@@ -14,7 +14,12 @@ headed run on a real Wayland desktop, Tampermonkey and Claude for Chrome from th
 Passwords (cutover brief B2): Chrome's offer to save passwords is off in every profile, new or made before
 (its Preferences, written before each start); a password typed by vault name (`secret:<name>`) reaches
 the page and nowhere else: not a reply, the stream log, the hub's files (its journal), the worker's files
-(the profile's Login Data), nor a picture of the field."""
+(the profile's Login Data), nor a picture of the field.
+
+Page events (cutover brief B3): what a watch takes for each kind; how events cut addresses. With a real
+Chrome: a watch's stream over the real link for a response, an element, a download, across a reload and
+until its tab closes, with the matched thing only when cut asked for it; a standing watch as a persistent
+job whose events wake another job, paused, un-paused, and kept going across the browser closing."""
 
 import asyncio
 import base64
@@ -24,6 +29,7 @@ import io
 import json
 import os
 import pathlib
+import re
 import shutil
 import sys
 import threading
@@ -41,7 +47,8 @@ SOURCE = (DEFAULTS / "browser" / "worker.py").read_text()
 CAPS = ["browser.click", "browser.close", "browser.eval", "browser.extension.action", "browser.extension.install",
         "browser.extension.list", "browser.extension.remove", "browser.goto", "browser.open", "browser.press",
         "browser.read", "browser.screenshot", "browser.scroll", "browser.select", "browser.sessions",
-        "browser.snapshot", "browser.tab", "browser.tabs", "browser.type", "browser.wait"]
+        "browser.snapshot", "browser.tab", "browser.tabs", "browser.type", "browser.unwatch", "browser.wait",
+        "browser.watch"]
 CHROME = next((shutil.which(n) for n in ("google-chrome-stable", "google-chrome", "chromium", "chromium-browser",
                                           "chrome") if shutil.which(n)), None)
 real_chrome = pytest.mark.skipif(CHROME is None, reason="no Chrome or Chromium on this machine")
@@ -82,7 +89,7 @@ def test_announced_where_a_chrome_is_found_each_cap_with_a_one_line_description_
     for name, cap in caps.items():
         assert cap.description and "\n" not in cap.description, name
         assert cap.schema["type"] == "object" and cap.schema["additionalProperties"] is False, name
-    assert caps["browser.open"].opens_stream and not any(c.opens_stream for n, c in caps.items() if n != "browser.open")
+    assert sorted(n for n, c in caps.items() if c.opens_stream) == ["browser.open", "browser.watch"]   # the browser, a watch
     # The worker config names one off PATH.
     monkeypatch.setenv("PATH", str(tmp_path / "nowhere"))
     assert part(tmp_path)["CAPS"] == {}
@@ -576,3 +583,230 @@ async def vault_sign_in(tmp_path, site, posts):
             assert logins.execute("SELECT count(*) FROM stats").fetchone() == (0,)    # not even the username
         finally:
             logins.close()
+
+
+# ------------------------------------------------------------------ page events (cutover brief B3)
+
+def test_a_watch_takes_what_its_kind_needs_and_nothing_else(tmp_path):
+    ns = part(tmp_path)
+    run = lambda args: asyncio.run(ns["watch"](args, None))       # noqa: E731
+    for args, said in (({"on": "page"}, "on must be one of response, websocket, element, console, error, navigate, "
+                                        "tab, dialog, download, js"),
+                       ({"on": "console", "target": "#x"}, "browser.watch takes no argument target; it takes session, "
+                                                           "on, label, cut, text, level, tab"),
+                       ({"on": "download", "tab": 1}, "takes no argument tab"),
+                       ({"on": "element"}, "the browser 'default' is not open")):
+        with pytest.raises(ValueError, match=re.escape(said)):
+            run(args)
+    found = ns["_pattern"]({"url": "*/api/export*"}, "url")
+    assert found.search("https://shop.example/api/export?id=3") and not found.search("https://shop.example/api/other")
+    assert ns["_pattern"]({"text": "new*message"}, "text").search("a new chat message") is not None
+    assert ns["_pattern"]({}, "text") is None
+    bare = ns["_bare"]
+    assert bare("https://ann:pw@shop.example:8443/a/b?token=x#frag") == "https://shop.example:8443/a/b"
+    assert bare("wss://chat.example/socket?key=zzz") == "wss://chat.example/socket"
+    assert bare("data:text/html,<p>private</p>") == "data:" and bare("about:blank") == "about:blank"
+
+
+WATCH_PAGE = """<!doctype html><title>Watch page</title><h1>Build</h1>
+<div id="status" class="build-status">passing</div><ul id="msgs"></ul>
+<button onclick="fetch('/export.json?token=made-up-token').then(r => r.text()).then(() => document.title = 'exported')">Export</button>
+<a href="/report.csv" download>Download report</a>
+<script>
+window.say = (t) => { const li = document.createElement('li'); li.className = 'msg'; li.textContent = t; msgs.append(li); };
+window.red = () => { localStorage.red = '1'; paint(); };
+function paint() { if (localStorage.red) document.getElementById('status').textContent = 'failed'; }
+paint();
+</script>"""
+BODY = "made-up-body-7731"
+
+
+@pytest.fixture
+def watch_site(tmp_path):
+    root = tmp_path / "watch-site"
+    root.mkdir()
+    (root / "index.html").write_text(WATCH_PAGE)
+    (root / "export.json").write_text(json.dumps({"rows": 42, "note": BODY}))
+    (root / "report.csv").write_text("a,b\n1,2\n")
+
+    class Quiet(http.server.SimpleHTTPRequestHandler):
+        def __init__(self, *a, **k):
+            super().__init__(*a, directory=str(root), **k)
+
+        def log_message(self, *a):
+            pass
+    server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Quiet)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    yield f"http://127.0.0.1:{server.server_address[1]}"
+    server.shutdown()
+
+
+def downloads_into(tmp_path, session):
+    """The test profile downloads into a folder of the test's own, never the person's Downloads."""
+    folder = tmp_path / "downloads"
+    folder.mkdir(exist_ok=True)
+    prefs = tmp_path / "box" / "plugins" / "browser" / "profiles" / session / "chrome" / "Default" / "Preferences"
+    prefs.parent.mkdir(parents=True, exist_ok=True)
+    prefs.write_text(json.dumps({"download": {"default_directory": str(folder), "prompt_for_download": False}}))
+    return folder
+
+
+async def events(rig, stream, until_text):
+    return [json.loads(line) for line in (await rig.output(stream, until_text, timeout=20)).splitlines()]
+
+
+@real_chrome
+def test_page_events_over_the_real_link(tmp_path, watch_site):
+    asyncio.run(asyncio.wait_for(page_events(tmp_path, watch_site), 120))
+
+
+async def page_events(tmp_path, site):
+    async with Rig(tmp_path) as rig:
+        await until(lambda: "browser.watch" in rig.announced(), timeout=20)
+        folder = downloads_into(tmp_path, "w")
+        opened = await rig.call("browser.open", session="w", headless=True, url=site + "/index.html")
+        assert opened["type"] == "stream_open", opened
+
+        assert "takes no argument target" in (await rig.refused("browser.watch", session="w", on="console",
+                                                                target="#x"))["message"]
+        assert "js fails in the page now" in (await rig.refused("browser.watch", session="w", on="js",
+                                                                js="no_such_thing.x"))["message"]
+
+        async def watch(**args):
+            reply = await rig.call("browser.watch", session="w", **args)
+            assert reply["type"] == "stream_open", reply
+            return reply["stream"]
+        plain = await watch(on="response", url="*/export.json")
+        cut = await watch(on="response", url="*/export.json", cut=100)
+        chat = await watch(on="element", target=".msg", label="chat")
+        done = await watch(on="download", cut=40)
+
+        await rig.ok("browser.click", session="w", target="text=Export")
+        await rig.ok("browser.eval", session="w", js="say('hello there')")
+        await rig.ok("browser.click", session="w", target="text=Download report")
+
+        # Small by default: what fired, where, when; no body, no query string (it held a token).
+        first, event = (await events(rig, plain, '"status": 200'))[:2]
+        assert first == {"watching": first["watching"], "on": "response", "session": "w", "tab": 0}
+        assert event == {"watch": first["watching"], "on": "response", "session": "w", "tab": 0,
+                         "url": site + "/index.html", "at": event["at"], "request": site + "/export.json",
+                         "method": "GET", "status": 200}
+        # The matched thing only when asked for: the body, cut.
+        assert BODY in (await events(rig, cut, BODY))[1]["cut"]
+        said = (await events(rig, chat, "appeared"))[1]
+        assert said["label"] == "chat" and said["state"] == "appeared" and "cut" not in said
+        got = (await events(rig, done, "completed"))[1]
+        assert got["state"] == "completed" and got["cut"] == "report.csv" and got["download"] == site + "/report.csv"
+        assert (folder / "report.csv").read_text() == "a,b\n1,2\n"
+
+        # A reload keeps the watch; what was there before is not new, a message after it is.
+        await rig.ok("browser.goto", session="w", url="reload")
+        await rig.ok("browser.eval", session="w", js="say('after the reload')")
+        lines = await events(rig, chat, "appeared\"}\n{")
+        assert [line.get("state") for line in lines[1:]] == ["appeared", "appeared"]
+
+        # browser.unwatch by label: its stream's last line says so, and it closes.
+        assert (await rig.ok("browser.unwatch", session="w", watch="chat"))["ended"] == [lines[0]["watching"]]
+        assert (await events(rig, chat, "browser.unwatch"))[-1]["ended"] == "browser.unwatch"
+        await until(lambda: closed(rig, chat), timeout=20)
+
+        # A watch on a tab ends when the tab closes; the rest end with the browser.
+        await rig.ok("browser.goto", session="w", url=site + "/index.html", new_tab=True)
+        errors = await watch(on="error")
+        await rig.ok("browser.close", session="w", tab=1)
+        lines = await events(rig, errors, "ended")
+        assert lines[-1] == {"ended": "its tab closed", "watch": lines[0]["watching"], "fired": 0}
+        await rig.ok("browser.close", session="w")
+        assert (await events(rig, plain, "ended"))[-1]["ended"] == "browser.close"
+        await until(lambda: all(closed(rig, s) for s in (plain, cut, done, errors, opened["stream"])), timeout=20)
+
+        # The body went only where it was asked for: the one stream that cut it, nowhere in the journal.
+        with rig.hub._lock:
+            journal = json.dumps([dict(r) for r in rig.hub._db.execute("SELECT * FROM journal")])
+        assert BODY not in journal and "made-up-token" not in journal
+        assert BODY not in await rig.output(plain, "ended") and "made-up-token" not in await rig.output(cut, "ended")
+
+
+@real_chrome
+def test_a_standing_watch_is_a_persistent_job_that_wakes_another(tmp_path, watch_site):
+    asyncio.run(asyncio.wait_for(standing_watch(tmp_path, watch_site), 180))
+
+
+def watch_streams(rig, label):
+    """The worker watch streams labelled `label`: (moniker, open), oldest first."""
+    with rig.hub._lock:
+        return [(r["moniker"], r["closed_at"] is None) for r in rig.hub._db.execute(
+            "SELECT * FROM streams WHERE title LIKE ? ORDER BY opened_at", (f"Watch w% '{label}' on browser%",))]
+
+
+def fired(rig, name):
+    with rig.hub._lock:
+        rows = [json.loads(r["result"]) for r in rig.hub._db.execute("SELECT result FROM journal WHERE kind = 'event'")]
+    return [e["payload"] for e in rows if e.get("event") == name]
+
+
+async def standing_watch(tmp_path, site):
+    async with Rig(tmp_path) as rig:
+        hub = rig.hub
+        await until(lambda: "browser.watch" in rig.announced(), timeout=20)
+
+        async def hub_cap(cap, **args):
+            reply = await hub.call("hub", cap, args, "a test", user=rig.alice)
+            assert reply["type"] == "result", reply
+            return reply["result"]
+        opened = await rig.call("browser.open", session="ci", headless=True, url=site + "/index.html")
+        assert opened["type"] == "stream_open", opened
+
+        # The watch, made as a persistent job; and the job its events wake.
+        keep = (await hub_cap("job.create", title="CI goes red", match={"event": "persistent"},
+                              call={"worker": "hub", "cap": "browser.watch.keep",
+                                    "args": {"worker": rig.guid, "session": "ci", "label": "ci-red", "on": "element",
+                                             "target": ".build-status", "text": "failed"}}))["job"]
+        told = (await hub_cap("job.create", title="Say when CI goes red",
+                              match={"event": "browser.watch.fired", "payload": {"label": "ci-red"}},
+                              call={"worker": "hub", "cap": "event.emit", "args": {"name": "ci.went.red"}}))["job"]
+        await until(lambda: [open_ for _, open_ in watch_streams(rig, "ci-red")] == [True], timeout=20)
+        listed = {j["moniker"]: j for j in (await hub_cap("job.list"))["jobs"]}[keep["moniker"]]
+        assert listed["plugin"] == "browser" and listed["running"]["since"]      # the Jobs page shows it, and since when
+
+        await rig.ok("browser.eval", session="ci", js="red()")
+        await until(lambda: len(fired(rig, "ci.went.red")) == 1, timeout=20)
+        event = fired(rig, "browser.watch.fired")[0]
+        assert event["label"] == "ci-red" and event["state"] == "appeared" and event["worker"] == rig.guid
+        assert "cut" not in event and event["url"] == site + "/index.html"
+
+        # Still red after a reload: nothing new. Green, then red again: once more.
+        await rig.ok("browser.goto", session="ci", url="reload")
+        await rig.ok("browser.eval", session="ci", js="localStorage.clear()")
+        await rig.ok("browser.goto", session="ci", url="reload")
+        await rig.ok("browser.eval", session="ci", js="red()")
+        await until(lambda: len(fired(rig, "ci.went.red")) == 2, timeout=20)
+        assert len(fired(rig, "browser.watch.fired")) == 2
+
+        # Pausing the job ends the watch on the worker; un-pausing makes it again.
+        await hub_cap("job.pause", job=keep["moniker"])
+        await until(lambda: [open_ for _, open_ in watch_streams(rig, "ci-red")] == [False], timeout=20)
+        assert '"ended": "browser.unwatch"' in await rig.output(watch_streams(rig, "ci-red")[0][0], "ended")
+        await hub_cap("job.unpause", job=keep["moniker"])
+        await until(lambda: [open_ for _, open_ in watch_streams(rig, "ci-red")] == [False, True], timeout=20)
+
+        # The browser closes: the run ends, and runs fail while it is not open. Opened again, the watch is back.
+        fails = lambda: [p for p in fired(rig, "job.fail") if p["job"] == keep["guid"]]      # noqa: E731
+        before = len(fails())                       # the pause's
+        await rig.ok("browser.close", session="ci")
+        await until(lambda: len(fails()) > before, timeout=20)
+        assert "not open on this worker" in fails()[-1]["result"]["message"]
+        ended = [p for p in fired(rig, "job.success") if p["job"] == keep["guid"]][-1]["result"]["result"]
+        assert ended["label"] == "ci-red" and ended["ended"] == "browser.close"
+        reopened = await rig.call("browser.open", session="ci", headless=True, url=site + "/index.html")
+        assert reopened["type"] == "stream_open", reopened
+        await until(lambda: [open_ for _, open_ in watch_streams(rig, "ci-red")][-1:] == [True], timeout=30)
+        await rig.ok("browser.eval", session="ci", js="localStorage.clear(); document.getElementById('status').textContent = 'passing'")
+        await rig.ok("browser.eval", session="ci", js="red()")
+        await until(lambda: len(fired(rig, "ci.went.red")) == 3, timeout=20)
+
+        # Deleted: the watch ends for good.
+        await hub_cap("job.delete", job=keep["moniker"])
+        await until(lambda: not any(open_ for _, open_ in watch_streams(rig, "ci-red")), timeout=20)
+        await hub_cap("job.delete", job=told["moniker"])
+        await rig.ok("browser.close", session="ci")

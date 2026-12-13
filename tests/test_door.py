@@ -142,6 +142,7 @@ async def scenario(tmp_path):
                 "appliance.add", "appliance.list", "appliance.remove",                             # the appliance plugin (T1)
                 "attention.archive", "attention.create", "attention.get", "attention.list",        # attention (cutover G2)
                 "attention.search", "attention.update",
+                "browser.watch.keep",                                                              # a standing browser watch (cutover B3)
                 "concept.archive", "concept.create", "concept.get", "concept.history", "concept.list",  # the tasks
                 "concept.pool", "concept.search", "concept.update",                               # plugin (P1)
                 "discord.link", "discord.post", "discord.run", "discord.send", "discord.status", "discord.unlink",  # the bots (P4)
