@@ -353,6 +353,14 @@ Workers get the worker parts as they get any plugin's, so a worker opted out of 
 
 `skill` names a file in the folder (PL5). The hub keeps it and `plugin.list` reports it. How it reaches an agent is not decided yet.
 
+## Plugins kept in the repository, not installed by default
+
+`plugins/` holds plugins a hub gets only by hand (`plugin.install {path: "<checkout>/plugins/<name>"}`), because they reach something a person should choose to connect.
+
+| Plugin | What it is | From |
+|---|---|---|
+| `browser-ext` | Agents act in a Chrome a person already uses, through the Rook extension installed in it (cutover brief B4; [plugins/browser-ext/README.md](../plugins/browser-ext/README.md)). The browser plugin's caps under `browser-ext.` with its arguments: `tabs`, `tab {index, id, front}`, `goto`, `snapshot`, `read`, `click`, `type`, `press`, `select`, `scroll`, `wait`, `eval`, `screenshot`, `close {tab | id}` (none: let go), and `browser-ext.setup {browser, dir, remove}` and `browser-ext.sessions`. `setup` unpacks the extension (its hub part serves it at `/browser-ext/extension.zip`, plugin.http) and writes a Chrome native messaging host that only Rook's extension id may start; the person loads the extension unpacked and presses Connect. Each call is one connection to that host on 127.0.0.1, opened by a secret in an owner-only file; nothing of Rook's runs between calls. Only sites the person allowed (always, or this tab once) are drivable, checked in the extension and again in the page; a badge and an orange Rook tab group show agents at work; Stop cuts them all off. Input is page events (chrome.scripting; no chrome.debugger, so no debugging banner); passwords typed from the vault by name and masked in every reply. Skill `browser-ext`. Announced on Linux, Windows and macOS workers (only Linux run). | new (cutover B4) |
+
 ## Not built, and open
 
 - Uninstalling, disabling or enabling a plugin, and what happens to its records and record types.

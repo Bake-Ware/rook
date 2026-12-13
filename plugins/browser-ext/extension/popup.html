@@ -1,0 +1,13 @@
+<!doctype html>
+<html><head><meta charset="utf-8"><link rel="stylesheet" href="style.css"><style>body { width: 300px; }</style></head>
+<body><main>
+  <h1>Rook <span id="state" class="state">off</span></h1>
+  <p id="why" class="why" hidden></p>
+  <button id="stop" class="stop" hidden title="Cut every agent off this browser at once">Stop agents</button>
+  <button id="connect" class="go" hidden>Connect</button>
+  <h2>This tab <span id="site" class="muted"></span></h2>
+  <div id="here"></div>
+  <h2>Done here lately</h2>
+  <ul id="log"><li class="muted">nothing yet</li></ul>
+  <p class="row"><a href="options.html" target="_blank">Allowed sites, name, everything done</a></p>
+</main><script src="ui.js"></script><script src="popup.js"></script></body></html>
