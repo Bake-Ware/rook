@@ -9,7 +9,12 @@ over the real link from a real hub, driving a local test page; its stream is its
 stream closes the browser; a profile keeps what a page stored; an extension kept in the profile loads
 again at every open; one that asks for user scripts gets Chrome's switch and starts with it active. The
 headed run on a real Wayland desktop, Tampermonkey and Claude for Chrome from the store: the pull request
-(they need a screen and the network)."""
+(they need a screen and the network).
+
+Passwords (cutover brief B2): Chrome's offer to save passwords is off in every profile, new or made before
+(its Preferences, written before each start); a password typed by vault name (`secret:<name>`) reaches
+the page and nowhere else: not a reply, the stream log, the hub's files (its journal), the worker's files
+(the profile's Login Data), nor a picture of the field."""
 
 import asyncio
 import base64
@@ -22,11 +27,14 @@ import pathlib
 import shutil
 import sys
 import threading
+import sqlite3
 import types
 import zipfile
 
 import pytest
 
+import test_default_plugins
+from rook_hub import Hub
 from test_default_plugins import DEFAULTS, Rig, until
 
 SOURCE = (DEFAULTS / "browser" / "worker.py").read_text()
@@ -433,3 +441,138 @@ chrome.runtime.onStartup.addListener(register);"""})
     removed = await call("browser.extension.remove", id=first["id"])
     assert removed["removed"] == first["id"]
     assert [e["name"] for e in (await call("browser.extension.list"))["extensions"]] == ["Rook test user scripts"]
+
+
+# ------------------------------------------------------------------ passwords (cutover brief B2)
+
+def test_every_profile_gets_chromes_offer_to_save_passwords_off_before_it_starts(tmp_path):
+    no_passwords = part(tmp_path)["_no_passwords"]
+    prefs = tmp_path / "chrome" / "Default" / "Preferences"
+    no_passwords(tmp_path / "chrome")                       # a new profile: Chrome has written nothing yet
+    assert json.loads(prefs.read_text()) == {"credentials_enable_service": False,
+                                             "profile": {"password_manager_leak_detection": False}}
+    # One made before (by 0.1.0, or turned on in the window since): Chrome's other settings stay as they were.
+    prefs.write_text(json.dumps({"credentials_enable_service": True, "homepage": "about:blank",
+                                 "profile": {"name": "Person 1", "password_manager_leak_detection": True}}))
+    no_passwords(tmp_path / "chrome")
+    assert json.loads(prefs.read_text()) == {"credentials_enable_service": False, "homepage": "about:blank",
+                                             "profile": {"name": "Person 1", "password_manager_leak_detection": False}}
+    prefs.write_text("{not json")                           # one Chrome could not read either
+    no_passwords(tmp_path / "chrome")
+    assert json.loads(prefs.read_text())["credentials_enable_service"] is False
+    assert sorted(p.name for p in prefs.parent.iterdir()) == ["Preferences"]
+
+
+LOGIN = """<!doctype html><title>Sign in</title><h1>Sign in</h1>
+<form method="post" action="/signed-in"><label>Email <input name="user" autocomplete="username"></label>
+<label>Password <input id="pw" type="password" name="pass"></label>
+<label><input type="checkbox" onclick="pw.type = this.checked ? 'text' : 'password'"> Show password</label>
+<button>Sign in</button></form>"""
+
+
+@pytest.fixture
+def login_site(tmp_path):
+    """A local sign-in page that keeps what was posted to it: (its address, the posts)."""
+    posts = []
+
+    class Handler(http.server.BaseHTTPRequestHandler):
+        def do_GET(self):
+            self._send(LOGIN if self.path == "/" else "<!doctype html><title>Welcome</title><p>Signed in.</p>")
+
+        def do_POST(self):
+            posts.append(self.rfile.read(int(self.headers.get("content-length", 0))).decode())
+            self.send_response(303)
+            self.send_header("Location", "/welcome")
+            self.end_headers()
+
+        def _send(self, text):
+            body = text.encode()
+            self.send_response(200)
+            self.send_header("Content-Type", "text/html")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+
+        def log_message(self, *a):
+            pass
+    server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    yield f"http://127.0.0.1:{server.server_address[1]}", posts
+    server.shutdown()
+
+
+def holding(folder, value):
+    """Every file under `folder` with `value` in it (as UTF-8 or as UTF-16, as Chrome keeps some text)."""
+    wanted = (value.encode(), value.encode("utf-16-le"))
+    return [str(p) for p in folder.rglob("*") if p.is_file() and not p.is_symlink()
+            and any(w in p.read_bytes() for w in wanted)]
+
+
+@real_chrome
+def test_a_password_typed_by_vault_name_reaches_the_page_and_nothing_else(tmp_path, login_site, monkeypatch):
+    monkeypatch.setattr(test_default_plugins, "Hub", lambda data: Hub(data, vault_key_file=tmp_path / "keys" / "vault.key"))
+    asyncio.run(asyncio.wait_for(vault_sign_in(tmp_path, *login_site), 120))
+
+
+async def vault_sign_in(tmp_path, site, posts):
+    password, other = "made-up-Pw-4417-a", "made-up-Pw-9925-b"     # throwaway values, the same length
+    async with Rig(tmp_path) as rig:
+        await until(lambda: "browser.open" in rig.announced(), timeout=20)
+        for name, value in (("site-pw", password), ("other-pw", other)):     # as a person adds them on Secrets
+            made = await rig.hub.call("hub", "secret.create", {"scope": f"worker:{rig.guid}", "name": name,
+                                                               "value": value}, "a throwaway secret", user=rig.alice)
+            assert made["type"] == "result", made
+        replies = []
+
+        async def ok(cap, **args):
+            replies.append(await rig.ok(cap, **args))
+            return replies[-1]
+        opened = await rig.call("browser.open", session="signin", headless=True, url=site + "/")
+        assert opened["type"] == "stream_open", opened
+        snap = (await ok("browser.snapshot", session="signin"))["snapshot"]
+        assert '[e1] textbox "Email"' in snap and '[e2] password "Password"' in snap and '[e4] button "Sign in"' in snap
+
+        # A name the vault does not have is refused at the hub: nothing reaches the worker.
+        missing = await rig.refused("browser.type", session="signin", target="e2", text="secret:no-such-pw")
+        assert missing["code"] == "unknown_secret"
+
+        # A picture of the field is the same whichever password is in it: Chrome draws dots.
+        async def picture(target, text):
+            await ok("browser.type", session="signin", target=target, text=text)
+            await ok("browser.eval", session="signin", js="document.activeElement.blur()")
+            shot = await ok("browser.screenshot", session="signin", target=target, path=str(tmp_path / "shot.png"))
+            return pathlib.Path(shot["path"]).read_bytes()
+        assert await picture("e2", "secret:other-pw") == await picture("e2", "secret:site-pw")
+        assert await picture("e1", "ada@example.test") != await picture("e1", "bob@example.test")   # it does see text
+
+        # A page that shows the password as text ("Show password") still gets *** in a snapshot.
+        await ok("browser.click", session="signin", target="text=Show password")
+        assert (await ok("browser.eval", session="signin", js="pw.type"))["value"] == "text"
+        assert '[e2] textbox "Password" value="***"' in (await ok("browser.snapshot", session="signin"))["snapshot"]
+        await ok("browser.click", session="signin", target="text=Show password")
+
+        # Signed in: the page got the vault's value.
+        done = await ok("browser.type", session="signin", target="e2", text="secret:site-pw", submit=True, snapshot=True)
+        assert done["title"] == "Welcome" and "Signed in." in done["snapshot"]
+        assert posts[-1] == f"user=bob%40example.test&pass={password}"
+
+        log = await rig.output(opened["stream"], "type a secret into e2 and Enter")
+        assert "type 16 characters into e1" in log and log.count("type a secret into e2") == 3
+        assert (await ok("browser.close", session="signin"))["closed"] == ["signin"]
+        await until(lambda: closed(rig, opened["stream"]), timeout=20)
+        await until(lambda: not [line for line in os.popen("pgrep -af -- --user-data-dir=").read().splitlines()
+                                 if str(tmp_path) in line], timeout=20)      # Chrome has written its files and gone
+
+        # Nowhere else: the replies, the stream log, the hub's files (its journal and stream recordings),
+        # the worker's files (the profile: Login Data, Preferences, sessions, cache).
+        for value in (password, other):
+            assert value not in json.dumps(replies) and value not in log
+            assert holding(tmp_path / "hub", value) == [] and holding(tmp_path / "box", value) == []
+        profile = next((tmp_path / "box").rglob("profiles/signin/chrome"))
+        assert json.loads((profile / "Default" / "Preferences").read_text())["credentials_enable_service"] is False
+        logins = sqlite3.connect(f"file:{profile / 'Default' / 'Login Data'}?mode=ro", uri=True)
+        try:
+            assert logins.execute("SELECT count(*) FROM logins").fetchone() == (0,)
+            assert logins.execute("SELECT count(*) FROM stats").fetchone() == (0,)    # not even the username
+        finally:
+            logins.close()

@@ -25,6 +25,18 @@ that asks for `userScripts` (Tampermonkey, Violentmonkey) gets Chrome's "Allow u
 turned on through chrome://extensions' own API, on a hidden tab. Extensions a person adds from the store
 in the window are Chrome's own installs and are kept by Chrome in the profile as usual.
 
+Passwords (cutover brief B2; Bake, 13 Dec: "It should use the vault for passwords"). Chrome keeps no
+password in these profiles: before it starts on one, the profile's own Preferences get Chrome's "Offer to
+save passwords" off (`credentials_enable_service`) and its password leak check off, written into the file
+every time, so it holds for a new profile, for one made before, and after anyone turns it on in the
+window. Nothing machine-wide (no policy) and nothing of the person's own Chrome. A password comes from
+the Rook vault: browser.type's text is `secret:<name>`, which the hub replaces with the value as the call
+goes out to this worker, so the agent never holds it and the journal never has it. Here it is typed like
+any text; what keeps it out of sight is the field: a password field's value is `***` in a snapshot, and
+stays so after a page turns it into a text field ("show password"), the log says "a secret" with no
+length, and Chrome draws the field as dots in a screenshot. Session cookies stay in the profile: that is
+what a kept profile is.
+
 Replies are small by default: action caps answer {session, url, title}; snapshot, read and eval are cut
 at max_chars (0 for all) with next_offset or truncated; a screenshot is saved on the worker and its
 bytes come back only with `data: true`. Nothing here bounds a call (Bake, 17 November): no idle close,
@@ -262,6 +274,7 @@ const R = {
     return R.clip(n, 80);
   },
   secret(el) {
+    if (el.hasAttribute(R.attr + '-secret')) return true;     // typed into as a secret field (browser.type)
     const ac = (el.getAttribute('autocomplete') || '').toLowerCase();
     return el.type === 'password' || /password|one-time-code|cc-/.test(ac);
   },
@@ -422,7 +435,9 @@ FOCUS = r"""(o) => {
     if (o.place !== 'all') range.collapse(false);
     s.removeAllRanges(); s.addRange(range);
   }
-  return {what: R.describe(el)};
+  const secret = R.secret(f);
+  if (secret && o.place) f.setAttribute(R.attr + '-secret', '');   // still *** if the page shows it as text
+  return {what: R.describe(el), secret};
 }"""
 
 CHOOSE = r"""(o) => {
@@ -863,6 +878,39 @@ def _end_with_worker():
         pass
 
 
+# Chrome's own settings in a profile's Preferences, written before every start of a browser here: it
+# never offers to save a password, so it keeps none, and never sends a typed one to Google's leak check
+# (pull request B2: on Chrome 149 its password manager logged "Saving disabled" and "Leak detection
+# disabled in settings", and Login Data kept no login and no username).
+NO_PASSWORDS = {"credentials_enable_service": False, "profile": {"password_manager_leak_detection": False}}
+
+
+def _no_passwords(chrome_dir):
+    """NO_PASSWORDS put into the profile's Preferences, the rest of the file as Chrome left it. A file
+    Chrome could not read either (not JSON) is replaced, as Chrome itself would start that profile anew."""
+    prefs = chrome_dir / "Default" / "Preferences"
+    try:
+        held = json.loads(prefs.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        held = None
+    if not isinstance(held, dict):
+        held = {}
+
+    def merge(into, values):
+        for key, value in values.items():
+            if isinstance(value, dict):
+                if not isinstance(into.get(key), dict):
+                    into[key] = {}
+                merge(into[key], value)
+            else:
+                into[key] = value
+    merge(held, NO_PASSWORDS)
+    prefs.parent.mkdir(parents=True, exist_ok=True)
+    staging = prefs.with_name("Preferences.rook")
+    staging.write_text(json.dumps(held), encoding="utf-8")
+    os.replace(staging, prefs)
+
+
 def _answering(port):
     """The DevTools WebSocket address of a browser answering on `port`, or None."""
     try:
@@ -927,10 +975,12 @@ class Browser:
                 port_file.unlink()
             except OSError:
                 pass
+            await asyncio.to_thread(_no_passwords, chrome_dir)
             argv = [chrome, f"--user-data-dir={chrome_dir}", "--remote-debugging-port=0",
                     "--enable-unsafe-extension-debugging", "--no-first-run", "--no-default-browser-check"]
             if not (WINDOWS or MAC):
-                # Chrome's own key store, kept in the profile: never the person's KWallet or GNOME keyring.
+                # Chrome's own key store, kept in the profile (it seals cookies; no password is saved, B2): never
+                # the person's KWallet or GNOME keyring.
                 argv.append("--password-store=basic")
             if platform:
                 argv.append(f"--ozone-platform={platform}")
@@ -1540,7 +1590,7 @@ async def type_text(args):
     browser = _open(args)
     target, text = _text(args, "target", required=True), _text(args, "text", required=True)
     clear = _flag(args, "clear", True)
-    await browser.run(FOCUS, target=target, place="all" if clear else "end")
+    focused = await browser.run(FOCUS, target=target, place="all" if clear else "end")
     session = await browser.page()
     if text:
         await browser.cdp.send("Input.insertText", {"text": text}, session)
@@ -1548,8 +1598,10 @@ async def type_text(args):
         await browser.key("Delete")
     if _flag(args, "submit"):
         await browser.settle_after(lambda: browser.key("Enter"))
-    # The target as given, not the field's name: a rich text box's name is its text.
-    browser.say(f"type {len(text)} characters into {target}" + (" and Enter" if args.get("submit") else ""))
+    # The target as given, not the field's name: a rich text box's name is its text. A secret's length is
+    # not said either.
+    typed = "a secret" if focused.get("secret") else f"{len(text)} characters"
+    browser.say(f"type {typed} into {target}" + (" and Enter" if args.get("submit") else ""))
     return await browser.reply(_flag(args, "snapshot"))
 
 
@@ -1934,8 +1986,12 @@ def _caps():
             click),
         "browser.type": Cap(
             "Type text into a field (target as for click): clear replaces what is there, else it goes at the end; "
-            "submit presses Enter. Typed text is never logged; password fields show *** in snapshots.",
-            _schema({**SESSION, "target": TARGET, "text": S, "clear": {"type": "boolean", "default": True},
+            "submit presses Enter. A password: text secret:<vault name>, never the password itself (the hub puts "
+            "it in). Typed text is never logged; password fields show *** in snapshots.",
+            _schema({**SESSION, "target": TARGET,
+                     "text": {"type": "string", "description": "What to type; for a password secret:<vault name>, "
+                                                               "which the hub fills in."},
+                     "clear": {"type": "boolean", "default": True},
                      "submit": {"type": "boolean", "default": False}, **SNAP}, ["target", "text"]),
             type_text),
         "browser.press": Cap(
