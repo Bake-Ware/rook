@@ -112,11 +112,14 @@ async def scenario(tmp_path):
             await eventually(lambda: hub.get_worker(moniker)["online"])
             ALL = ["agents-claude-code.progress", "agents-claude-code.turn", "appliance.discover", "battery.status", "demo.echo", "file.list", "file.read", "file.search", "file.stat", "file.write",
                    "net.http", "net.tcp", "net.udp", "shell.env", "shell.exec", "shell.open", "shell.which", "tv.drive", "worker.ping"]
-            await eventually(lambda: [c["name"] for c in hub.get_worker(moniker)["caps"]] == ALL)   # PL7
+            # PL7. The browser plugin's caps are announced only where Chrome is installed, so they depend on
+            # the machine running this test and are left out here (tests/test_browser_plugin.py has them).
+            mine = lambda caps: [c for c in caps if not c.startswith("browser.")]   # noqa: E731
+            await eventually(lambda: mine(c["name"] for c in hub.get_worker(moniker)["caps"]) == ALL)
             failed, listing = await tool(session, "workers")
             [w] = listing["workers"]
             assert listing["knocking"] == []
-            assert (w["moniker"], w["online"], w["owner"]["moniker"], w["caps"]) == (
+            assert (w["moniker"], w["online"], w["owner"]["moniker"], mine(w["caps"])) == (
                 moniker, True, alice["moniker"], ALL)
             assert w["facts"]["form"] == "python" and "disk" in w["health"] and "gateway_mac" in w
 

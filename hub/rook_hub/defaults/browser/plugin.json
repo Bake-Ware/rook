@@ -1,0 +1,9 @@
+{
+  "name": "browser",
+  "version": "0.1.0",
+  "hub": {"module": "hub.py"},
+  "worker": {"python": {"module": "worker.py"}},
+  "worker_config": {
+    "chrome": "the Chrome or Chromium program to run (blank: the first of google-chrome-stable, google-chrome, chromium, chromium-browser, chrome found on this machine)"
+  }
+}

@@ -87,9 +87,12 @@ async def lifecycle(tmp_path):
         assert first.interval == DEFAULT_INTERVAL
         ALL = ["agents-claude-code.progress", "agents-claude-code.turn", "appliance.discover", "battery.status", "demo.echo", "demo.fail", "file.list", "file.read", "file.search", "file.stat",
                "file.write", "net.http", "net.tcp", "net.udp", "shell.env", "shell.exec", "shell.open", "shell.which", "tv.drive", "worker.ping"]
-        await eventually(lambda: [c["name"] for c in hub.get_worker(guid)["caps"]] == ALL)   # with the default plugins (PL7)
+        # With the default plugins (PL7). The browser plugin's caps are announced only where Chrome is
+        # installed, so they depend on the machine running this test and are left out here.
+        mine = lambda record: [c["name"] for c in record["caps"] if not c["name"].startswith("browser.")]   # noqa: E731
+        await eventually(lambda: mine(hub.get_worker(guid)) == ALL)
         record = hub.get_worker(guid)
-        assert [c["name"] for c in record["caps"]] == ALL
+        assert mine(record) == ALL
         assert record["facts"]["form"] == "python" and "disk" in record["health"]
         assert "gateway_mac" in record["band"]
         raw = [json.loads(row[0]) for row in hub._db.execute(
@@ -135,7 +138,7 @@ async def lifecycle(tmp_path):
         await eventually(lambda: guid not in hub._links)
         record = hub.get_worker(guid)
         assert not record["online"]
-        assert [c["name"] for c in record["caps"]] == ALL
+        assert mine(record) == ALL
         reply = await hub.call(guid, "demo.echo", {}, "call it while offline", user=bake)
         assert reply["code"] == "worker_offline" and reply["next"]
 
