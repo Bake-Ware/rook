@@ -37,6 +37,16 @@ stays so after a page turns it into a text field ("show password"), the log says
 length, and Chrome draws the field as dots in a screenshot. Session cookies stay in the profile: that is
 what a kept profile is.
 
+Page events (cutover brief B3; Bake, 13 Dec: "a callback finishes or something? Messages come in?").
+browser.watch is a stream cap: one small JSON line each time a condition fires on a page of an open
+browser, from the DevTools Protocol alone (Network, Runtime, Page, Target and Browser events; an element
+watch is an observer in an isolated world of its own that reports through a binding the page cannot see
+or call, and Chrome puts it in every new document of the tab). Events say what fired, where and when;
+the matched thing (a body, a frame, an element's text...) rides along only when the caller asks with
+`cut`, and addresses lose their query and fragment, because pages hold secrets and streams and the
+journal are read by agents. A watch lives as long as its stream, through reloads and navigation in its
+tab, and ends with its tab or its browser. A standing watch is the hub part's (hub.py).
+
 Replies are small by default: action caps answer {session, url, title}; snapshot, read and eval are cut
 at max_chars (0 for all) with next_offset or truncated; a screenshot is saved on the worker and its
 bytes come back only with `data: true`. Nothing here bounds a call (Bake, 17 November): no idle close,
@@ -942,6 +952,8 @@ class Browser:
         self.stream_jobs = []
         self.gone = False
         self.loaded = {}            # extension id -> error or None, as last loaded
+        self.watches = {}           # watch id -> Watch, the open ones (browser.watch, brief B3)
+        self.enabled = {}           # (flat session id or None, DevTools domain) -> how many watches need it on
 
     # ---- start, attach, end
 
@@ -1076,6 +1088,8 @@ class Browser:
         self.gone = True
         if _browsers.get(self.name) is self:
             del _browsers[self.name]
+        for watch in list(self.watches.values()):     # each says why it ended, before the tabs close under it
+            await watch.end(why)
         if self.cdp is not None and not self.cdp.closed.done():
             # As a person closes it: every tab first (Browser.close with windows open left Chrome 149 on
             # Wayland crashing on its way out after some sessions: pull request B1), then Browser.close for
@@ -1169,6 +1183,26 @@ class Browser:
             for target, session in list(self.sessions.items()):
                 if session == params.get("sessionId"):
                     del self.sessions[target]
+        for watch in list(self.watches.values()):      # after the tabs above are up to date
+            watch.heard(method, params, message.get("sessionId"))
+
+    async def need(self, session, domain):
+        """A watch needs DevTools `domain` on (Network, Runtime) in `session`: on with the first that does."""
+        key = (session, domain)
+        self.enabled[key] = self.enabled.get(key, 0) + 1
+        if self.enabled[key] == 1:
+            await self.cdp.send(f"{domain}.enable", session=session)
+
+    async def unneed(self, session, domain):
+        """A watch is done with `domain` in `session`: off again once no watch needs it."""
+        key = (session, domain)
+        self.enabled[key] = self.enabled.get(key, 1) - 1
+        if self.enabled[key] <= 0:
+            del self.enabled[key]
+            try:
+                await self.cdp.send(f"{domain}.disable", session=session)
+            except (ValueError, Gone):
+                pass
 
     async def tab_list(self):
         for info in (await self.cdp.send("Target.getTargets"))["targetInfos"]:
@@ -1474,6 +1508,449 @@ class Browser:
             except ValueError as e:
                 for folder in wants:
                     self.loaded[_folder_id(folder)] = f"loaded, but user scripts could not be allowed: {e}"
+
+
+# ------------------------------------------------------------------ page events (cutover brief B3)
+
+# What each kind of watch fires on, and what it takes besides session, label and cut. Tab-wide kinds
+# watch one tab (`tab`, default the current one); `tab` and `download` watch the whole browser.
+WATCH_ON = {
+    "response": ("url", "text", "tab"),           # a request to a matching URL finished, or failed
+    "websocket": ("url", "text", "direction", "tab"),   # a frame on a socket to a matching URL
+    "element": ("target", "state", "text", "tab"),      # an element appeared, went, or its text changed
+    "console": ("text", "level", "tab"),          # a console line
+    "error": ("text", "tab"),                     # an uncaught error in the page
+    "navigate": ("url", "tab"),                   # the tab moved to another page (or within its page)
+    "tab": ("url",),                              # a new tab opened
+    "dialog": ("text", "tab"),                    # alert, confirm, prompt or leave-page dialog
+    "download": ("url",),                         # a download finished (or was cancelled)
+    "js": ("js", "tab"),                          # a script expression turned true
+}
+LEVELS = ("log", "info", "warning", "error", "debug")
+JS_EVERY = 0.5          # seconds between looks at a js watch's expression (as browser.wait's 0.1, slower: it stands)
+_watch_ids = itertools.count(1)
+
+# An element watch's observer (R's helpers come first, as in every page script). It runs in an isolated
+# world of its own, so the page's scripts can neither see nor call the binding it reports through, and
+# Chrome runs it again in every new document of the tab (a reload, a link, a form sent). It reports its
+# first look at each document, then each element that matches and was not there (appear), was there and
+# is not (gone), or whose text changed (change): at once on every change to the page, and once a second
+# besides (a change inside a shadow root, or one only style made, is caught then).
+WATCH_ELEMENT = r"""(o) => {
+  const key = '__rookWatch_' + o.id;
+  if (self[key]) return;
+  const glob = (p, s) => {
+    if (p === null) return true;
+    let at = 0;
+    for (const part of p.split('*')) { const f = s.indexOf(part, at); if (f < 0) return false; at = f + part.length; }
+    return true;
+  };
+  let known = null, live = true, pending = false, timer = null, observer = null;
+  const stop = () => { live = false; if (observer) observer.disconnect(); clearInterval(timer); };
+  self[key] = stop;
+  const say = (m) => { try { self[o.binding](JSON.stringify(m)); } catch (e) { stop(); } };
+  const textOf = (el) => R.flat(el.innerText === undefined ? el.textContent : el.innerText);
+  const look = () => {
+    pending = false;
+    if (!live) return;
+    let found;
+    try { found = R.matches(o.target).filter(el => R.shown(el)); }
+    catch (e) { say({error: e.message}); stop(); return; }
+    const now = new Map();
+    for (const el of found) { const t = textOf(el); if (o.state === 'change' || glob(o.text, t)) now.set(el, t); }
+    const first = now.size ? now.values().next().value : null;
+    if (known === null) { known = now; say({first: true, present: now.size, text: first}); return; }
+    const fires = [];
+    for (const [el, t] of now) {
+      if (!known.has(el)) { if (o.state === 'appear') fires.push(t); }
+      else if (o.state === 'change' && known.get(el) !== t && glob(o.text, t)) fires.push(t);
+    }
+    if (o.state === 'gone') for (const [el, t] of known) if (!now.has(el)) fires.push(t);
+    known = now;
+    if (fires.length) say({fires, present: now.size, text: first});
+  };
+  const soon = () => { if (!pending && live) { pending = true; setTimeout(look, 0); } };
+  const begin = () => {
+    observer = new MutationObserver(soon);
+    observer.observe(document, {subtree: true, childList: true, characterData: true, attributes: true});
+    timer = setInterval(soon, 1000);
+    look();
+  };
+  if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', begin, {once: true});
+  else begin();
+}"""
+
+COUNT = r"""(o) => R.matches(o.target).filter(el => R.shown(el)).length"""
+
+
+def _pattern(args, name):
+    """`name`'s pattern: it matches text that contains it, each * standing for any run of characters."""
+    text = _text(args, name)
+    if text is None:
+        return None
+    if not text:
+        raise ValueError(f"{name} must not be blank")
+    return re.compile(".*?".join(re.escape(part) for part in text.split("*")), re.S)
+
+
+def _bare(url):
+    """An address as an event carries it: no query, no fragment, no user or password (they can hold
+    tokens), and a data: address only as data:. The whole of it comes only in `cut`, when asked."""
+    url = url or ""
+    parts = urllib.parse.urlsplit(url)
+    if parts.scheme == "data":
+        return "data:"
+    if parts.netloc:
+        return urllib.parse.urlunsplit((parts.scheme, parts.netloc.rsplit("@", 1)[-1], parts.path, "", ""))
+    return re.split(r"[?#]", url, maxsplit=1)[0]
+
+
+def _now():
+    return time.strftime("%Y-%m-%dT%H:%M:%S", time.gmtime()) + f".{int(time.time() * 1000) % 1000:03d}Z"
+
+
+def _console_text(params):
+    out = []
+    for arg in params.get("args", []):
+        if "value" in arg:
+            value = arg["value"]
+            out.append(value if isinstance(value, str) else json.dumps(value))
+        else:
+            out.append(arg.get("unserializableValue") or arg.get("description") or arg.get("type", ""))
+    return " ".join(out)
+
+
+class Watch:
+    """One browser.watch: what it fires on, the stream each event is a line of, and what it set up in the
+    browser (domains on, a binding, a script in every new document of its tab), undone when it ends."""
+
+    def __init__(self, browser, on, target, session, args, stream):
+        self.browser, self.on, self.target, self.session, self.stream = browser, on, target, session, stream
+        self.id = f"w{next(_watch_ids)}"
+        self.label = _text(args, "label")
+        self.cut = _whole(args, "cut", 0)
+        self.url = _pattern(args, "url")
+        self.text, self.text_given = _pattern(args, "text"), _text(args, "text")
+        self.target_text = _text(args, "target")
+        self.state = args.get("state", "appear")
+        self.level = args.get("level")
+        self.direction = args.get("direction", "received")
+        self.js = _text(args, "js")
+        self.started_ms = time.time() * 1000
+        self.fired = 0
+        self.ended = False
+        self.domains = []           # (session, domain) this watch turned on
+        self.binding = self.world = self.script = None
+        self.context = None         # an element watch: the isolated world its observer last reported from
+        self.last = None            # an element watch: (how many matched, the first one's text) at the last look
+        self.truth = self.value = None      # a js watch: the expression's truth and value at the last look
+        self.requests, self.sockets, self.pending_tabs, self.downloads = {}, {}, set(), {}
+        self.lines = asyncio.Queue()
+        self.early = []             # events heard while it starts: they follow its first line
+        self.todo = asyncio.Queue()     # events that need the browser (a response body), done in order
+        self.tasks = []
+
+    # ---- start and end
+
+    async def start(self):
+        """Set the watch up in the browser; what it sees now (for its first line)."""
+        browser, now = self.browser, {}
+        browser.watches[self.id] = self       # heard from now on: the observer's first look comes during the set-up
+        try:
+            if self.on in ("response", "websocket"):
+                await self._need("Network")
+                if self.on == "websocket":      # Chrome tells of a socket only as it opens (tried on Chrome 149)
+                    now["note"] = ("a socket the page opened before this watch is not seen: reload the tab "
+                                   "(browser.goto reload) to watch one it opens as it loads")
+            elif self.on in ("console", "error"):
+                await self._need("Runtime")
+            elif self.on == "download":
+                await browser.cdp.send("Browser.setDownloadBehavior", {"behavior": "default", "eventsEnabled": True})
+            elif self.on == "element":
+                now["present"] = await browser.run(COUNT, self.session, target=self.target_text)   # a bad target says so here
+                await self._need("Runtime")
+                token = secrets.token_hex(6)
+                self.binding, self.world = f"__rook_{token}", f"rook-watch-{token}"
+                await browser.cdp.send("Runtime.addBinding", {"name": self.binding, "executionContextName": self.world},
+                                       self.session)
+                source = _script(browser.attr, WATCH_ELEMENT, id=token, binding=self.binding, target=self.target_text,
+                                 state=self.state, text=self.text_given)
+                self.script = (await browser.cdp.send("Page.addScriptToEvaluateOnNewDocument", {
+                    "source": source, "worldName": self.world, "runImmediately": True}, self.session))["identifier"]
+            elif self.on == "js":
+                self.truth = await self._truth(first=True)
+                now["true"] = self.truth
+        except BaseException:
+            browser.watches.pop(self.id, None)
+            await self._undo()
+            raise
+        self.tasks = [asyncio.create_task(self._write()), asyncio.create_task(self._do()),
+                      asyncio.create_task(self._held())]
+        if self.on == "js":
+            self.tasks.append(asyncio.create_task(self._poll()))
+        return now
+
+    async def _need(self, domain):
+        await self.browser.need(self.session, domain)
+        self.domains.append((self.session, domain))
+
+    async def _undo(self):
+        """Take out of the browser what this watch put in: its script, binding, observer and domains."""
+        browser, cdp = self.browser, self.browser.cdp
+        if cdp is None or cdp.closed.done():
+            return
+        try:
+            if self.script is not None:
+                await cdp.send("Page.removeScriptToEvaluateOnNewDocument", {"identifier": self.script}, self.session)
+            if self.binding is not None:
+                await cdp.send("Runtime.removeBinding", {"name": self.binding}, self.session)
+                if self.context is not None:    # the observer in the page now stops, in the world it reports from
+                    stop = f"self['__rookWatch_{self.world[11:]}']"
+                    await cdp.send("Runtime.evaluate", {"expression": f"{stop} && {stop}()", "contextId": self.context},
+                                   self.session)
+        except (ValueError, Gone):
+            pass                # the tab is gone, and what was in it with it
+        for session, domain in self.domains:
+            await browser.unneed(session, domain)
+        self.domains = []
+
+    async def end(self, why):
+        """End the watch: undo it in the browser, then its stream's last line says why, and it closes."""
+        if self.ended:
+            return
+        self.ended = True
+        if self.browser.watches.get(self.id) is self:
+            del self.browser.watches[self.id]
+        for task in self.tasks:
+            if task is not asyncio.current_task() and task is not self.tasks[0]:
+                task.cancel()
+        if not self.browser.gone:
+            await self._undo()
+        self.browser.say(f"watch {self.id} ended: {why}")
+        self.lines.put_nowait(json.dumps({"ended": why, "watch": self.id, "fired": self.fired}))
+        self.lines.put_nowait(None)
+        writer = self.tasks[0] if self.tasks else None
+        if writer is not None and writer is not asyncio.current_task():
+            await asyncio.gather(writer, return_exceptions=True)
+        await self.stream.close()
+
+    def end_soon(self, why):
+        self.browser.jobs.append(asyncio.create_task(self.end(why)))
+
+    async def _write(self):
+        while True:
+            line = await self.lines.get()
+            if line is None:
+                return
+            await self.stream.send(line + "\n")
+
+    async def _held(self):
+        """The stream's input is not used; its closing ends the watch."""
+        while await self.stream.read() is not None:
+            pass
+        await self.end("its stream was closed")
+
+    async def _do(self):
+        while True:
+            job = await self.todo.get()
+            try:
+                await job
+            except (ValueError, Gone, KeyError):
+                pass            # what it needed went with its page
+
+    # ---- firing
+
+    def fire(self, cut=None, url=None, **what):
+        """One event: what fired, where, when; a cut of the matched thing only when the watch asked for one."""
+        tabs = list(self.browser.tabs)
+        where = what.pop("tab_target", self.target)
+        event = {"watch": self.id, **({"label": self.label} if self.label else {}), "on": self.on,
+                 "session": self.browser.name, "tab": tabs.index(where) if where in tabs else None,
+                 "url": _bare(url if url is not None else self.browser.tabs.get(where, {}).get("url", "")),
+                 "at": _now(), **what}
+        if self.cut and cut is not None:
+            event["cut"] = cut[:self.cut]
+        self.fired += 1
+        line = json.dumps(event, ensure_ascii=False)
+        self.early.append(line) if self.early is not None else self.lines.put_nowait(line)
+
+    def opened(self, first):
+        """Its first line, then what it heard while it started."""
+        self.lines.put_nowait(json.dumps(first, ensure_ascii=False))
+        for line in self.early:
+            self.lines.put_nowait(line)
+        self.early = None
+
+    def _wants(self, text):
+        return self.text is None or (text is not None and self.text.search(text) is not None)
+
+    def heard(self, method, params, session):
+        """A DevTools event from the browser: fire on it if it is what this watch watches."""
+        if self.ended:
+            return
+        if self.target is not None and (
+                (method == "Target.targetDestroyed" and params.get("targetId") == self.target)
+                or (method == "Target.detachedFromTarget" and params.get("sessionId") == self.session)):
+            self.end_soon("its tab closed")
+            return
+        mine = self.session is not None and session == self.session
+        on = self.on
+        if on == "response" and mine:
+            self._response(method, params)
+        elif on == "websocket" and mine:
+            self._socket(method, params)
+        elif on == "element" and mine and method == "Runtime.bindingCalled" and params.get("name") == self.binding:
+            self.context = params.get("executionContextId")
+            self._element(json.loads(params.get("payload") or "{}"))
+        elif on == "console" and mine and method == "Runtime.consoleAPICalled":
+            level = {"assert": "error"}.get(params.get("type"), params.get("type"))
+            level = level if level in LEVELS else "log"
+            text = _console_text(params)
+            if params.get("timestamp", 0) >= self.started_ms and (self.level is None or level == self.level) \
+                    and self._wants(text):
+                self.fire(cut=text, level=level)
+        elif on == "error" and mine and method == "Runtime.exceptionThrown":
+            text = _thrown(params.get("exceptionDetails", {}))
+            if params.get("timestamp", 0) >= self.started_ms and self._wants(text):
+                self.fire(cut=text)
+        elif on == "navigate" and mine:
+            if method == "Page.frameNavigated" and not params.get("frame", {}).get("parentId"):
+                self._moved(params["frame"].get("url", ""), False)
+            elif method == "Page.navigatedWithinDocument" and params.get("frameId") == self.target:
+                self._moved(params.get("url", ""), True)
+        elif on == "dialog" and mine and method == "Page.javascriptDialogOpening":
+            if self._wants(params.get("message", "")):
+                self.fire(cut=params.get("message", ""), dialog=params.get("type"))
+        elif on == "tab" and session is None:
+            self._tab(method, params)
+        elif on == "download" and session is None:
+            self._download(method, params)
+
+    def _response(self, method, params):
+        rid = params.get("requestId")
+        if method == "Network.requestWillBeSent":
+            url = params.get("request", {}).get("url", "")
+            if self.url is None or self.url.search(url):
+                self.requests[rid] = {"url": url, "method": params.get("request", {}).get("method")}
+            else:
+                self.requests.pop(rid, None)        # redirected away from what is watched
+        elif method == "Network.responseReceived" and rid in self.requests:
+            self.requests[rid]["status"] = params.get("response", {}).get("status")
+        elif method in ("Network.loadingFinished", "Network.loadingFailed") and rid in self.requests:
+            request = self.requests.pop(rid)
+            failed = params.get("errorText") if method == "Network.loadingFailed" else None
+            self.todo.put_nowait(self._finished(rid, request, failed))
+
+    async def _finished(self, rid, request, failed):
+        body = None
+        if (self.cut or self.text is not None) and failed is None:
+            try:
+                got = await self.browser.cdp.send("Network.getResponseBody", {"requestId": rid}, self.session)
+                body = f"(binary, {len(got.get('body', '')) * 3 // 4} bytes)" if got.get("base64Encoded") \
+                    else got.get("body", "")
+            except ValueError:
+                body = ""           # a response with no body to give (a redirect, a 204)
+        if self.text is not None and (body is None or not self.text.search(body)):
+            return
+        what = {"request": _bare(request["url"]), "method": request.get("method"), "status": request.get("status")}
+        if failed is not None:
+            what["failed"] = failed
+        self.fire(cut=body, **what)
+
+    def _socket(self, method, params):
+        rid = params.get("requestId")
+        if method == "Network.webSocketCreated":
+            if self.url is None or self.url.search(params.get("url", "")):
+                self.sockets[rid] = params.get("url", "")
+        elif method == "Network.webSocketClosed":
+            self.sockets.pop(rid, None)
+        elif method in ("Network.webSocketFrameReceived", "Network.webSocketFrameSent") and rid in self.sockets:
+            direction = "received" if method.endswith("Received") else "sent"
+            if self.direction not in ("both", direction):
+                return
+            frame = params.get("response", {})
+            data = frame.get("payloadData", "")
+            text = data if frame.get("opcode") == 1 else None       # 2: binary, base64
+            if not self._wants(text):
+                return
+            size = len(data.encode("utf-8")) if text is not None else len(data) * 3 // 4
+            self.fire(cut=text if text is not None else f"(binary, {size} bytes)", socket=_bare(self.sockets[rid]),
+                      direction=direction, size=size)
+
+    def _element(self, report):
+        if "error" in report:
+            self.end_soon(f"its target cannot be looked for on this page: {report['error']}")
+            return
+        present, text = report.get("present", 0), report.get("text")
+        if report.get("first"):
+            if self.last is not None:       # a new document in the tab: fire if it differs from the last look
+                before_present, before_text = self.last
+                if self.state == "appear" and present and not before_present:
+                    self.fire(cut=text, state="appeared")
+                elif self.state == "gone" and not present and before_present:
+                    self.fire(cut=before_text, state="gone")
+                elif self.state == "change" and present and text != before_text and self._wants(text):
+                    self.fire(cut=text, state="changed")
+        else:
+            for one in report.get("fires", []):
+                self.fire(cut=one, state={"appear": "appeared", "gone": "gone", "change": "changed"}[self.state])
+        self.last = (present, text)
+
+    def _moved(self, url, within):
+        if self.url is None or self.url.search(url):
+            self.fire(cut=url, url=url, within_page=within)
+
+    def _tab(self, method, params):
+        info = params.get("targetInfo", {})
+        tid = info.get("targetId")
+        if method == "Target.targetCreated" and info.get("type") == "page" and tid not in self.browser.hidden:
+            self.pending_tabs.add(tid)
+        if tid in self.pending_tabs and method in ("Target.targetCreated", "Target.targetInfoChanged"):
+            url = info.get("url", "")
+            if self.url is not None and url in ("", "about:blank"):
+                return              # not yet where it is going: look again when it gets there
+            self.pending_tabs.discard(tid)
+            if self.url is None or self.url.search(url):
+                self.fire(cut=url, url=url, tab_target=tid)
+        elif method == "Target.targetDestroyed":
+            self.pending_tabs.discard(params.get("targetId"))
+
+    def _download(self, method, params):
+        if method == "Browser.downloadWillBegin":
+            if self.url is None or self.url.search(params.get("url", "")):
+                self.downloads[params.get("guid")] = params
+        elif method == "Browser.downloadProgress" and params.get("state") in ("completed", "canceled") \
+                and params.get("guid") in self.downloads:
+            began = self.downloads.pop(params["guid"])
+            self.fire(cut=began.get("suggestedFilename", ""), tab_target=began.get("frameId"),
+                      state=params["state"], download=_bare(began.get("url")), bytes=params.get("receivedBytes"))
+
+    # ---- a js watch
+
+    async def _truth(self, first=False):
+        """The expression's truth in the tab now. A script that throws is false, except at the first look,
+        where it is refused (the expression is wrong) unless the tab is between pages."""
+        try:
+            answer = await self.browser.cdp.send("Runtime.evaluate", {"expression": self.js, "returnByValue": True,
+                                                                      "awaitPromise": True}, self.session)
+        except ValueError as e:
+            if first and not any(words in str(e) for words in ("context", "navigated or closed")):
+                raise
+            return False
+        if "exceptionDetails" in answer:
+            if first:
+                raise ValueError(f"js fails in the page now: {_thrown(answer['exceptionDetails'])}")
+            return False
+        self.value = answer["result"].get("value")
+        return bool(self.value)
+
+    async def _poll(self):
+        while True:
+            await asyncio.sleep(JS_EVERY)
+            now = await self._truth()
+            if now and not self.truth:
+                self.fire(cut=json.dumps(self.value, ensure_ascii=False))
+            self.truth = now
 
 
 def _thrown(details):
@@ -1933,6 +2410,61 @@ async def extension_action(args):
     return await browser.reply()
 
 
+async def watch(args, stream):
+    """browser.watch (cutover brief B3): a stream of one small JSON line each time a condition fires on a
+    page of this browser, for as long as the stream is open."""
+    on = args.get("on")
+    if on not in WATCH_ON:
+        raise ValueError(f"on must be one of {', '.join(WATCH_ON)}")
+    _check(args, "browser.watch", ("session", "on", "label", "cut") + WATCH_ON[on])
+    browser = _open(args)
+    if on == "element":
+        _text(args, "target", required=True)
+        if args.get("state", "appear") not in ("appear", "gone", "change"):
+            raise ValueError("state must be appear, gone or change")
+    if on == "js":
+        _text(args, "js", required=True)
+    if args.get("level") is not None and args["level"] not in LEVELS:
+        raise ValueError(f"level must be one of {', '.join(LEVELS)}")
+    if args.get("direction", "received") not in ("received", "sent", "both"):
+        raise ValueError("direction must be received, sent or both")
+    target = session = None
+    if "tab" in WATCH_ON[on]:
+        target = browser.target(args["tab"]) if args.get("tab") is not None else browser.current
+        session = await browser.page(target)
+        target = next(t for t, s in browser.sessions.items() if s == session)
+    one = Watch(browser, on, target, session, args, stream)
+    if one.label:                   # a label names one watch in a browser: a newer one takes its place
+        for old in [w for w in browser.watches.values() if w.label == one.label]:
+            await old.end(f"replaced by a newer watch labelled {one.label!r}")
+    now = await one.start()
+    tabs = list(browser.tabs)
+    where = f"tab {tabs.index(target)} ({_bare(browser.tabs[target].get('url'))})" if target in browser.tabs \
+        else "every tab"
+    first = {"watching": one.id, **({"label": one.label} if one.label else {}), "on": on, "session": browser.name,
+             "tab": tabs.index(target) if target in tabs else None, **now}
+    one.opened(first)
+    browser.say(f"watch {one.id}: {on} on {where}")
+    return {"title": f"Watch {one.id}" + (f" {one.label!r}" if one.label else "") + f" on browser {browser.name}",
+            "description": f"{on} on {where} of browser {browser.name!r}. One JSON line each time it fires: what "
+                           "fired, where and when, and a cut of the matched thing only when cut was asked for. "
+                           "It ends when this stream is closed, browser.unwatch ends it, or its tab or browser "
+                           "closes; the last line says why."}
+
+
+async def unwatch(args):
+    _check(args, "browser.unwatch", ("session", "watch"))
+    browser = _open(args)
+    name = _text(args, "watch", required=True)
+    found = [w for w in browser.watches.values() if name in (w.id, w.label)]
+    if not found:
+        have = ", ".join(w.id + (f" ({w.label})" if w.label else "") for w in browser.watches.values()) or "none"
+        raise ValueError(f"browser {browser.name!r} has no watch {name!r}; its watches: {have}")
+    for one in found:
+        await one.end("browser.unwatch")
+    return {"session": browser.name, "ended": [w.id for w in found]}
+
+
 # ------------------------------------------------------------------ what this worker announces
 
 S = {"type": "string"}
@@ -2052,6 +2584,33 @@ def _caps():
         "browser.extension.remove": Cap(
             "Remove an extension the profile keeps (browser.extension.list) and unload it.",
             _schema({**SESSION, "id": S}, ["id"]), extension_remove),
+        "browser.watch": Cap(
+            "Watch a page for events: a stream of one small JSON line each time the condition `on` fires (a "
+            "response, websocket frame, element appearing/going/changing, console line, uncaught error, navigation, "
+            "new tab, dialog, finished download, or js turning true); content only as cut, when asked.",
+            _schema({**SESSION,
+                     "on": {"type": "string", "enum": list(WATCH_ON)},
+                     "tab": {"type": "integer", "description": "The tab to watch (browser.tabs); default the current "
+                                                              "one. Not for on tab or download (the whole browser)."},
+                     "url": {"type": "string", "description": "Only addresses containing this; * is any run of "
+                                                              "characters (response, websocket, navigate, tab, download)."},
+                     "text": {"type": "string", "description": "Only when the matched thing (body, frame, element "
+                                                               "text, console line, error, dialog) contains this; * as in url."},
+                     "target": {"type": "string", "description": "element: a CSS selector (or text=<a control's name>)."},
+                     "state": {"type": "string", "enum": ["appear", "gone", "change"], "default": "appear",
+                               "description": "element: an element matching comes, goes, or its text changes."},
+                     "level": {"type": "string", "enum": list(LEVELS), "description": "console: only this level."},
+                     "direction": {"type": "string", "enum": ["received", "sent", "both"], "default": "received"},
+                     "js": {"type": "string", "description": "js: an expression in the page, fires each time it turns true."},
+                     "label": {"type": "string", "description": "A name for the watch, in every event; a newer watch "
+                                                                "with the same label in this browser replaces it."},
+                     "cut": {"type": "integer", "default": 0, "description": "Add the first this many characters of "
+                                                                            "the matched thing to each event (0: none)."}},
+                    ["on"]),
+            watch, opens_stream=True),
+        "browser.unwatch": Cap(
+            "End a watch of a browser by its id (w3) or label; its stream's last line says so and it closes.",
+            _schema({**SESSION, "watch": S}, ["watch"]), unwatch),
         "browser.extension.action": Cap(
             "Click an extension's toolbar button in the current tab (opens its popup or side panel).",
             _schema({**SESSION, "id": S}, ["id"]), extension_action),
