@@ -1,0 +1,26 @@
+<!doctype html>
+<html><head><meta charset="utf-8"><title>Rook</title><link rel="stylesheet" href="style.css"><style>main { max-width: 640px; }</style></head>
+<body><main>
+  <h1>Rook in this browser <span id="state" class="state">off</span></h1>
+  <p id="why" class="why" hidden></p>
+  <div class="row"><button id="stop" class="stop" hidden>Stop agents</button><button id="connect" class="go" hidden>Connect</button></div>
+
+  <h2>Name on the band</h2>
+  <div class="row"><input id="name" type="text"><button id="save-name">Save</button></div>
+  <p class="muted">Agents pick this browser by this name (<code>session</code>) when several are linked to one computer.</p>
+
+  <h2>Sites agents may act on</h2>
+  <ul id="sites"></ul>
+  <div class="row"><input id="site" type="text" placeholder="example.com"><button id="allow" class="primary">Allow</button></div>
+  <p class="muted">Agents may load, read and act on these sites only. Anything else is refused and they are told to ask you.</p>
+
+  <h2>Tabs allowed once</h2>
+  <ul id="once"></ul>
+
+  <h2>What agents did (since the browser started)</h2>
+  <ul id="log"></ul>
+  <p class="muted">Which action, on which site; never what was typed or what a page showed. Rook's journal keeps every call, with who made it.</p>
+
+  <h2>What agents cannot do here</h2>
+  <p class="muted">Chrome keeps every extension out of its own pages (chrome://), the Chrome Web Store and other extensions. Clicks and keys reach a page as page events, not as your mouse and keyboard: a page that insists on real input ignores them, and a window a page's own script opens may be blocked. Running script needs Chrome's "Allow User Scripts" switch for Rook (chrome://extensions, Rook, Details). Passwords are typed from the Rook vault by name, and their fields read back as ***.</p>
+</main><script src="ui.js"></script><script src="options.js"></script></body></html>

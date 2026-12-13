@@ -1,0 +1,36 @@
+{
+  "manifest_version": 3,
+  "name": "Rook",
+  "version": "0.1.0",
+  "description": "Lets agents on your Rook band act in this browser, on the sites you allow, until you press Stop.",
+  "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAxYJzSdtgHyu9vOBfufHmYXcFaA4U2FFpdTdAz99VbTnScoR8zAMqcXQpxsqnMUCleKIsiJW71m6M1Cqtb3s7XmBLHlRZjtGZA2eGx1mdVlIz07/YwqCtC1AOZo48JhwgMt+9yqvJTBQk2d0toAn9p2JAA+TrAKkLXoX5u/E6yEX5xsydpr8pcAWtY29I32togSqkt+bNhq8fz4/b4ZGxw5k7hdUqBGWmZfC50Ea0svOiFocsgNLwP+ukzASiF4guctbV+q9+RJZg268VjmhPhHtxvhFtGAhUnrZHH9UeCN6wy/US8RhCN03TaJ4i4njLYWEJLTc12kLQuXkTix2EGQIDAQAB",
+  "minimum_chrome_version": "135",
+  "permissions": [
+    "nativeMessaging",
+    "scripting",
+    "storage",
+    "tabGroups",
+    "userScripts"
+  ],
+  "host_permissions": [
+    "<all_urls>"
+  ],
+  "background": {
+    "service_worker": "background.js"
+  },
+  "action": {
+    "default_title": "Rook",
+    "default_popup": "popup.html",
+    "default_icon": {
+      "16": "icons/16.png",
+      "32": "icons/32.png"
+    }
+  },
+  "options_page": "options.html",
+  "icons": {
+    "16": "icons/16.png",
+    "32": "icons/32.png",
+    "48": "icons/48.png",
+    "128": "icons/128.png"
+  }
+}
