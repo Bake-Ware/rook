@@ -1,4 +1,4 @@
-# Firmware: the Rook remote on Rook Core, and the hub's firmware feed
+# Firmware: the Rook remote and the mote on Rook Core, and the hub's firmware feed
 
 Parity brief E1. The live band's ESP32 devices run 0.5 firmware and go dark at the switchover. This is the first of
 them on Rook Core: the ESP32-S3 button remote. Code in `firmware/`, the hub's side in the built-in plugin
@@ -11,6 +11,7 @@ them on Rook Core: the ESP32-S3 button remote. Code in `firmware/`, the hub's si
 | `firmware/rookcore/` | A Rook Core worker for small devices, in portable C++17: Ed25519, X25519, HKDF and ChaCha20-Poly1305 (Monocypher 4.0.2, vendored), the Telesthete link (`rc_tele`: SPEC v1.2 at the pinned 92bcae0, written from the spec), HTTP/1.1 and WebSocket over any byte stream (`rc_net`), and the worker (`rc_worker`): knock, the link exchange, heartbeat, calls, events, as docs/protocol.md and docs/link-design.md say. JSON is ArduinoJson 7.4.2, vendored. |
 | `firmware/remoteapp/` | What the remote does, apart from its board: its caps, the screen, the buttons' meaning, the menu, and its side of an update. |
 | `firmware/remote/` | The ESP32-S3 build (PlatformIO, Arduino): Wi-Fi, NVS, the SSD1306, the PCF8574 and GPIO buttons, the firmware slots (esp_ota and the bootloader's rollback), TLS. |
+| `firmware/mote/` | The mote: a Wi-Fi board with a screen (below). Its caps and its board profiles. |
 | `firmware/host/` | The same rookcore and remote app built for a PC, with a stand-in board: a text screen on stdout, settings in files, two firmware slots in files with the bootloader's rollback emulated. `tests/test_firmware.py` runs it against a real hub. |
 
 ## The remote
@@ -62,6 +63,45 @@ waits for approval, as any worker (R2).
 2.5), so a man in the middle cannot link the remote anywhere. The certificate is not checked unless the build is given
 one (`-DROOK_CA_PEM=...`), as 0.5's remote did not check it either: until approval, a knock and its join token could
 be read by whoever answers the address (Needs Bake).
+
+## The mote
+
+A mote is a small Wi-Fi board with a screen that is a worker: `firmware/mote/`. It uses rookcore as the remote does
+(knock, link, heartbeat, calls, events), and shares nothing with 0.5: a new device, joined with a join token (R3) or
+by knocking and being approved (R2). Its ESP32 glue (Wi-Fi, NVS, TLS, esp_ota) and its side of an update are written
+out again in `mote/src/main.cpp` rather than shared with the remote's; one library for both is a later tidy.
+
+**Boards.** A board is a profile in `firmware/mote/src/boards/`, picked by its env in `platformio.ini`: its pins, the
+kind the firmware feed files its builds under, and `PARTS`, the parts known on its I2C bus, each with `served` false
+until the firmware has caps for it. The first is the Waveshare ESP32-S3-LCD-1.47B (ESP32-S3R8, 16 MB flash, 8 MB
+octal PSRAM, ST7789 172x320, QMI8658, microSD, battery sense, one RGB LED), kind `mote-waveshare-s3-lcd-147b`. It is
+to live in a Wiimote's shell, so its profile already names the button expander (0x20), the PixArt IR camera (0x58)
+and the Nunchuk (0x52); `device.info` says which answer on the bus. Not driven yet: the IMU, those three, the RGB
+LED, the BOOT button, an I2S microphone and amplifier, an IR LED. The microSD slot is never opened, so a card in it
+is left as it is.
+
+| | |
+|---|---|
+| `worker.ping` | `{pong: true, at, uptime}`; `at` is 0 until the mote has the time from the network (SNTP). |
+| `device.info` | Board, chip, memory, firmware kind, version and slot, Wi-Fi, the screen and what it shows, the board's parts and which are present. |
+| `screen.text {text, seconds, size, color, background}` | Text on the screen, wrapped. `seconds` 0 keeps it; empty text brings the status page back. ASCII font. |
+| `battery.status` | `{volts, percent, status, usb}`. The board gives no charger signal: `status` is worked out from the voltage and whether a computer is on the USB plug. |
+| `firmware.status`, `firmware.begin`, `firmware.write`, `firmware.finish`; event `firmware.ask` | The firmware feed's side, as the remote's (below): two 6.4 MB slots, a new build on trial until a hub answers. |
+
+The status page shows the moniker, the worker's state, Wi-Fi, the battery and the version. Settings are in NVS
+`rook-mote` (`seed`, `wifi` as JSON `[{ssid, pass}]`, `wifi_last`, `name`, `rot`) and `rook-core`, as the remote's.
+The name is `mote-` and the MAC's last four digits until one is saved.
+
+**Setting one up** (over USB, 115200 baud): the console takes `wifi <ssid> <password>`, `hub <url>`, `name <name>`,
+`token <join token>`, `rot <0-3>`, `forget` (the approval: it knocks again, same key), `status`, `restart`.
+`firmware/mote/scripts/mote_setup.py` sends them, with the Wi-Fi password and the join token read from files so
+neither is typed on a command line or printed. Mint the token (`worker.join-token`) last: it lasts ten minutes.
+
+**Proof (14 December 2026).** One Waveshare ESP32-S3-LCD-1.47B was flashed over USB, joined Wi-Fi, joined the live
+hub with a join token, linked, and answered `worker.ping`, `device.info`, `battery.status`, `screen.text` and
+`firmware.status` through the hub; the feed's `firmware.list` names it as a device. **Not verified:** what the
+screen looks like (nobody looked at it: colours, rotation and the 34-column offset are the driver's defaults for this
+panel), a build sent by the feed and the bootloader's rollback on this board, and a restart without USB power.
 
 ## The firmware feed (built-in plugin `firmware`)
 

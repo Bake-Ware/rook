@@ -1,0 +1,1115 @@
+// A Rook mote on Rook Core: a small Wi-Fi board with a screen that is a worker. This file is
+// the device: Wi-Fi, NVS, the screen, the battery, the firmware slots (esp_ota, with the
+// bootloader's rollback), TLS, the serial console and the mote's caps. How it speaks to the
+// hub is rookcore; which pins and parts a board has is its profile (board.h, boards/).
+//
+// Caps: worker.ping, device.info, screen.text, battery.status (a board with a battery sense),
+// and the firmware feed's side (firmware.status, firmware.begin, firmware.write,
+// firmware.finish; event firmware.ask), as docs/firmware.md says.
+//
+// Settings (NVS): "rook-mote" holds the device's own (seed, wifi as JSON [{ssid, pass}],
+// wifi_last, name, rot), "rook-core" the worker's (link_secret, identity, hub, token, trial_s).
+//
+// A serial console (115200, over USB) sets it up: "wifi <ssid> <password>", "hub <url>",
+// "name <name>", "token <join token>", "rot <0-3>", "forget", "status", "restart".
+// scripts/mote_setup.py sends them from files, so a password is never typed on a command line.
+#include <Arduino.h>
+#include <Adafruit_GFX.h>
+#include <Adafruit_ST7789.h>
+#include <Preferences.h>
+#include <SPI.h>
+#include <WiFi.h>
+#include <WiFiClientSecure.h>
+#include <Wire.h>
+#include <esp_ota_ops.h>
+#include <esp_random.h>
+#include <esp_timer.h>
+#include <lwip/etharp.h>
+#include <lwip/netif.h>
+#include <lwip/priv/tcpip_priv.h>
+#include <lwip/tcpip.h>
+#include <sys/time.h>
+
+#include "board.h"
+#include "rc_crypto.h"
+#include "rc_mark.h"
+#include "rc_worker.h"
+
+#ifndef ROOK_FW_VERSION
+#define ROOK_FW_VERSION "0.1.1"
+#endif
+#ifndef ROOK_HUB
+#define ROOK_HUB ""
+#endif
+#ifndef ROOK_TRIAL_S
+#define ROOK_TRIAL_S 300                       // a new build's window to reach a hub when none set one
+#endif
+
+RC_FIRMWARE_MARK(ROOK_KIND, ROOK_FW_VERSION)
+
+// A new build is kept only once it reaches a Rook Core hub (Mote::reached), not as soon as it
+// boots, which is what the Arduino core would do otherwise.
+extern "C" bool verifyRollbackLater() { return true; }
+
+static const char* NS = "rook-mote";
+static const char* NS_CORE = "rook-core";
+static const uint32_t TASK_STACK = 12288, WORKER_STACK = 20480;
+static const size_t CHUNK = 8192;              // bytes per firmware.write the feed sends
+static const char* NO_ARGS = R"({"type":"object","additionalProperties":false,"properties":{}})";
+
+static SemaphoreHandle_t log_mu;
+
+static void say(const std::string& line) {
+    xSemaphoreTake(log_mu, portMAX_DELAY);
+    Serial.printf("[%lu] %s\n", (unsigned long)millis(), line.c_str());
+    xSemaphoreGive(log_mu);
+}
+
+static uint64_t now_ms() { return (uint64_t)(esp_timer_get_time() / 1000); }
+
+struct Lock {
+    SemaphoreHandle_t m;
+    explicit Lock(SemaphoreHandle_t x) : m(x) { xSemaphoreTakeRecursive(m, portMAX_DELAY); }
+    ~Lock() { xSemaphoreGiveRecursive(m); }
+};
+
+static void spawn_task(std::function<void()> fn, const char* name, uint32_t stack) {
+    auto* f = new std::function<void()>(std::move(fn));
+    xTaskCreate(
+        [](void* p) {
+            auto* g = (std::function<void()>*)p;
+            (*g)();
+            delete g;
+            vTaskDelete(nullptr);
+        },
+        name, stack, f, 1, nullptr);
+}
+
+// ---- the network ----------------------------------------------------------------------
+
+class EspConn : public rc::Conn {
+public:
+    explicit EspConn(WiFiClient* c) : c_(c) {}
+    ~EspConn() override { close(); }
+    bool write(const uint8_t* p, size_t n) override {
+        size_t off = 0;
+        while (off < n) {
+            size_t w = c_->write(p + off, n - off);
+            if (w == 0) {
+                if (!c_->connected()) return false;
+                delay(1);
+                continue;
+            }
+            off += w;
+        }
+        return true;
+    }
+    int read(uint8_t* buf, size_t n, uint32_t wait_ms) override {
+        uint32_t start = millis();
+        while (true) {
+            int a = c_->available();
+            if (a > 0) {
+                int got = c_->read(buf, n < (size_t)a ? n : (size_t)a);
+                return got > 0 ? got : -1;
+            }
+            if (!c_->connected()) return -1;
+            if (millis() - start >= wait_ms) return 0;
+            delay(1);
+        }
+    }
+    void close() override {
+        if (c_) c_->stop();
+        c_.reset();
+    }
+
+private:
+    std::unique_ptr<WiFiClient> c_;
+};
+
+class EspDialer : public rc::Dialer {
+public:
+    rc::Conn* dial(const std::string& host, uint16_t port, bool tls, std::string& err) override {
+        WiFiClient* c;
+        if (tls) {
+            auto* s = new WiFiClientSecure();
+            // The hub is known by its key, not its certificate: the approval is signed by the
+            // hub key and every link is signed by it (docs/link-design.md 2). A build that sets
+            // ROOK_CA_PEM checks the certificate as well (docs/firmware.md, "TLS").
+#ifdef ROOK_CA_PEM
+            s->setCACert(ROOK_CA_PEM);
+#else
+            s->setInsecure();
+#endif
+            c = s;
+        } else {
+            c = new WiFiClient();
+        }
+        if (!c->connect(host.c_str(), port)) {
+            delete c;
+            err = "cannot connect to " + host + ":" + std::to_string(port);
+            return nullptr;
+        }
+        c->setNoDelay(true);
+        return new EspConn(c);
+    }
+    uint64_t ms() override { return now_ms(); }
+    void random(uint8_t* out, size_t n) override { esp_fill_random(out, n); }
+};
+
+// ---- settings: NVS ----------------------------------------------------------------------
+
+class Nvs {
+public:
+    Nvs() { mu_ = xSemaphoreCreateRecursiveMutex(); }
+    std::string get(const char* ns, const char* key) {
+        Lock l(mu_);
+        Preferences p;
+        if (!p.begin(ns, true)) return "";
+        std::string v = p.isKey(key) ? std::string(p.getString(key, "").c_str()) : "";
+        p.end();
+        return v;
+    }
+    void put(const char* ns, const char* key, const std::string& value) {
+        Lock l(mu_);
+        Preferences p;
+        p.begin(ns, false);
+        p.putString(key, value.c_str());
+        p.end();
+    }
+    void erase(const char* ns, const char* key) {
+        Lock l(mu_);
+        Preferences p;
+        p.begin(ns, false);
+        p.remove(key);
+        p.end();
+    }
+    int get_int(const char* ns, const char* key, int fallback) {
+        Lock l(mu_);
+        Preferences p;
+        if (!p.begin(ns, true)) return fallback;
+        int v = p.getInt(key, fallback);
+        p.end();
+        return v;
+    }
+    void put_int(const char* ns, const char* key, int value) {
+        Lock l(mu_);
+        Preferences p;
+        p.begin(ns, false);
+        p.putInt(key, value);
+        p.end();
+    }
+    bool get_bytes(const char* ns, const char* key, uint8_t* out, size_t n) {
+        Lock l(mu_);
+        Preferences p;
+        if (!p.begin(ns, true)) return false;
+        bool ok = p.getBytesLength(key) == n && p.getBytes(key, out, n) == n;
+        p.end();
+        return ok;
+    }
+    void put_bytes(const char* ns, const char* key, const uint8_t* data, size_t n) {
+        Lock l(mu_);
+        Preferences p;
+        p.begin(ns, false);
+        p.putBytes(key, data, n);
+        p.end();
+    }
+
+private:
+    SemaphoreHandle_t mu_;
+};
+
+class CoreStore : public rc::Store {
+public:
+    explicit CoreStore(Nvs& n) : n_(n) {}
+    std::string get(const char* key) override { return n_.get(NS_CORE, key); }
+    void put(const char* key, const std::string& v) override { n_.put(NS_CORE, key, v); }
+    void erase(const char* key) override { n_.erase(NS_CORE, key); }
+
+private:
+    Nvs& n_;
+};
+
+// ---- the firmware slots: esp_ota, and the bootloader's rollback (U5) ------------------------
+
+class OtaSlots {
+public:
+    std::string running() {
+        const esp_partition_t* p = esp_ota_get_running_partition();
+        return p ? p->label : "?";
+    }
+    size_t room() {
+        const esp_partition_t* p = esp_ota_get_next_update_partition(nullptr);
+        return p ? p->size : 0;
+    }
+    bool trial() {
+        esp_ota_img_states_t st;
+        const esp_partition_t* p = esp_ota_get_running_partition();
+        return p && esp_ota_get_state_partition(p, &st) == ESP_OK && st == ESP_OTA_IMG_PENDING_VERIFY;
+    }
+    bool begin(size_t size, std::string& err) {
+        abort();
+        next_ = esp_ota_get_next_update_partition(nullptr);
+        if (!next_) { err = "this device has no spare firmware slot"; return false; }
+        if (size > next_->size) {
+            err = "the build (" + std::to_string(size) + " bytes) is bigger than the spare slot (" +
+                  std::to_string(next_->size) + ")";
+            return false;
+        }
+        esp_err_t e = esp_ota_begin(next_, size, &h_);
+        if (e != ESP_OK) { err = std::string("the spare slot could not be opened: ") + esp_err_to_name(e); return false; }
+        open_ = true;
+        return true;
+    }
+    bool write(const uint8_t* data, size_t n, std::string& err) {
+        if (!open_) { err = "no update is open"; return false; }
+        esp_err_t e = esp_ota_write(h_, data, n);
+        if (e != ESP_OK) { err = std::string("the flash write failed: ") + esp_err_to_name(e); return false; }
+        return true;
+    }
+    bool finish(std::string& err) {
+        if (!open_) { err = "no update is open"; return false; }
+        open_ = false;
+        esp_err_t e = esp_ota_end(h_);              // checks the image is one for this chip
+        if (e != ESP_OK) { err = std::string("not a build for this board: ") + esp_err_to_name(e); return false; }
+        e = esp_ota_set_boot_partition(next_);
+        if (e != ESP_OK) { err = std::string("could not boot it next: ") + esp_err_to_name(e); return false; }
+        return true;
+    }
+    void abort() {
+        if (open_) esp_ota_abort(h_);
+        open_ = false;
+    }
+    void keep() { esp_ota_mark_app_valid_cancel_rollback(); }
+    void back() { esp_ota_mark_app_invalid_rollback_and_reboot(); }
+
+private:
+    const esp_partition_t* next_ = nullptr;
+    esp_ota_handle_t h_ = 0;
+    bool open_ = false;
+};
+
+// ---- the screen: an ST7789 on SPI; lines of text in the built-in 6x8 font, scaled ------------
+
+static uint16_t rgb565(uint32_t rgb) {
+    return (uint16_t)(((rgb >> 8) & 0xF800) | ((rgb >> 5) & 0x07E0) | ((rgb >> 3) & 0x001F));
+}
+
+struct Line {
+    std::string text;
+    uint8_t size = 2;
+    uint32_t color = 0xFFFFFF;
+};
+
+class Screen {
+public:
+    static const int MARGIN_X = 4, MARGIN_Y = 8;   // the panel's corners are rounded
+    Adafruit_ST7789 tft{&SPI, board::LCD_CS, board::LCD_DC, board::LCD_RST};
+    bool ok = false;
+    int rotation = 0;
+
+    void begin(int rot) {
+        SPI.begin(board::LCD_SCLK, -1, board::LCD_MOSI, board::LCD_CS);
+        tft.init(board::LCD_W, board::LCD_H);
+        tft.setSPISpeed(board::LCD_HZ);
+        rotation = rot & 3;
+        tft.setRotation(rotation);
+        tft.setTextWrap(false);
+        tft.fillScreen(0);
+        ledcSetup(0, 5000, 8);
+        ledcAttachPin(board::LCD_BL, 0);
+        light(board::LCD_BRIGHT);
+        ok = true;
+    }
+    void light(uint8_t level) { ledcWrite(0, board::LCD_BL_ON ? level : 255 - level); }
+    int width() { return tft.width(); }
+    int height() { return tft.height(); }
+    int columns(int size) { return (tft.width() - 2 * MARGIN_X) / (6 * size); }
+    int rows(int size) { return (tft.height() - 2 * MARGIN_Y) / (8 * size + 2); }
+    // Each line over its own background, the rest of the panel cleared: nothing flickers.
+    void draw(const std::vector<Line>& lines, uint32_t background, bool clear) {
+        if (!ok) return;
+        uint16_t bg = rgb565(background);
+        if (clear) tft.fillScreen(bg);
+        int y = MARGIN_Y;
+        for (auto& l : lines) {
+            int h = 8 * l.size + 2;
+            if (y + h > tft.height() - MARGIN_Y + 2) break;
+            std::string t = l.text;
+            int cols = columns(l.size);
+            if ((int)t.size() > cols) t.resize(cols);
+            t.append(cols - t.size(), ' ');
+            tft.setTextSize(l.size);
+            tft.setTextColor(rgb565(l.color), bg);
+            tft.setCursor(MARGIN_X, y);
+            tft.print(t.c_str());
+            y += h;
+        }
+        if (!clear && y < tft.height()) tft.fillRect(0, y, tft.width(), tft.height() - y, bg);
+    }
+};
+
+// ---- the gateway's MAC (B2), read from lwIP's ARP table on its own thread ------------------------
+
+struct GatewayCall {
+    tcpip_api_call_data base;
+    uint8_t mac[6];
+    bool ok;
+};
+
+static err_t gateway_lookup(tcpip_api_call_data* d) {
+    auto* c = (GatewayCall*)d;
+    netif* n = netif_default;
+    if (!n || ip4_addr_isany_val(*netif_ip4_gw(n))) return ERR_IF;
+    eth_addr* e = nullptr;
+    const ip4_addr_t* ip = nullptr;
+    if (etharp_find_addr(n, netif_ip4_gw(n), &e, &ip) >= 0 && e) {
+        memcpy(c->mac, e->addr, 6);
+        c->ok = true;
+    }
+    return ERR_OK;
+}
+
+// ---- text ---------------------------------------------------------------------------------------
+
+// The built-in font is ASCII: anything else becomes one '?' per character.
+static std::string ascii(const std::string& s) {
+    std::string out;
+    for (size_t i = 0; i < s.size(); i++) {
+        unsigned char c = (unsigned char)s[i];
+        if (c == '\n' || (c >= 0x20 && c < 0x7F)) out += (char)c;
+        else if (c == '\t') out += ' ';
+        else if (c >= 0xC0) out += '?';                  // a UTF-8 lead byte; its followers are dropped
+        else if (c < 0x80 && c != '\r') out += '?';
+    }
+    return out;
+}
+
+static std::vector<std::string> wrap(const std::string& text, int cols) {
+    std::vector<std::string> lines;
+    if (cols < 1) return lines;
+    size_t start = 0;
+    while (start <= text.size()) {
+        size_t nl = text.find('\n', start);
+        std::string para = text.substr(start, nl == std::string::npos ? std::string::npos : nl - start);
+        std::string line;
+        size_t i = 0;
+        while (i < para.size()) {
+            size_t sp = para.find(' ', i);
+            std::string word = para.substr(i, sp == std::string::npos ? std::string::npos : sp - i);
+            i = sp == std::string::npos ? para.size() : sp + 1;
+            while ((int)word.size() > cols) {                // a word longer than a line is cut
+                if (!line.empty()) { lines.push_back(line); line.clear(); }
+                lines.push_back(word.substr(0, cols));
+                word.erase(0, cols);
+            }
+            if (line.empty()) line = word;
+            else if ((int)(line.size() + 1 + word.size()) <= cols) line += " " + word;
+            else { lines.push_back(line); line = word; }
+        }
+        lines.push_back(line);
+        if (nl == std::string::npos) break;
+        start = nl + 1;
+    }
+    return lines;
+}
+
+static bool parse_color(const std::string& s, uint32_t& out) {
+    static const struct { const char* name; uint32_t rgb; } NAMES[] = {
+        {"white", 0xFFFFFF}, {"black", 0x000000}, {"red", 0xFF3030}, {"green", 0x30E060}, {"blue", 0x4080FF},
+        {"yellow", 0xFFD030}, {"orange", 0xFF9020}, {"cyan", 0x30D0E0}, {"magenta", 0xE040E0}, {"grey", 0x909090},
+        {"gray", 0x909090}};
+    for (auto& n : NAMES)
+        if (s == n.name) { out = n.rgb; return true; }
+    if (s.size() == 7 && s[0] == '#') {
+        char* end = nullptr;
+        unsigned long v = strtoul(s.c_str() + 1, &end, 16);
+        if (end && *end == 0) { out = (uint32_t)v; return true; }
+    }
+    return false;
+}
+
+// ---- the mote -----------------------------------------------------------------------------------
+
+class Mote : public rc::Device {
+public:
+    Nvs nvs;
+    CoreStore store_{nvs};
+    OtaSlots ota;
+    EspDialer net;
+    Screen screen;
+    rc::Worker* worker = nullptr;
+    std::string name;
+    volatile bool wifi_dirty = false;
+    SemaphoreHandle_t mu = xSemaphoreCreateRecursiveMutex();      // what is shown, and the update
+    SemaphoreHandle_t wire_mu = xSemaphoreCreateRecursiveMutex();
+
+    // What the screen shows: the status page, or the text screen.text put there.
+    bool showing_text = false;
+    std::vector<Line> text_lines;
+    std::string text_raw;
+    uint32_t text_bg = 0;
+    uint64_t text_until = 0;
+    std::string wstate = "starting";
+    std::atomic<bool> dirty{true}, clear{true};
+    uint64_t drawn_at = 0;
+
+    // The firmware update (U3, U5; docs/firmware.md).
+    std::string up_state = "idle", up_error, up_version;
+    size_t up_size = 0, up_got = 0;
+    uint8_t up_sha[32] = {};
+    rc::Sha256 up_hash;
+    uint32_t up_trial = 0;
+    uint64_t trial_until = 0, restart_at = 0;
+    bool trial = false;
+
+    // ---- rc::Device ----
+    rc::Dialer& dialer() override { return net; }
+    rc::Store& store() override { return store_; }
+    void seed(uint8_t out[32]) override {
+        if (nvs.get_bytes(NS, "seed", out, 32)) return;
+        esp_fill_random(out, 32);
+        nvs.put_bytes(NS, "seed", out, 32);
+    }
+    void log(const std::string& line) override { say(line); }
+    void spawn(std::function<void()> fn, const char* n) override { spawn_task(std::move(fn), n, TASK_STACK); }
+    void sleep(uint32_t ms) override { vTaskDelay(pdMS_TO_TICKS(ms ? ms : 1)); }
+    void facts(JsonObject f) override {
+        f["os"] = "esp32";
+        f["arch"] = board::ARCH;
+        f["hostname"] = name;
+        f["form"] = "esp32";
+        f["version"] = ROOK_FW_VERSION;
+        f["board"] = board::NAME;
+        f["kind"] = ROOK_KIND;
+    }
+    void health(JsonObject h) override {
+        h["heap_free"] = ESP.getFreeHeap();
+        h["uptime"] = (double)now_ms() / 1000.0;
+        h["rssi"] = rssi();
+#ifdef ROOK_BOARD_BATTERY
+        h["battery_volts"] = round(battery_volts() * 100) / 100.0;
+#endif
+    }
+    std::string gateway_mac() override {
+        if (WiFi.status() != WL_CONNECTED) return "";
+        GatewayCall c{};
+        if (tcpip_api_call(gateway_lookup, &c.base) != ERR_OK || !c.ok) return "";
+        char b[18];
+        snprintf(b, sizeof b, "%02x:%02x:%02x:%02x:%02x:%02x", c.mac[0], c.mac[1], c.mac[2], c.mac[3], c.mac[4], c.mac[5]);
+        return b;
+    }
+    std::vector<std::string> macs() override { return {mac()}; }
+    bool online() override { return WiFi.status() == WL_CONNECTED; }
+    void state(const std::string& s) override {
+        bool linked;
+        {
+            Lock l(mu);
+            linked = s == "linked" && wstate != "linked";
+            wstate = s;
+        }
+        dirty = true;
+        if (linked && worker) {
+            // Linked: the device asks its hub which build it should run (docs/firmware.md).
+            JsonDocument p;
+            p["kind"] = ROOK_KIND;
+            p["version"] = ROOK_FW_VERSION;
+            worker->emit("firmware.ask", p.as<JsonVariantConst>());
+        }
+    }
+    void reached() override {
+        Lock l(mu);
+        if (!trial) return;
+        trial = false;
+        ota.keep();
+        nvs.erase(NS_CORE, "trial_s");
+        say("update: this build reached the hub; kept");
+    }
+
+    // ---- the device's own facts ----
+    std::string mac() {
+        String m = WiFi.macAddress();
+        m.toLowerCase();
+        return std::string(m.c_str());
+    }
+    std::string ssid() { return online() ? std::string(WiFi.SSID().c_str()) : ""; }
+    int rssi() { return online() ? WiFi.RSSI() : 0; }
+    std::string ip() { return online() ? std::string(WiFi.localIP().toString().c_str()) : ""; }
+
+#ifdef ROOK_BOARD_BATTERY
+    // The cell's voltage through the board's divider, averaged.
+    float battery_volts() {
+        uint32_t mv = 0;
+        for (int i = 0; i < 8; i++) mv += analogReadMilliVolts(board::BAT_ADC);
+        return (float)mv / 8.0f / 1000.0f * board::BAT_DIVIDER;
+    }
+    // A lithium cell at rest: volts to percent.
+    static int battery_percent(float v) {
+        static const struct { float v; int p; } CURVE[] = {
+            {4.20f, 100}, {4.06f, 90}, {3.98f, 80}, {3.92f, 70}, {3.87f, 60}, {3.82f, 50},
+            {3.79f, 40},  {3.77f, 30}, {3.74f, 20}, {3.68f, 10}, {3.45f, 5},  {3.30f, 0}};
+        if (v >= CURVE[0].v) return 100;
+        for (size_t i = 1; i < sizeof(CURVE) / sizeof(CURVE[0]); i++)
+            if (v >= CURVE[i].v) {
+                float span = CURVE[i - 1].v - CURVE[i].v;
+                return CURVE[i].p + (int)((v - CURVE[i].v) / span * (CURVE[i - 1].p - CURVE[i].p) + 0.5f);
+            }
+        return 0;
+    }
+#endif
+
+    // ---- the screen ----
+    std::vector<Line> status_page() {
+        Lock l(mu);
+        std::vector<Line> p;
+        int cols = screen.columns(2);
+        p.push_back({"ROOK", 3, 0xFFD030});
+        std::string who = worker ? worker->moniker() : "";
+        p.push_back({who.empty() ? name : who, 2, 0xFFFFFF});
+        p.push_back({"", 1, 0});
+        uint32_t c = wstate == "linked" ? 0x30E060 : 0xFF9020;
+        for (auto& w : wrap(wstate, cols)) p.push_back({w, 2, c});
+        p.push_back({"", 1, 0});
+        if (online()) {
+            p.push_back({ssid(), 2, 0x30D0E0});
+            p.push_back({ip(), 2, 0x909090});
+            p.push_back({std::to_string(rssi()) + " dBm", 2, 0x909090});
+        } else {
+            p.push_back({nvs.get(NS, "wifi").empty() ? "no Wi-Fi set" : "no Wi-Fi", 2, 0xFF3030});
+        }
+#ifdef ROOK_BOARD_BATTERY
+        float v = battery_volts();
+        char b[24];
+        snprintf(b, sizeof b, "%.2f V %d%%", v, battery_percent(v));
+        p.push_back({b, 2, 0x909090});
+#endif
+        if (up_state != "idle") p.push_back({"update " + up_state, 2, 0xE040E0});
+        p.push_back({"", 1, 0});
+        p.push_back({"v" ROOK_FW_VERSION + std::string(trial ? " trial" : ""), 1, 0x909090});
+        p.push_back({name, 1, 0x909090});
+        return p;
+    }
+    std::string showing() {
+        Lock l(mu);
+        if (showing_text) return text_raw;
+        std::string s;
+        for (auto& ln : status_page()) s += ln.text + "\n";
+        return s;
+    }
+    void draw() {
+        std::vector<Line> lines;
+        uint32_t bg = 0;
+        {
+            Lock l(mu);
+            if (showing_text) { lines = text_lines; bg = text_bg; }
+        }
+        if (lines.empty() && !showing_text) lines = status_page();
+        screen.draw(lines, bg, clear.exchange(false));
+        drawn_at = now_ms();
+    }
+
+    // ---- the firmware update ----
+    void fill_update(JsonObject o) {
+        Lock l(mu);
+        o["state"] = up_state;
+        if (!up_error.empty()) o["error"] = up_error;
+        if (up_state == "receiving") {
+            o["percent"] = up_size ? (int)(up_got * 100 / up_size) : 0;
+            o["offset"] = up_got;
+        }
+        o["trial"] = trial;
+        o["slot"] = ota.running();
+        o["room"] = ota.room();
+    }
+    void update_failed(const std::string& err) {
+        Lock l(mu);
+        ota.abort();
+        up_state = "failed";
+        up_error = err;
+        say("update: " + err);
+        dirty = true;
+    }
+    bool update_begin(size_t size, const std::string& sha, const std::string& version, uint32_t trial_s, std::string& err) {
+        Lock l(mu);
+        if (!rc::unhex(sha, up_sha, 32)) { err = "sha256 is the build's SHA-256, 64 hex characters"; return false; }
+        if (up_state == "receiving") ota.abort();           // a new one replaces it
+        if (!ota.begin(size, err)) {
+            up_state = "failed";
+            up_error = err;
+            return false;
+        }
+        up_hash = rc::Sha256();
+        up_size = size;
+        up_got = 0;
+        up_version = version;
+        up_trial = trial_s ? trial_s : ROOK_TRIAL_S;
+        up_error.clear();
+        up_state = "receiving";
+        dirty = true;
+        return true;
+    }
+    bool update_write(const uint8_t* data, size_t n, std::string& err) {
+        Lock l(mu);
+        if (up_got + n > up_size) { err = "more bytes than firmware.begin said"; return false; }
+        if (!ota.write(data, n, err)) return false;
+        up_hash.update(data, n);
+        up_got += n;
+        return true;
+    }
+    bool update_finish(std::string& err) {
+        Lock l(mu);
+        if (up_got != up_size) {
+            err = "only " + std::to_string(up_got) + " of " + std::to_string(up_size) + " bytes arrived";
+            return false;
+        }
+        uint8_t got[32];
+        up_hash.final(got);
+        if (memcmp(got, up_sha, 32) != 0) {
+            err = "the build's SHA-256 is " + rc::hex(got, 32) + ", not the one given";
+            return false;
+        }
+        if (!ota.finish(err)) return false;
+        nvs.put_int(NS_CORE, "trial_s", (int)up_trial);     // the window the hub set (U3)
+        up_state = "restarting";
+        restart_at = now_ms() + 2000;                        // the reply and the log line go out first
+        dirty = true;
+        return true;
+    }
+
+    void begin_trial() {
+        if (!ota.trial()) return;
+        int s = nvs.get_int(NS_CORE, "trial_s", ROOK_TRIAL_S);
+        trial = true;
+        trial_until = now_ms() + (uint64_t)(s > 0 ? s : ROOK_TRIAL_S) * 1000;
+        say("update: this build is on trial; it is kept once a Rook Core hub answers");
+    }
+
+    void tick() {
+        uint64_t now = now_ms();
+        bool back = false, restart = false;
+        {
+            Lock l(mu);
+            if (showing_text && text_until && now >= text_until) {
+                showing_text = false;
+                text_until = 0;
+                clear = true;
+                dirty = true;
+            }
+            if (trial && now >= trial_until) back = true;
+            if (restart_at && now >= restart_at) restart = true;
+            if (!showing_text && now - drawn_at >= 5000) dirty = true;   // the signal and the battery move
+        }
+        if (back) {
+            say("update: no Rook Core hub answered in the trial window; going back to the build before");
+            nvs.erase(NS_CORE, "trial_s");
+            delay(200);
+            ota.back();
+        }
+        if (restart) {
+            say("update: written and checked; restarting into it");
+            delay(300);
+            ESP.restart();
+        }
+        if (dirty.exchange(false)) draw();
+    }
+
+    void caps(rc::Worker& w);
+};
+
+static Mote mote;
+static rc::Worker* worker;
+
+static const char* reset_reason() {
+    switch (esp_reset_reason()) {
+        case ESP_RST_POWERON: return "power on";
+        case ESP_RST_SW: return "restart";
+        case ESP_RST_PANIC: return "crash";
+        case ESP_RST_INT_WDT:
+        case ESP_RST_TASK_WDT:
+        case ESP_RST_WDT: return "watchdog";
+        case ESP_RST_DEEPSLEEP: return "deep sleep";
+        case ESP_RST_BROWNOUT: return "brownout";
+        default: return "other";
+    }
+}
+
+void Mote::caps(rc::Worker& w) {
+    w.cap("worker.ping",
+          "Whether this worker answers: gives pong true and at, the worker's clock in seconds since 1970 (0 until "
+          "it has the time from the network), and uptime in seconds.",
+          NO_ARGS, [](rc::Call& c) {
+              struct timeval tv;
+              gettimeofday(&tv, nullptr);
+              c.result["pong"] = true;
+              c.result["at"] = tv.tv_sec > 1600000000 ? (double)tv.tv_sec + tv.tv_usec / 1e6 : 0.0;
+              c.result["uptime"] = (double)now_ms() / 1000.0;
+              return true;
+          });
+
+    w.cap("device.info",
+          "What this device is: its board and chip, memory, firmware kind, version and slot, Wi-Fi, the screen's "
+          "size and what it shows, and the parts its board profile knows on its I2C bus, each present or not.",
+          NO_ARGS, [this](rc::Call& c) {
+              JsonObject r = c.result.to<JsonObject>();
+              r["name"] = name;
+              r["moniker"] = worker ? worker->moniker() : "";
+              r["board"] = board::NAME;
+              r["kind"] = ROOK_KIND;
+              r["version"] = ROOK_FW_VERSION;
+              r["slot"] = ota.running();
+              r["trial"] = trial;
+              JsonObject chip = r["chip"].to<JsonObject>();
+              chip["model"] = ESP.getChipModel();
+              chip["revision"] = ESP.getChipRevision();
+              chip["cores"] = ESP.getChipCores();
+              chip["mhz"] = ESP.getCpuFreqMHz();
+              chip["sdk"] = ESP.getSdkVersion();
+              JsonObject mem = r["memory"].to<JsonObject>();
+              mem["heap_free"] = ESP.getFreeHeap();
+              mem["heap_low"] = ESP.getMinFreeHeap();
+              mem["psram"] = ESP.getPsramSize();
+              mem["psram_free"] = ESP.getFreePsram();
+              mem["flash"] = ESP.getFlashChipSize();
+              JsonObject wifi = r["wifi"].to<JsonObject>();
+              wifi["ssid"] = ssid();
+              wifi["rssi"] = rssi();
+              wifi["ip"] = ip();
+              wifi["mac"] = mac();
+              wifi["channel"] = online() ? WiFi.channel() : 0;
+              r["hub"] = worker ? worker->hub() : "";
+              r["uptime"] = (double)now_ms() / 1000.0;
+              r["started_by"] = reset_reason();
+              JsonObject s = r["screen"].to<JsonObject>();
+              s["width"] = screen.width();
+              s["height"] = screen.height();
+              s["rotation"] = screen.rotation;
+              s["columns"] = screen.columns(2);
+              s["rows"] = screen.rows(2);
+              s["showing"] = showing();
+              // The board's parts (its profile), and whether each answers on the bus now.
+              JsonArray parts = r["parts"].to<JsonArray>();
+              {
+                  Lock l(wire_mu);
+                  for (auto& p : board::PARTS) {
+                      JsonObject o = parts.add<JsonObject>();
+                      o["name"] = p.name;
+                      o["what"] = p.what;
+                      char a[8];
+                      snprintf(a, sizeof a, "0x%02x", p.address);
+                      o["address"] = a;
+                      Wire.beginTransmission(p.address);
+                      o["present"] = Wire.endTransmission() == 0;
+                      o["served"] = p.served;
+                  }
+              }
+              return true;
+          });
+
+    w.cap("screen.text",
+          "Show text on this device's screen, wrapped to its width. seconds: how long it stays before the status "
+          "page comes back (0, the default, keeps it until the next call). size 1 to 6 (default 2: about 13 "
+          "characters by 17 lines held upright). color and background: a name (white, black, red, green, blue, "
+          "yellow, orange, cyan, magenta, grey) or #rrggbb. Empty text brings the status page back. The font is "
+          "ASCII; other characters show as ?.",
+          R"({"type":"object","additionalProperties":false,"required":["text"],"properties":{"text":{"type":"string"},"seconds":{"type":"number","minimum":0},"size":{"type":"integer","minimum":1,"maximum":6},"color":{"type":"string"},"background":{"type":"string"}}})",
+          [this](rc::Call& c) {
+              std::string text = ascii(c.args["text"] | "");
+              int size = c.args["size"] | 2;
+              if (size < 1 || size > 6) {
+                  c.message = "size is 1 to 6.";
+                  c.next = "Call screen.text with size from 1 (smallest) to 6.";
+                  return false;
+              }
+              uint32_t fg = 0xFFFFFF, bg = 0x000000;
+              for (auto key : {"color", "background"}) {
+                  if (c.args[key].isNull()) continue;
+                  if (!parse_color(c.args[key] | "", key[0] == 'c' ? fg : bg)) {
+                      c.message = std::string(key) + " is not a colour this screen knows.";
+                      c.next = "Give a name (white, black, red, green, blue, yellow, orange, cyan, magenta, grey) or #rrggbb.";
+                      return false;
+                  }
+              }
+              double seconds = c.args["seconds"] | 0.0;
+              int cols = screen.columns(size), rows = screen.rows(size);
+              std::vector<std::string> lines = text.empty() ? std::vector<std::string>() : wrap(text, cols);
+              {
+                  Lock l(mu);
+                  showing_text = !text.empty();
+                  text_raw = text;
+                  text_bg = bg;
+                  text_lines.clear();
+                  for (int i = 0; i < (int)lines.size() && i < rows; i++) text_lines.push_back({lines[i], (uint8_t)size, fg});
+                  text_until = showing_text && seconds > 0 ? now_ms() + (uint64_t)(seconds * 1000) : 0;
+                  clear = true;
+                  dirty = true;
+              }
+              c.result["shown"] = !text.empty();
+              c.result["columns"] = cols;
+              c.result["rows"] = rows;
+              c.result["lines"] = lines.size();
+              c.result["cut"] = (int)lines.size() > rows;       // more lines than the screen holds
+              return true;
+          });
+
+#ifdef ROOK_BOARD_BATTERY
+    w.cap("battery.status",
+          "This device's battery: volts at the cell, percent charged (a lithium cell's curve), status (charging, "
+          "fully-charged or discharging) and usb, whether a computer is on its USB plug. The board gives no charger "
+          "signal, so status is worked out: on USB, or at 4.15 V and above, it is charging, or fully-charged from "
+          "4.15 V; otherwise discharging. With no cell fitted it reads the charger's own voltage.",
+          NO_ARGS, [this](rc::Call& c) {
+              float v = battery_volts();
+              bool usb = Serial.isPlugged();
+              c.result["volts"] = round(v * 100) / 100.0;
+              c.result["percent"] = battery_percent(v);
+              c.result["status"] = v >= 4.15f ? "fully-charged" : usb ? "charging" : "discharging";
+              c.result["usb"] = usb;
+              return true;
+          });
+#endif
+
+    // The firmware feed's side (docs/firmware.md): the hub sends a build in pieces over the link.
+    w.cap("firmware.status",
+          "This device's kind and running version, the update's state, its firmware slots, and the size of piece "
+          "firmware.write takes (chunk).",
+          R"({"type":"object","properties":{}})", [this](rc::Call& c) {
+              c.result["kind"] = ROOK_KIND;
+              c.result["version"] = ROOK_FW_VERSION;
+              c.result["chunk"] = CHUNK;
+              c.result["asked"] = false;
+              fill_update(c.result.as<JsonObject>());
+              return true;
+          });
+
+    w.cap("firmware.begin",
+          "Start taking a build into the spare slot: its version, size in bytes and SHA-256 (hex), and trial, the "
+          "seconds the new build has to reach a Rook Core hub before the device goes back to this one (default 300).",
+          R"({"type":"object","required":["size","sha256"],"properties":{"version":{"type":"string"},"size":{"type":"integer","minimum":1},"sha256":{"type":"string"},"trial":{"type":"integer","minimum":0}}})",
+          [this](rc::Call& c) {
+              std::string err;
+              if (!update_begin((size_t)(c.args["size"] | 0), c.args["sha256"] | "", c.args["version"] | "",
+                                (uint32_t)(c.args["trial"] | ROOK_TRIAL_S), err)) {
+                  c.message = "The update could not start: " + err + ".";
+                  c.next = "firmware.status shows the spare slot's room; send a build that fits.";
+                  return false;
+              }
+              c.result["chunk"] = CHUNK;
+              c.result["offset"] = 0;
+              return true;
+          });
+
+    w.cap("firmware.write",
+          "The next piece of the build firmware.begin started: offset (bytes taken so far) and data (base64).",
+          R"({"type":"object","required":["offset","data"],"properties":{"offset":{"type":"integer","minimum":0},"data":{"type":"string"}}})",
+          [this](rc::Call& c) {
+              size_t at = (size_t)(c.args["offset"] | (int64_t)0);
+              std::string raw, err;
+              {
+                  Lock l(mu);
+                  if (up_state != "receiving") {
+                      c.message = "No update is being taken (state " + up_state + ").";
+                      c.next = "Call firmware.begin first.";
+                      return false;
+                  }
+                  if (at != up_got) {
+                      c.message = "This piece starts at " + std::to_string(at) + "; the next byte is " +
+                                  std::to_string(up_got) + ".";
+                      c.next = "Send the piece that starts at " + std::to_string(up_got) + ".";
+                      c.result["offset"] = up_got;
+                      return false;
+                  }
+              }
+              if (!rc::unb64(c.args["data"] | "", raw)) {
+                  c.message = "data is not base64.";
+                  c.next = "Send the piece as standard base64 with padding.";
+                  return false;
+              }
+              if (!update_write((const uint8_t*)raw.data(), raw.size(), err)) {
+                  update_failed(err);
+                  c.message = "The piece could not be written: " + err + ".";
+                  c.next = "Start again with firmware.begin.";
+                  return false;
+              }
+              Lock l(mu);
+              c.result["offset"] = up_got;
+              return true;
+          });
+
+    w.cap("firmware.finish",
+          "Check the build firmware.begin and firmware.write sent against its SHA-256, boot it next, and restart "
+          "into it. It is on trial until it reaches a Rook Core hub.",
+          R"({"type":"object","properties":{}})", [this](rc::Call& c) {
+              std::string err;
+              if (!update_finish(err)) {
+                  update_failed(err);
+                  c.message = "The build was not taken: " + err + ".";
+                  c.next = "Send it again from firmware.begin.";
+                  return false;
+              }
+              c.result["restarting"] = true;
+              c.result["version"] = up_version;
+              return true;
+          });
+}
+
+// ---- Wi-Fi: the saved networks, the last one used first ----------------------------------------------
+
+static void wifi_task() {
+    uint32_t wait = 0;
+    while (true) {
+        if (WiFi.status() == WL_CONNECTED && !mote.wifi_dirty) {
+            vTaskDelay(pdMS_TO_TICKS(1000));
+            continue;
+        }
+        mote.wifi_dirty = false;
+        JsonDocument d;
+        deserializeJson(d, mote.nvs.get(NS, "wifi"));
+        std::vector<std::pair<std::string, std::string>> nets;
+        std::string last = mote.nvs.get(NS, "wifi_last");
+        for (JsonObjectConst n : d.as<JsonArrayConst>()) {
+            std::string ssid = n["ssid"] | "", pass = n["pass"] | "";
+            if (ssid == last) nets.insert(nets.begin(), {ssid, pass});
+            else nets.push_back({ssid, pass});
+        }
+        if (nets.empty()) {
+            vTaskDelay(pdMS_TO_TICKS(2000));
+            continue;
+        }
+        bool joined = false;
+        for (auto& n : nets) {
+            say("wifi: joining " + n.first);
+            WiFi.disconnect();
+            WiFi.begin(n.first.c_str(), n.second.c_str());
+            uint32_t start = millis();
+            while (WiFi.status() != WL_CONNECTED && millis() - start < 15000) vTaskDelay(pdMS_TO_TICKS(100));
+            if (WiFi.status() == WL_CONNECTED) {
+                mote.nvs.put(NS, "wifi_last", n.first);
+                say("wifi: on " + n.first + " as " + mote.ip());
+                joined = true;
+                break;
+            }
+        }
+        mote.dirty = true;
+        if (joined) {
+            wait = 0;
+        } else {
+            say("wifi: none of the saved networks took this device");
+            wait = wait ? (wait * 2 > 30000 ? 30000 : wait * 2) : 1000;
+            vTaskDelay(pdMS_TO_TICKS(wait));
+        }
+    }
+}
+
+// ---- the serial console ------------------------------------------------------------------------------
+// One command a line. Words are parted by tabs when the line has one (so an SSID or a password
+// may hold spaces), else by the first spaces. Nothing secret is echoed.
+
+static void restart_soon(const std::string& why) {
+    say(why + "; restarting");
+    delay(300);
+    ESP.restart();
+}
+
+static void console(const std::string& line) {
+    char sep = line.find('\t') != std::string::npos ? '\t' : ' ';
+    size_t sp = line.find(sep);
+    std::string verb = line.substr(0, sp), rest = sp == std::string::npos ? "" : line.substr(sp + 1);
+    if (verb == "wifi" && !rest.empty()) {
+        size_t s2 = rest.find(sep);
+        std::string ssid = rest.substr(0, s2), pass = s2 == std::string::npos ? "" : rest.substr(s2 + 1);
+        JsonDocument d;
+        deserializeJson(d, mote.nvs.get(NS, "wifi"));
+        JsonDocument out;
+        JsonArray a = out.to<JsonArray>();
+        JsonObject first = a.add<JsonObject>();
+        first["ssid"] = ssid;
+        first["pass"] = pass;
+        for (JsonObjectConst n : d.as<JsonArrayConst>())
+            if (std::string(n["ssid"] | "") != ssid) a.add(n);
+        std::string j;
+        serializeJson(out, j);
+        mote.nvs.put(NS, "wifi", j);
+        mote.wifi_dirty = true;
+        say("saved Wi-Fi " + ssid);
+    } else if (verb == "hub" && !rest.empty()) {
+        mote.nvs.put(NS_CORE, "hub", rest);
+        restart_soon("hub saved: " + rest);
+    } else if (verb == "name" && !rest.empty()) {
+        mote.nvs.put(NS, "name", rest);
+        restart_soon("name saved: " + rest);
+    } else if (verb == "token" && !rest.empty()) {
+        mote.nvs.put(NS_CORE, "token", rest);
+        restart_soon("join token saved");
+    } else if (verb == "rot" && !rest.empty()) {
+        mote.nvs.put_int(NS, "rot", atoi(rest.c_str()) & 3);
+        restart_soon("rotation saved");
+    } else if (verb == "forget") {
+        // The hub's approval and any join token: the next start knocks again, with the same key.
+        mote.nvs.erase(NS_CORE, "identity");
+        mote.nvs.erase(NS_CORE, "token");
+        restart_soon("approval forgotten");
+    } else if (verb == "status") {
+        say("Rook mote " ROOK_FW_VERSION " (" ROOK_KIND ") on " + mote.ota.running() + "; name " + mote.name +
+            "; moniker " + worker->moniker() + "; key " + worker->key_hex() + "; hub " + worker->hub() + "; " +
+            worker->status() + "; wifi " + mote.ssid() + " " + mote.ip() + "; mac " + mote.mac());
+    } else if (verb == "restart") {
+        ESP.restart();
+    } else if (!verb.empty()) {
+        say("commands: wifi <ssid> <password> | hub <url> | name <name> | token <join token> | rot <0-3> | "
+            "forget | status | restart");
+    }
+}
+
+static std::string hub_url() {
+    std::string h = mote.nvs.get(NS_CORE, "hub");
+    return h.empty() ? std::string(ROOK_HUB) : h;
+}
+
+void setup() {
+    log_mu = xSemaphoreCreateMutex();
+    Serial.setRxBufferSize(2048);                     // a join token is one long line
+    Serial.begin(115200);
+    board::begin();                                   // the pins of parts this firmware leaves alone
+    Wire.begin(board::I2C_SDA, board::I2C_SCL);
+    Wire.setClock(400000);
+    Wire.setTimeOut(20);
+    mote.screen.begin(mote.nvs.get_int(NS, "rot", board::LCD_ROTATION));
+    WiFi.mode(WIFI_STA);
+    WiFi.setAutoReconnect(true);
+    configTime(0, 0, "pool.ntp.org", "time.cloudflare.com");
+
+    mote.name = mote.nvs.get(NS, "name");
+    if (mote.name.empty()) {
+        std::string m = mote.mac();                   // "mote-e33c": the MAC's last two bytes
+        mote.name = "mote-" + m.substr(12, 2) + m.substr(15, 2);
+    }
+    WiFi.setHostname(mote.name.c_str());
+    worker = new rc::Worker(mote);
+    mote.worker = worker;
+    mote.caps(*worker);
+    mote.begin_trial();
+    std::string hub = hub_url();
+    worker->begin(hub, mote.name, mote.nvs.get(NS_CORE, "token"));
+    // The build's marks (rc_mark.h), read here so the linker keeps them in the image.
+    say(std::string(rc_firmware_mark) + " " + (rc_firmware_mark + strlen(rc_firmware_mark) + 1));
+    say("Rook mote " ROOK_FW_VERSION " on " + mote.ota.running() + "; name " + mote.name + "; key " + worker->key_hex() +
+        (hub.empty() ? "; no hub set: type  hub <url>" : "; hub " + hub));
+    if (hub.empty()) mote.state("no hub set");
+
+    spawn_task(wifi_task, "rook-wifi", 4096);
+    if (!hub.empty()) spawn_task([]() { worker->run(); }, "rook-worker", WORKER_STACK);
+}
+
+void loop() {
+    static std::string line;
+    while (Serial.available()) {
+        char c = (char)Serial.read();
+        if (c == '\n' || c == '\r') {
+            if (!line.empty()) console(line);
+            line.clear();
+        } else if (line.size() < 2048) {
+            line += c;
+        }
+    }
+    mote.tick();
+    delay(20);
+}
