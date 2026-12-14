@@ -593,8 +593,12 @@ def test_a_watch_takes_what_its_kind_needs_and_nothing_else(tmp_path):
     for args, said in (({"on": "page"}, "on must be one of response, websocket, element, console, error, navigate, "
                                         "tab, dialog, download, js"),
                        ({"on": "console", "target": "#x"}, "browser.watch takes no argument target; it takes session, "
-                                                           "on, label, cut, text, level, tab"),
+                                                           "on, label, cut, page, text, level, tab"),
                        ({"on": "download", "tab": 1}, "takes no argument tab"),
+                       ({"on": "element", "tab": 0, "page": "x.example"}, "take tab or page, not both"),
+                       ({"on": "element", "page": " "}, "page must not be blank"),
+                       # A page does not open a browser: one-off browser.watch still needs it open (brief B5).
+                       ({"on": "element", "page": "x.example"}, "the browser 'default' is not open"),
                        ({"on": "element"}, "the browser 'default' is not open")):
         with pytest.raises(ValueError, match=re.escape(said)):
             run(args)
@@ -606,6 +610,12 @@ def test_a_watch_takes_what_its_kind_needs_and_nothing_else(tmp_path):
     assert bare("https://ann:pw@shop.example:8443/a/b?token=x#frag") == "https://shop.example:8443/a/b"
     assert bare("wss://chat.example/socket?key=zzz") == "wss://chat.example/socket"
     assert bare("data:text/html,<p>private</p>") == "data:" and bare("about:blank") == "about:blank"
+    # How a watch's page is matched to a tab (brief B5): no fragment, a bare origin with its "/".
+    key = ns["_page_key"]
+    assert key("https://chat.example") == "https://chat.example/" and key("https://a.example/x#top") == "https://a.example/x"
+    assert key("https://chat.example/app/inbox?u=1").startswith(key(ns["_url"]("chat.example")))
+    assert all(ns["_blank"](u) for u in ("about:blank", "", "chrome://newtab/", "chrome-error://chromewebdata/"))
+    assert not ns["_blank"]("https://chat.example/")
 
 
 WATCH_PAGE = """<!doctype html><title>Watch page</title><h1>Build</h1>
@@ -628,6 +638,7 @@ def watch_site(tmp_path):
     (root / "index.html").write_text(WATCH_PAGE)
     (root / "export.json").write_text(json.dumps({"rows": 42, "note": BODY}))
     (root / "report.csv").write_text("a,b\n1,2\n")
+    (root / "other.html").write_text("<!doctype html><title>Other</title><p>Someone is using this tab.</p>")
 
     class Quiet(http.server.SimpleHTTPRequestHandler):
         def __init__(self, *a, **k):
@@ -729,7 +740,7 @@ async def page_events(tmp_path, site):
 
 @real_chrome
 def test_a_standing_watch_is_a_persistent_job_that_wakes_another(tmp_path, watch_site):
-    asyncio.run(asyncio.wait_for(standing_watch(tmp_path, watch_site), 180))
+    asyncio.run(asyncio.wait_for(standing_watch(tmp_path, watch_site), 240))
 
 
 def watch_streams(rig, label):
@@ -739,6 +750,14 @@ def watch_streams(rig, label):
             "SELECT * FROM streams WHERE title LIKE ? ORDER BY opened_at", (f"Watch w% '{label}' on browser%",))]
 
 
+def browser_streams(rig, session):
+    """The browser.open streams of `session`: (title, description, open), oldest first."""
+    with rig.hub._lock:
+        return [(r["title"], r["description"], r["closed_at"] is None) for r in rig.hub._db.execute(
+            "SELECT * FROM streams WHERE cap = 'browser.open' AND (title = ? OR title LIKE ?) ORDER BY opened_at",
+            (f"Browser {session}", f"Browser {session}, for %"))]
+
+
 def fired(rig, name):
     with rig.hub._lock:
         rows = [json.loads(r["result"]) for r in rig.hub._db.execute("SELECT result FROM journal WHERE kind = 'event'")]
@@ -746,6 +765,9 @@ def fired(rig, name):
 
 
 async def standing_watch(tmp_path, site):
+    """Brief B5: a standing watch opens its browser from a cold start, goes to its page and fires; the browser
+    closing brings it back; pausing leaves no watch behind (and the browser open); un-paused it watches its
+    own tab again; deleted it ends for good."""
     async with Rig(tmp_path) as rig:
         hub = rig.hub
         await until(lambda: "browser.watch" in rig.announced(), timeout=20)
@@ -754,20 +776,32 @@ async def standing_watch(tmp_path, site):
             reply = await hub.call("hub", cap, args, "a test", user=rig.alice)
             assert reply["type"] == "result", reply
             return reply["result"]
-        opened = await rig.call("browser.open", session="ci", headless=True, url=site + "/index.html")
-        assert opened["type"] == "stream_open", opened
+        assert (await rig.ok("browser.sessions"))["sessions"] == []         # a cold start: no browser, no profile
 
-        # The watch, made as a persistent job; and the job its events wake.
+        # The watch, made as a persistent job (headless: this test has no one to show a window to); and the
+        # job its events wake.
         keep = (await hub_cap("job.create", title="CI goes red", match={"event": "persistent"},
                               call={"worker": "hub", "cap": "browser.watch.keep",
-                                    "args": {"worker": rig.guid, "session": "ci", "label": "ci-red", "on": "element",
+                                    "args": {"worker": rig.guid, "session": "ci", "label": "ci-red", "headless": True,
+                                             "page": site + "/index.html", "on": "element",
                                              "target": ".build-status", "text": "failed"}}))["job"]
         told = (await hub_cap("job.create", title="Say when CI goes red",
                               match={"event": "browser.watch.fired", "payload": {"label": "ci-red"}},
                               call={"worker": "hub", "cap": "event.emit", "args": {"name": "ci.went.red"}}))["job"]
-        await until(lambda: [open_ for _, open_ in watch_streams(rig, "ci-red")] == [True], timeout=20)
+        await until(lambda: [open_ for _, open_ in watch_streams(rig, "ci-red")] == [True], timeout=30)
         listed = {j["moniker"]: j for j in (await hub_cap("job.list"))["jobs"]}[keep["moniker"]]
         assert listed["plugin"] == "browser" and listed["running"]["since"]      # the Jobs page shows it, and since when
+
+        # It opened the browser, as browser.open, on the Streams list saying which watch and job opened it.
+        [(title, description, open_)] = browser_streams(rig, "ci")
+        assert open_ and title == f"Browser ci, for standing watch 'ci-red', job {keep['moniker']}"
+        assert f"Opened for standing watch 'ci-red', job {keep['moniker']}." in description and "headless" in description
+        # It went to the page, in the browser's one tab, before the watch began: the page loading is no event.
+        tabs = (await rig.ok("browser.tabs", session="ci"))["tabs"]
+        assert [t["url"] for t in tabs] == [site + "/index.html"] and tabs[0]["current"]
+        first = json.loads((await rig.output(watch_streams(rig, "ci-red")[0][0], "watching")).splitlines()[0])
+        assert first["page"] == "the blank tab" and first["tab"] == 0 and first["present"] == 1
+        assert fired(rig, "browser.watch.fired") == []
 
         await rig.ok("browser.eval", session="ci", js="red()")
         await until(lambda: len(fired(rig, "ci.went.red")) == 1, timeout=20)
@@ -783,30 +817,183 @@ async def standing_watch(tmp_path, site):
         await until(lambda: len(fired(rig, "ci.went.red")) == 2, timeout=20)
         assert len(fired(rig, "browser.watch.fired")) == 2
 
-        # Pausing the job ends the watch on the worker; un-pausing makes it again.
-        await hub_cap("job.pause", job=keep["moniker"])
-        await until(lambda: [open_ for _, open_ in watch_streams(rig, "ci-red")] == [False], timeout=20)
-        assert '"ended": "browser.unwatch"' in await rig.output(watch_streams(rig, "ci-red")[0][0], "ended")
-        await hub_cap("job.unpause", job=keep["moniker"])
-        await until(lambda: [open_ for _, open_ in watch_streams(rig, "ci-red")] == [False, True], timeout=20)
-
-        # The browser closes: the run ends, and runs fail while it is not open. Opened again, the watch is back.
+        # The browser closes: the run ends as a failure (the restart pause applies), and the next run opens
+        # it again, on the page, and watches.
         fails = lambda: [p for p in fired(rig, "job.fail") if p["job"] == keep["guid"]]      # noqa: E731
-        before = len(fails())                       # the pause's
+        await rig.ok("browser.eval", session="ci", js="localStorage.clear()")
         await rig.ok("browser.close", session="ci")
-        await until(lambda: len(fails()) > before, timeout=20)
-        assert "not open on this worker" in fails()[-1]["result"]["message"]
-        ended = [p for p in fired(rig, "job.success") if p["job"] == keep["guid"]][-1]["result"]["result"]
-        assert ended["label"] == "ci-red" and ended["ended"] == "browser.close"
-        reopened = await rig.call("browser.open", session="ci", headless=True, url=site + "/index.html")
-        assert reopened["type"] == "stream_open", reopened
-        await until(lambda: [open_ for _, open_ in watch_streams(rig, "ci-red")][-1:] == [True], timeout=30)
-        await rig.ok("browser.eval", session="ci", js="localStorage.clear(); document.getElementById('status').textContent = 'passing'")
+        await until(lambda: len(fails()) == 1, timeout=20)
+        said = fails()[-1]["result"]
+        assert said["code"] == "watch_ended" and "ended: browser.close" in said["message"]
+        await until(lambda: [o for _, _, o in browser_streams(rig, "ci")] == [False, True], timeout=30)
+        await until(lambda: [open_ for _, open_ in watch_streams(rig, "ci-red")] == [False, True], timeout=30)
+        assert [t["url"] for t in (await rig.ok("browser.tabs", session="ci"))["tabs"]] == [site + "/index.html"]
         await rig.ok("browser.eval", session="ci", js="red()")
         await until(lambda: len(fired(rig, "ci.went.red")) == 3, timeout=20)
 
-        # Deleted: the watch ends for good.
+        # Paused: the watch ends on the worker and none is left; the browser stays open (a person may use it).
+        await hub_cap("job.pause", job=keep["moniker"])
+        await until(lambda: not any(open_ for _, open_ in watch_streams(rig, "ci-red")), timeout=20)
+        assert '"ended": "browser.unwatch"' in await rig.output(watch_streams(rig, "ci-red")[-1][0], "ended")
+        assert "has no watch 'ci-red'; its watches: none" in (await rig.refused("browser.unwatch", session="ci",
+                                                                                 watch="ci-red"))["message"]
+        assert [o for _, _, o in browser_streams(rig, "ci")] == [False, True]
+        await asyncio.sleep(1.5)                    # more than the restart pause: nothing starts it again
+        assert len(watch_streams(rig, "ci-red")) == 2 and len(browser_streams(rig, "ci")) == 2
+
+        # Un-paused: the browser is open, so it is not opened again; the watch takes its own tab again.
+        await hub_cap("job.unpause", job=keep["moniker"])
+        await until(lambda: [open_ for _, open_ in watch_streams(rig, "ci-red")][-1:] == [True], timeout=20)
+        first = json.loads((await rig.output(watch_streams(rig, "ci-red")[-1][0], "watching")).splitlines()[0])
+        assert first["page"] == "its tab" and len(browser_streams(rig, "ci")) == 2
+
+        # Deleted: the watch ends for good; the browser is left open, and closed by hand.
         await hub_cap("job.delete", job=keep["moniker"])
         await until(lambda: not any(open_ for _, open_ in watch_streams(rig, "ci-red")), timeout=20)
         await hub_cap("job.delete", job=told["moniker"])
+        assert browser_streams(rig, "ci")[-1][2]
         await rig.ok("browser.close", session="ci")
+        await until(lambda: not any(o for _, _, o in browser_streams(rig, "ci")), timeout=20)
+
+
+@real_chrome
+def test_a_standing_watch_never_takes_a_tab_in_use(tmp_path, watch_site):
+    asyncio.run(asyncio.wait_for(tab_in_use(tmp_path, watch_site), 120))
+
+
+async def tab_in_use(tmp_path, site):
+    """Brief B5: a browser someone opened on another page keeps its stream and its current tab; the standing
+    watch's page opens in a new tab behind it. A tab already at the page is watched as it is."""
+    async with Rig(tmp_path) as rig:
+        hub = rig.hub
+        await until(lambda: "browser.watch" in rig.announced(), timeout=20)
+
+        async def hub_cap(cap, **args):
+            reply = await hub.call("hub", cap, args, "a test", user=rig.alice)
+            assert reply["type"] == "result", reply
+            return reply["result"]
+        opened = await rig.call("browser.open", session="t", headless=True, url=site + "/other.html")
+        assert opened["type"] == "stream_open", opened
+        keep = (await hub_cap("job.create", title="Messages", match={"event": "persistent"},
+                              call={"worker": "hub", "cap": "browser.watch.keep",
+                                    "args": {"worker": rig.guid, "session": "t", "label": "msgs",
+                                             "page": site + "/index.html", "on": "element", "target": ".msg"}}))["job"]
+        await until(lambda: [open_ for _, open_ in watch_streams(rig, "msgs")] == [True], timeout=30)
+        first = json.loads((await rig.output(watch_streams(rig, "msgs")[0][0], "watching")).splitlines()[0])
+        assert first["page"] == "a new tab" and first["tab"] == 1
+        tabs = (await rig.ok("browser.tabs", session="t"))["tabs"]
+        assert [(t["url"], t["current"]) for t in tabs] == [(site + "/other.html", True), (site + "/index.html", False)]
+        assert browser_streams(rig, "t") == [("Browser t", opened["description"], True)]     # not opened again, not taken
+
+        # Events come from its tab, though another is current.
+        await rig.ok("browser.tab", session="t", index=1)
+        await rig.ok("browser.eval", session="t", js="say('hello')")
+        await rig.ok("browser.tab", session="t", index=0)
+        await until(lambda: len(fired(rig, "browser.watch.fired")) == 1, timeout=20)
+        assert fired(rig, "browser.watch.fired")[0]["tab"] == 1
+
+        # Its tab closed: the next run finds no tab of its own or at the page, and makes one again behind.
+        await rig.ok("browser.close", session="t", tab=1)
+        await until(lambda: [open_ for _, open_ in watch_streams(rig, "msgs")] == [False, True], timeout=30)
+        tabs = (await rig.ok("browser.tabs", session="t"))["tabs"]
+        assert [(t["url"], t["current"]) for t in tabs] == [(site + "/other.html", True), (site + "/index.html", False)]
+        await hub_cap("job.delete", job=keep["moniker"])
+
+        # A one-off watch given page finds the tab already at it, and loads nothing.
+        found = await rig.call("browser.watch", session="t", on="error", page=site + "/index.html")
+        assert json.loads((await rig.output(found["stream"], "watching")).splitlines()[0])["page"] == "found open"
+        assert len((await rig.ok("browser.tabs", session="t"))["tabs"]) == 2
+        await rig.ok("browser.close", session="t")
+        await until(lambda: closed(rig, found["stream"]), timeout=20)
+
+
+def test_a_standing_watch_opens_the_browser_only_when_it_is_not_open():
+    """Brief B5, the hub part alone: browser.sessions first; browser.open only for a session not open, with
+    the job's headless and what opened it; its refusal (no screen) is the run's; a watch that ends by
+    itself fails the run."""
+    namespace = {}
+    exec(compile((DEFAULTS / "browser" / "hub.py").read_text(), "browser-hub", "exec"), namespace)
+    caps = {}
+
+    class Plugin:
+        def skill(self, *a):
+            pass
+
+        def cap(self, name, description, schema):
+            return lambda handler: caps.setdefault(name, handler)
+    namespace["setup"](Plugin())
+
+    class Call:
+        def __init__(self, open_, refuse=None):
+            self.open, self.refuse, self.calls, self.emitted = open_, refuse, [], []
+
+        def acting(self):
+            return {"token": None, "job": "brave-red-fox"}
+
+        async def call(self, worker, cap, args, why):
+            self.calls.append((cap, args))
+            if cap == "browser.sessions":
+                return {"sessions": [{"session": "ci", "open": self.open}], "chrome": "chrome"}
+            if cap == "browser.open" and self.refuse:
+                raise namespace["Error"]("cap_failed", self.refuse, "")
+            if cap == "browser.watch":
+                return {"stream": "s1", "title": "", "description": ""}
+            return {"stream": "b1", "title": "", "description": ""}
+
+        async def read(self, stream, position, wait):
+            return {"open": False, "entries": []}
+
+        def emit(self, *a):
+            self.emitted.append(a)
+
+    args = {"worker": "desk", "session": "ci", "page": "ci.example/builds", "on": "element", "target": ".x"}
+    cold = Call(open_=False)
+    with pytest.raises(namespace["Error"]) as e:
+        asyncio.run(caps["browser.watch.keep"](cold, dict(args, headless=True)))
+    assert e.value.message["code"] == "watch_ended"
+    assert cold.calls == [
+        ("browser.sessions", {}),
+        ("browser.open", {"session": "ci", "headless": True, "opened_for": "standing watch 'brave-red-fox', job brave-red-fox"}),
+        ("browser.watch", {"session": "ci", "page": "ci.example/builds", "on": "element", "target": ".x",
+                           "label": "brave-red-fox"})]
+    warm = Call(open_=True)
+    with pytest.raises(namespace["Error"]):
+        asyncio.run(caps["browser.watch.keep"](warm, dict(args, label="ci")))
+    assert [cap for cap, _ in warm.calls] == ["browser.sessions", "browser.watch"]
+    no_screen = "this worker has no screen to show a browser on"
+    dark = Call(open_=False, refuse=no_screen)
+    with pytest.raises(namespace["Error"], match=no_screen):
+        asyncio.run(caps["browser.watch.keep"](dark, args))
+    assert [cap for cap, _ in dark.calls] == ["browser.sessions", "browser.open"]
+    assert "headless" not in dark.calls[1][1]
+
+    # Stopped (paused, deleted) while the worker is still starting the watch: once it has, it is ended there
+    # by its label, so no watch is left behind.
+    class Slow(Call):
+        def __init__(self):
+            super().__init__(open_=True)
+            self.gate, self.later_ = asyncio.Event(), []
+
+        async def call(self, worker, cap, args, why):
+            if cap == "browser.watch":
+                self.calls.append((cap, args))
+                await self.gate.wait()
+                return {"stream": "s1", "title": "", "description": ""}
+            return await super().call(worker, cap, args, why)
+
+        def later(self, key, fn):
+            self.later_.append(asyncio.ensure_future(fn()))
+
+    async def stop_while_starting():
+        slow = Slow()
+        run = asyncio.ensure_future(caps["browser.watch.keep"](slow, dict(args, label="ci")))
+        while not any(cap == "browser.watch" for cap, _ in slow.calls):
+            await asyncio.sleep(0)
+        run.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await run
+        assert [cap for cap, _ in slow.calls][-1] == "browser.watch"        # not ended before it exists
+        slow.gate.set()
+        await asyncio.gather(*slow.later_)
+        assert slow.calls[-1] == ("browser.unwatch", {"watch": "ci", "session": "ci"})
+    asyncio.run(stop_while_starting())

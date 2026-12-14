@@ -47,6 +47,14 @@ the matched thing (a body, a frame, an element's text...) rides along only when 
 journal are read by agents. A watch lives as long as its stream, through reloads and navigation in its
 tab, and ends with its tab or its browser. A standing watch is the hub part's (hub.py).
 
+A watch's page (cutover brief B5). browser.watch still needs an open browser. Given `page`, an address,
+it watches that page without taking a tab someone is using: the tab its label was given before, if it
+is still open; else a tab already at that address; else the one blank tab of a browser just opened;
+else a new tab opened behind the others, the current tab staying current (Target.createTarget's
+`background`). A blank or new tab gets the page loaded before the watch starts, so the load itself is
+not an event (a socket watch starts first: Chrome tells of a socket only as it opens). browser.open's
+`opened_for` names what opened a browser (a standing watch and its job) in its stream's title.
+
 Replies are small by default: action caps answer {session, url, title}; snapshot, read and eval are cut
 at max_chars (0 for all) with next_offset or truncated; a screenshot is saved on the worker and its
 bytes come back only with `data: true`. Nothing here bounds a call (Bake, 17 November): no idle close,
@@ -953,6 +961,7 @@ class Browser:
         self.gone = False
         self.loaded = {}            # extension id -> error or None, as last loaded
         self.watches = {}           # watch id -> Watch, the open ones (browser.watch, brief B3)
+        self.pages = {}             # a watch's label -> the tab it was given for its page (brief B5)
         self.enabled = {}           # (flat session id or None, DevTools domain) -> how many watches need it on
 
     # ---- start, attach, end
@@ -1260,6 +1269,26 @@ class Browser:
                     pass
         raise ValueError("Chrome lists no tab holding the current page; take another tab with browser.tab")
 
+    async def tab_for(self, page, label):
+        """The tab a watch given `page` looks at (cutover brief B5), never one a person or agent is using
+        for something else: the tab this label's watch was given before, if it is still open (whatever it
+        shows now: a watch follows its tab); else a tab already at `page`; else the browser's one tab when
+        it is blank (a browser just opened); else a new tab behind the others, the current tab staying
+        current. Returns (target, how, blank): blank when `page` is still to be loaded in it."""
+        await self.tab_list()
+        kept = self.pages.get(label) if label else None
+        if kept in self.tabs:
+            return kept, "its tab", False
+        want = _page_key(_url(page))
+        found = next((t for t, info in self.tabs.items() if _page_key(info.get("url", "")).startswith(want)), None)
+        if found is not None:
+            return found, "found open", False
+        if len(self.tabs) == 1 and _blank(next(iter(self.tabs.values())).get("url", "")):
+            return next(iter(self.tabs)), "the blank tab", True
+        created = await self.cdp.send("Target.createTarget", {"url": "about:blank", "background": True})
+        self._seen({"targetId": created["targetId"], "type": "page", "url": "about:blank", "title": ""})
+        return created["targetId"], "a new tab", True
+
     # ---- page scripts
 
     async def run(self, body, session=None, **args):
@@ -1345,14 +1374,15 @@ class Browser:
                 return
             await asyncio.sleep(0.1)
 
-    async def goto(self, url, wait="load", new_tab=False, timeout=None):
-        """Load `url` (or go back, forward, reload) and wait as asked. Returns the HTTP status or None."""
+    async def goto(self, url, wait="load", new_tab=False, timeout=None, target=None):
+        """Load `url` (or go back, forward, reload) in the current tab, or in tab `target` without making it
+        current, and wait as asked. Returns the HTTP status or None."""
         if new_tab:
             created = await self.cdp.send("Target.createTarget", {"url": "about:blank"})
             self._seen({"targetId": created["targetId"], "type": "page", "url": "about:blank", "title": ""})
             await self.focus(created["targetId"])
-        session = await self.page()
-        target = self.current
+        session = await self.page(target)
+        target = target or self.current
         names = {"load": "load", "domcontentloaded": "DOMContentLoaded", "networkidle": "networkIdle"}
 
         async def history():
@@ -1603,6 +1633,18 @@ def _bare(url):
     if parts.netloc:
         return urllib.parse.urlunsplit((parts.scheme, parts.netloc.rsplit("@", 1)[-1], parts.path, "", ""))
     return re.split(r"[?#]", url, maxsplit=1)[0]
+
+
+def _page_key(url):
+    """An address as tab_for compares it: no fragment, and a bare origin with its "/" (as Chrome shows it)."""
+    parts = urllib.parse.urlsplit((url or "").strip())
+    return urllib.parse.urlunsplit((parts.scheme, parts.netloc, parts.path or ("/" if parts.netloc else ""),
+                                    parts.query, ""))
+
+
+def _blank(url):
+    """A tab with no page in it: blank, Chrome's new tab page, or the error page of a load that failed."""
+    return url in ("", "about:blank") or url.startswith(("chrome://newtab", "chrome://new-tab-page", "chrome-error:"))
 
 
 def _now():
@@ -1962,10 +2004,11 @@ def _thrown(details):
 # ------------------------------------------------------------------ caps
 
 async def open_browser(args, stream):
-    _check(args, "browser.open", ("session", "url", "headless", "viewport", "wait"))
+    _check(args, "browser.open", ("session", "url", "headless", "viewport", "wait", "opened_for"))
     name = _session_name(args)
     headless = _flag(args, "headless")
     url = _text(args, "url")
+    opened_for = _text(args, "opened_for")
     wait = _wait(args)
     size = None
     if args.get("viewport") is not None:
@@ -1992,7 +2035,8 @@ async def open_browser(args, stream):
     browser.say(f"{'opened' if fresh else 'held again'}: {browser.product}, "
                 f"{'headless' if browser.headless else 'on ' + str(browser.where)}, profile {name}"
                 + (f", {len(loaded)} extension(s) loaded" if loaded else "")
-                + "".join(f"; extension {i} failed: {e}" for i, e in failed.items()))
+                + "".join(f"; extension {i} failed: {e}" for i, e in failed.items())
+                + (f"; open for {opened_for}" if opened_for else ""))
     if url:
         browser.say(f"goto {page_url}")
     shown = "headless (no window)" if browser.headless else f"in a window on {browser.where}"
@@ -2002,10 +2046,11 @@ async def open_browser(args, stream):
                      "close it and open it again to change that")
     if failed:
         notes.append("extensions that failed to load: " + "; ".join(f"{i}: {e}" for i, e in failed.items()))
-    return {"title": f"Browser {name}",
-            "description": f"{browser.product} {shown}, profile {name!r}, showing {title!r} at {page_url}. This "
-                           f"stream is its log; closing it closes the browser. Drive it with the browser caps and "
-                           f"session {name!r}." + ("".join(" " + n[0].upper() + n[1:] + "." for n in notes))}
+    return {"title": f"Browser {name}" + (f", for {opened_for}" if opened_for else ""),
+            "description": f"{browser.product} {shown}, profile {name!r}, showing {title!r} at {page_url}. "
+                           + (f"Opened for {opened_for}. " if opened_for else "")
+                           + f"This stream is its log; closing it closes the browser. Drive it with the browser caps "
+                           f"and session {name!r}." + ("".join(" " + n[0].upper() + n[1:] + "." for n in notes))}
 
 
 def _wait(args):
@@ -2416,7 +2461,12 @@ async def watch(args, stream):
     on = args.get("on")
     if on not in WATCH_ON:
         raise ValueError(f"on must be one of {', '.join(WATCH_ON)}")
-    _check(args, "browser.watch", ("session", "on", "label", "cut") + WATCH_ON[on])
+    _check(args, "browser.watch", ("session", "on", "label", "cut", "page") + WATCH_ON[on])
+    page = _text(args, "page")
+    if page is not None and args.get("tab") is not None:
+        raise ValueError("take tab or page, not both: page finds or opens the tab with that address")
+    if page is not None and not page.strip():
+        raise ValueError("page must not be blank")
     browser = _open(args)
     if on == "element":
         _text(args, "target", required=True)
@@ -2429,27 +2479,64 @@ async def watch(args, stream):
     if args.get("direction", "received") not in ("received", "sent", "both"):
         raise ValueError("direction must be received, sent or both")
     target = session = None
+    how = load = None
+    if page is not None:
+        # Brief B5: the page this watch is for, in a tab nobody else is using (Browser.tab_for). Loaded before
+        # the watch starts, so its own load is not an event (an element there "appearing", the navigation to
+        # it); a socket watch starts first, as Chrome tells of a socket only as it opens.
+        target, how, load = await browser.tab_for(page, _text(args, "label"))
+        page_target = target
+        if load and on != "websocket":
+            await _load_for_watch(browser, target, page, how)
+            load = False
     if "tab" in WATCH_ON[on]:
-        target = browser.target(args["tab"]) if args.get("tab") is not None else browser.current
+        target = target or (browser.target(args["tab"]) if args.get("tab") is not None else browser.current)
         session = await browser.page(target)
         target = next(t for t, s in browser.sessions.items() if s == session)
-    one = Watch(browser, on, target, session, args, stream)
+    one = Watch(browser, on, target if "tab" in WATCH_ON[on] else None, session, args, stream)
     if one.label:                   # a label names one watch in a browser: a newer one takes its place
         for old in [w for w in browser.watches.values() if w.label == one.label]:
             await old.end(f"replaced by a newer watch labelled {one.label!r}")
     now = await one.start()
+    if load:
+        try:
+            await _load_for_watch(browser, target, page, how)
+        except BaseException:
+            await one.end("its page could not be loaded")
+            raise
+    if page is not None:
+        now["page"] = how
+        if one.label:
+            browser.pages[one.label] = page_target
     tabs = list(browser.tabs)
+    if "tab" not in WATCH_ON[on]:
+        target = None               # the whole browser (a page it was given is only kept open)
     where = f"tab {tabs.index(target)} ({_bare(browser.tabs[target].get('url'))})" if target in browser.tabs \
         else "every tab"
     first = {"watching": one.id, **({"label": one.label} if one.label else {}), "on": on, "session": browser.name,
              "tab": tabs.index(target) if target in tabs else None, **now}
     one.opened(first)
-    browser.say(f"watch {one.id}: {on} on {where}")
+    browser.say(f"watch {one.id}: {on} on {where}" + (f", its page in {how}" if how else ""))
     return {"title": f"Watch {one.id}" + (f" {one.label!r}" if one.label else "") + f" on browser {browser.name}",
             "description": f"{on} on {where} of browser {browser.name!r}. One JSON line each time it fires: what "
                            "fired, where and when, and a cut of the matched thing only when cut was asked for. "
                            "It ends when this stream is closed, browser.unwatch ends it, or its tab or browser "
                            "closes; the last line says why."}
+
+
+async def _load_for_watch(browser, target, page, how):
+    """Load a watch's page in the blank or new tab it was given; one that will not load is closed again
+    if it was made for this (the blank tab stays, a blank tab for the next try)."""
+    try:
+        await browser.goto(page, "load", target=target)
+    except ValueError:
+        if how == "a new tab" and target in browser.tabs:
+            try:
+                await browser.cdp.send("Target.closeTarget", {"targetId": target})
+            except (ValueError, Gone):
+                pass
+        raise
+    browser.say(f"goto {_bare(browser.tabs.get(target, {}).get('url', page))} for a watch, in {how}")
 
 
 async def unwatch(args):
@@ -2489,7 +2576,10 @@ def _caps():
             _schema({**SESSION, "url": {"type": "string", "description": "A page to load first; a bare host gets https://."},
                      "headless": {"type": "boolean", "default": False, "description": "No window: nobody can watch it."},
                      "viewport": {"type": "string", "description": "Window size WIDTHxHEIGHT, as 1280x800."},
-                     "wait": WAIT}),
+                     "wait": WAIT,
+                     "opened_for": {"type": "string", "description": "What opens it, said in its stream's title and "
+                                                                     "description (browser.watch.keep: its standing "
+                                                                     "watch and job)."}}),
             open_browser, opens_stream=True),
         "browser.goto": Cap(
             "Load url in the current tab (new_tab: a new tab), or url back, forward or reload; waits for the load "
@@ -2592,6 +2682,10 @@ def _caps():
                      "on": {"type": "string", "enum": list(WATCH_ON)},
                      "tab": {"type": "integer", "description": "The tab to watch (browser.tabs); default the current "
                                                               "one. Not for on tab or download (the whole browser)."},
+                     "page": {"type": "string", "description": "Instead of tab: the address to watch. Its label's tab "
+                                                               "from before, else a tab at it, else it is loaded in "
+                                                               "the blank tab of a new browser or a new tab behind "
+                                                               "the current one (never taking a tab in use)."},
                      "url": {"type": "string", "description": "Only addresses containing this; * is any run of "
                                                               "characters (response, websocket, navigate, tab, download)."},
                      "text": {"type": "string", "description": "Only when the matched thing (body, frame, element "
