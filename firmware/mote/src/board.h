@@ -4,8 +4,8 @@
 // A profile gives, in namespace board: NAME, ARCH and the macro ROOK_KIND; the screen's pins and
 // size (LCD_*); the I2C bus (I2C_SDA, I2C_SCL); PARTS, the parts known on that bus, each with
 // its address and whether this firmware serves it yet (device.info says which answer); begin(),
-// for pins of parts this firmware leaves alone; and, with ROOK_BOARD_BATTERY, the battery
-// sense (BAT_ADC, BAT_DIVIDER).
+// for pins of parts this firmware leaves alone; with ROOK_BOARD_BATTERY, the battery sense
+// (BAT_ADC, BAT_DIVIDER); and, with ROOK_BOARD_BUTTON, a button for the interface (BUTTON_BOOT).
 #pragma once
 #include <cstdint>
 

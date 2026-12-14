@@ -13,6 +13,7 @@
 
 #define ROOK_KIND "mote-waveshare-s3-lcd-147b"
 #define ROOK_BOARD_BATTERY 1
+#define ROOK_BOARD_BUTTON 1
 
 namespace board {
 
@@ -42,9 +43,11 @@ constexpr Part PARTS[] = {
 constexpr int BAT_ADC = 1;
 constexpr float BAT_DIVIDER = 3.0f / 0.992857f;   // Waveshare's measured correction
 
+// The BOOT button (low when pressed): the interface's one key until the Wiimote's are wired.
+constexpr int BUTTON_BOOT = 0;
+
 // Fitted, and not driven by this firmware yet.
 constexpr int LED_RGB = 38;                   // one WS2812-style LED
-constexpr int BUTTON_BOOT = 0;
 constexpr int SD_CLK = 14, SD_CMD = 15, SD_D0 = 16, SD_D1 = 18, SD_D2 = 17, SD_D3 = 21;   // SDMMC
 // Still to be given pins, for the Wiimote: an I2S microphone and amplifier, an IR LED.
 

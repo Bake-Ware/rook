@@ -83,6 +83,9 @@ def main():
     p.add_argument("--hub", metavar="URL")
     p.add_argument("--name")
     p.add_argument("--token-file", metavar="FILE", help="a file holding a join token and nothing else")
+    p.add_argument("--rot", type=int, choices=[0, 1, 2, 3], help="quarter turns of the screen")
+    p.add_argument("--theme", help="Rookie's theme: stone, rook, gameboy, amber, cga, ghost, rose, matrix")
+    p.add_argument("--tz", help="time zone of the bar's clock, as a POSIX TZ: CST6CDT,M3.2.0,M11.1.0")
     p.add_argument("--forget", action="store_true", help="forget the hub's approval: the mote knocks again")
     p.add_argument("--status", action="store_true")
     p.add_argument("--watch", type=float, default=0, metavar="SECONDS", help="then show the mote's lines this long")
@@ -94,9 +97,15 @@ def main():
     if a.wifi:
         password = secret(a.wifi_password_file) if a.wifi_password_file else ""
         ok &= c.send(["wifi", a.wifi, password], "saved Wi-Fi", shown=f"wifi {a.wifi} ********")
+    if a.theme:
+        ok &= c.send(["theme", a.theme], "theme saved", seconds=5)
+    if a.tz:
+        ok &= c.send(["tz", a.tz], "time zone saved", seconds=5)
     # Each of these restarts the mote; its first line after that names the build.
     if a.name:
         ok &= c.send(["name", a.name], "Rook mote ")
+    if a.rot is not None:
+        ok &= c.send(["rot", str(a.rot)], "Rook mote ")
     if a.hub:
         ok &= c.send(["hub", a.hub], "Rook mote ")
     if a.forget:

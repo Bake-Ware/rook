@@ -1,0 +1,105 @@
+// The mote's interface: the Rook remote's look (firmware-remote/src/ui.cpp, the bridge's and
+// the gamepad's wide screen) on a colour screen. A status bar with the clock and pictures for
+// Rook, Wi-Fi and the battery; the remote's four tabs, Devices, Assistant, Games and Settings,
+// with its sliding highlight; Rookie on the Assistant tab; and a card for an update.
+//
+// It draws on any Adafruit_GFX, from what it was last told (Facts), and takes keys (Key) from
+// whatever buttons a board has: today the BOOT button and the cap screen.key, later the
+// Wiimote's buttons. It knows nothing of the board. Not safe from two tasks at once: the
+// device holds its lock around every call.
+#pragma once
+#include <cstdint>
+#include <string>
+#include <vector>
+#include "rookie.h"
+
+class Adafruit_GFX;
+
+namespace ui {
+
+// What a button means here. A board's button layer turns its buttons into these.
+enum Key : uint8_t { KEY_NEXT, KEY_PREV, KEY_UP, KEY_DOWN, KEY_OK, KEY_BACK };
+bool key_of(const std::string& name, Key& out);          // "next", "prev", "up", "down", "ok", "back"
+extern const char* const KEY_NAMES;                       // those, for a message
+
+enum Link : uint8_t { LINK_OFF, LINK_CONNECTING, LINK_ON };
+
+struct Part {
+    std::string name, what;
+    bool present = false;
+};
+
+// What the device knows, as the interface shows it.
+struct Facts {
+    std::string name, moniker, version, kind, hub, slot;
+    bool trial = false;
+    bool wifi = false, wifi_set = false;
+    std::string ssid, ip;
+    int rssi = 0;
+    Link link = LINK_CONNECTING;
+    std::string link_text = "starting";                  // the worker's own word for it
+    bool battery = false, charging = false;
+    float volts = 0;
+    int percent = 0;
+    std::string power;                                    // "charging", "fully-charged", "discharging"
+    std::string update;                                   // "" when none: "receiving", "restarting", "failed"
+    int update_percent = -1;
+    std::vector<Part> parts;
+    int rotation = 0, width = 0, height = 0;
+    uint32_t heap = 0;
+    bool clock_set = false;
+};
+
+class Ui {
+public:
+    static const int TABS = 4;
+    static const char* const TAB_NAMES[TABS];             // Devices, Assistant, Games, Settings
+    Rookie rookie;
+
+    void facts(const Facts& f);
+    void key(Key k);
+    void tab(int t);
+    int tab() const { return tab_; }
+    // Rookie's state: "auto" follows the link (the default), or one of Rookie::states() for
+    // seconds (0: until the next call). False: no such state.
+    bool mood(const std::string& state, uint32_t seconds, uint32_t now);
+    std::string mood() const { return mood_.empty() ? "auto" : mood_; }
+
+    // True when the picture would differ from the one last drawn.
+    bool due(uint32_t now);
+    void draw(Adafruit_GFX& g, uint32_t now);
+    std::string shown() const;                            // what the screen says, as text
+
+private:
+    struct Row {
+        std::string label, value;
+    };
+    std::vector<Row> settings() const;
+    int rows_of(int tab) const;
+    void follow(uint32_t now);
+    void bar(Adafruit_GFX& g, uint32_t now);
+    int strip(Adafruit_GFX& g);
+    void assistant(Adafruit_GFX& g, int y0, uint32_t now);
+    void devices(Adafruit_GFX& g, int y0, uint32_t now);
+    void games(Adafruit_GFX& g, int y0);
+    void settings_tab(Adafruit_GFX& g, int y0, uint32_t now);
+    void card(Adafruit_GFX& g, int y0, uint32_t now);
+    void highlight(Adafruit_GFX& g, int tab, int y0, int target, int h);
+    std::string window(const std::string& s, int fit, uint32_t now);
+    void slide(int& v, int to);
+    std::string clock() const;
+
+    Facts f_;
+    int tab_ = 1;                                          // Assistant: where Rookie lives
+    int sel_[TABS] = {0, 0, 0, 0}, first_[TABS] = {0, 0, 0, 0};
+    int hl_y_ = -1, hl_tab_ = -1;                          // the row highlight, sliding
+    int tab_x_ = -1, tab_w_ = 0;                           // the strip's highlight, sliding
+    bool dirty_ = true, anim_ = false, blink_ = false;
+    uint32_t drawn_at_ = 0, scroll_t0_ = 0;
+    std::string clock_drawn_;
+    std::string mood_;                                     // "" follows the link
+    uint32_t mood_until_ = 0, happy_until_ = 0;
+    Link link_was_ = LINK_CONNECTING;
+};
+
+}  // namespace ui
