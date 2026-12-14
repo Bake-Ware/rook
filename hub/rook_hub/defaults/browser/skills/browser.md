@@ -86,7 +86,11 @@ or a form sent in the same tab does not end it: it goes on in the new page.
 
 `url` and `text` match anything containing them; `*` stands for any run of characters (`*/api/export*`).
 `tab` picks the tab to watch (from `browser.tabs`; default the current one). `label` names the watch in
-every event; a newer watch with the same label in that browser replaces the older one.
+every event; a newer watch with the same label in that browser replaces the older one. `page` (instead
+of `tab`) is an address to watch, without taking a tab anyone is using: the tab this label's watch had
+before, else a tab already at that address, else it is loaded in the one blank tab of a browser just
+opened, or in a new tab behind the current one (which stays current). Its first line says which
+(`"page"`). `browser.watch` still needs the browser open; only a standing watch opens it.
 
 **Events are small.** Each says what fired, where (`tab`, `url`), when (`at`), and the few facts of its
 kind (`status`, `state`, `level`, `direction`, `size`). Addresses in events have no query string or
@@ -105,12 +109,21 @@ reload "appears", one that was there and still is does not fire again.
 
 A watch that should go on by itself, with nobody reading it, is a **persistent job** you make, shown on
 the Jobs page with the plugin `browser` and "running since". Its call is the hub cap
-`browser.watch.keep {worker, session, label, on, ...}` (the same condition arguments): it holds the watch
-and puts each event on the hub's bus as `browser.watch.fired`, the event as its payload plus `worker`
-and `stream`. A second job matching that event, with the label, does the work. Pausing or deleting the
-persistent job ends the watch; if the tab or browser closes the job starts it again (on the current tab),
-and while the browser is not open its runs fail and are tried again (0.5 s, doubling to 30 s) until it is.
-The watch does not open the browser: open it with `browser.open` (in a window a person can see).
+`browser.watch.keep {worker, session, page, label, on, ...}` (the same condition arguments): it holds the
+watch and puts each event on the hub's bus as `browser.watch.fired`, the event as its payload plus
+`worker` and `stream`. A second job matching that event, with the label, does the work.
+
+**A standing watch stands.** If the session's browser is not open on that worker, the watch opens it
+(as `browser.open`: in a window on the worker's screen, so a person can see it and sign in; with
+`headless: true` in the job's args only when nobody needs to see it; a worker with no screen refuses as
+`browser.open` does). The profile brings its sign-ins back. Then it goes to `page` and watches it. Give
+`page` always: without it the watch looks at whatever tab is current. The browser it opened is on the
+Streams list like any other, titled `Browser <session>, for standing watch '<label>', job <job>`.
+If the browser or the watch's tab closes (the window shut, `browser.close`, the worker restarted), that
+run fails and the next one opens it again, after the pause persistent jobs keep (0.5 s, doubling to
+30 s while it keeps failing). **To stop it, pause or delete the job**: closing the window will not.
+Pausing or deleting ends the watch and leaves the browser open (someone may be using it); close it
+with `browser.close` or its stream if nobody is.
 
 A job's call has fixed arguments, so the woken agent is told which watch fired and reads the rest: the
 event is in the journal (`browser.watch.fired`), and the watch's stream (`stream` in the payload) has
@@ -128,11 +141,12 @@ stream read, wait 40, until a line with "state": "completed"  -> {"on":"download
 If the site exports through a request rather than a file, watch the request instead:
 `{on: "response", url: "*/api/export*"}` fires with `status` when it finishes (no body unless `cut`).
 
-**A new chat message, standing.** Bake's team chat is open in the `team` profile on worker `desk`:
+**A new chat message, standing.** Bake's team chat, in the `team` profile on worker `desk` (signed in
+once, by hand, in its window). Nothing needs to be open: the watch opens the browser on the chat.
 ```
 job.create {title: "Team chat watch", match: {event: "persistent"},
   call: {worker: "hub", cap: "browser.watch.keep",
-         args: {worker: "desk", session: "team", label: "team-chat",
+         args: {worker: "desk", session: "team", label: "team-chat", page: "chat.example.com",
                 on: "element", target: "[data-message-id]", state: "appear"}}}
 job.create {title: "Tell the house agent about team chat",
   match: {event: "browser.watch.fired", payload: {label: "team-chat"}},
@@ -140,20 +154,23 @@ job.create {title: "Tell the house agent about team chat",
          args: {agent: "house", wait: false,
                 text: "A new message came in on the team chat (browser watch team-chat on desk). Read it with browser.read on session team if it needs an answer."}}}
 ```
-No message text rides on the event; the agent reads the page only when it decides to. With a chat whose
+No message text rides on the event; the agent reads the page only when it decides to. The messages
+already there when the watch loads the page are not "new": loading it is not an event. With a chat whose
 messages come over a WebSocket, `{on: "websocket", url: "*/socket*", text: "\"type\":\"message\""}`
-does the same without looking at the page (reload the tab after making the job).
+does the same without looking at the page. When the watch loads the page itself it starts first and so
+sees the socket open; on a tab that was already at the page, reload it after making the job.
 
-**A build page turns red.** The CI page is open in the `ci` profile and refreshes itself:
+**A build page turns red.** The CI page refreshes itself; the watch opens it in the `ci` profile:
 ```
 job.create {title: "CI goes red", match: {event: "persistent"},
   call: {worker: "hub", cap: "browser.watch.keep",
-         args: {worker: "desk", session: "ci", label: "ci-red",
+         args: {worker: "desk", session: "ci", label: "ci-red", page: "ci.example.com/builds",
                 on: "element", target: ".build-status", text: "failed"}}}
 job.create {title: "Say when CI goes red", match: {event: "browser.watch.fired", payload: {label: "ci-red"}},
   call: {worker: "hub", cap: "notify.send", args: {text: "The build page went red."}}}
 ```
 An element counts while its text matches, so this fires when the status becomes "failed", once, and
-again only after it has been something else; a page that reloads while still red does not fire again.
+again only after it has been something else; a page that reloads while still red does not fire again,
+and neither does one already red when the watch opens it (read it then if you need to know).
 A class does it as well: `target: ".build-status.failed"`. Or by script, if the page has one:
 `{on: "js", js: "document.querySelector('.build-status')?.dataset.state === 'failed'"}`.
