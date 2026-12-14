@@ -3,15 +3,16 @@
 // bootloader's rollback), TLS, the serial console and the mote's caps. How it speaks to the
 // hub is rookcore; which pins and parts a board has is its profile (board.h, boards/).
 //
-// Caps: worker.ping, device.info, screen.text, battery.status (a board with a battery sense),
-// and the firmware feed's side (firmware.status, firmware.begin, firmware.write,
+// Caps: worker.ping, device.info, screen.text, screen.key, screen.shot, screen.rookie,
+// battery.status (a board with a battery sense), and the firmware feed's side (firmware.status, firmware.begin, firmware.write,
 // firmware.finish; event firmware.ask), as docs/firmware.md says.
 //
 // Settings (NVS): "rook-mote" holds the device's own (seed, wifi as JSON [{ssid, pass}],
-// wifi_last, name, rot), "rook-core" the worker's (link_secret, identity, hub, token, trial_s).
+// wifi_last, name, rot, theme, tz), "rook-core" the worker's (link_secret, identity, hub, token, trial_s).
 //
 // A serial console (115200, over USB) sets it up: "wifi <ssid> <password>", "hub <url>",
-// "name <name>", "token <join token>", "rot <0-3>", "forget", "status", "restart".
+// "name <name>", "token <join token>", "rot <0-3>", "theme <name>", "tz <POSIX TZ>", "forget",
+// "status", "restart".
 // scripts/mote_setup.py sends them from files, so a password is never typed on a command line.
 #include <Arduino.h>
 #include <Adafruit_GFX.h>
@@ -34,9 +35,10 @@
 #include "rc_crypto.h"
 #include "rc_mark.h"
 #include "rc_worker.h"
+#include "ui.h"
 
 #ifndef ROOK_FW_VERSION
-#define ROOK_FW_VERSION "0.1.1"
+#define ROOK_FW_VERSION "0.2.0"
 #endif
 #ifndef ROOK_HUB
 #define ROOK_HUB ""
@@ -288,7 +290,9 @@ private:
     bool open_ = false;
 };
 
-// ---- the screen: an ST7789 on SPI; lines of text in the built-in 6x8 font, scaled ------------
+// ---- the screen: an ST7789 on SPI ---------------------------------------------------------------
+// Everything is drawn on a picture in memory (PSRAM), and push() sends the panel only the part
+// that differs from what it holds: nothing flickers, and a frame of Rookie costs his rectangle.
 
 static uint16_t rgb565(uint32_t rgb) {
     return (uint16_t)(((rgb >> 8) & 0xF800) | ((rgb >> 5) & 0x07E0) | ((rgb >> 3) & 0x001F));
@@ -304,8 +308,12 @@ class Screen {
 public:
     static const int MARGIN_X = 4, MARGIN_Y = 8;   // the panel's corners are rounded
     Adafruit_ST7789 tft{&SPI, board::LCD_CS, board::LCD_DC, board::LCD_RST};
+    GFXcanvas16* cv = nullptr;                     // what is drawn
     bool ok = false;
     int rotation = 0;
+    // Counted for device.info: pictures drawn, those that changed the panel, and pixels sent.
+    std::atomic<uint32_t> frames{0}, pushes{0}, last_pixels{0};
+    std::atomic<uint64_t> pixels{0};
 
     void begin(int rot) {
         SPI.begin(board::LCD_SCLK, -1, board::LCD_MOSI, board::LCD_CS);
@@ -313,39 +321,94 @@ public:
         tft.setSPISpeed(board::LCD_HZ);
         rotation = rot & 3;
         tft.setRotation(rotation);
-        tft.setTextWrap(false);
         tft.fillScreen(0);
         ledcSetup(0, 5000, 8);
         ledcAttachPin(board::LCD_BL, 0);
         light(board::LCD_BRIGHT);
-        ok = true;
+        cv = new GFXcanvas16(tft.width(), tft.height());
+        size_t bytes = (size_t)tft.width() * tft.height() * 2;
+        sent_ = (uint16_t*)(psramFound() ? ps_malloc(bytes) : malloc(bytes));
+        ok = cv->getBuffer() && sent_;
+        if (ok) cv->setTextWrap(false);
     }
     void light(uint8_t level) { ledcWrite(0, board::LCD_BL_ON ? level : 255 - level); }
     int width() { return tft.width(); }
     int height() { return tft.height(); }
     int columns(int size) { return (tft.width() - 2 * MARGIN_X) / (6 * size); }
     int rows(int size) { return (tft.height() - 2 * MARGIN_Y) / (8 * size + 2); }
-    // Each line over its own background, the rest of the panel cleared: nothing flickers.
-    void draw(const std::vector<Line>& lines, uint32_t background, bool clear) {
+    // Lines of text over a background: the whole picture.
+    void lines(const std::vector<Line>& lines, uint32_t background) {
         if (!ok) return;
-        uint16_t bg = rgb565(background);
-        if (clear) tft.fillScreen(bg);
+        cv->fillScreen(rgb565(background));
         int y = MARGIN_Y;
         for (auto& l : lines) {
             int h = 8 * l.size + 2;
-            if (y + h > tft.height() - MARGIN_Y + 2) break;
-            std::string t = l.text;
-            int cols = columns(l.size);
-            if ((int)t.size() > cols) t.resize(cols);
-            t.append(cols - t.size(), ' ');
-            tft.setTextSize(l.size);
-            tft.setTextColor(rgb565(l.color), bg);
-            tft.setCursor(MARGIN_X, y);
-            tft.print(t.c_str());
+            if (y + h > cv->height() - MARGIN_Y + 2) break;
+            cv->setTextSize(l.size);
+            cv->setTextColor(rgb565(l.color));
+            cv->setCursor(MARGIN_X, y);
+            cv->print(l.text.substr(0, columns(l.size)).c_str());
             y += h;
         }
-        if (!clear && y < tft.height()) tft.fillRect(0, y, tft.width(), tft.height() - y, bg);
     }
+    // Send the panel what changed: each run of rows that differ, as wide as they differ.
+    void push() {
+        if (!ok) return;
+        xSemaphoreTake(mu_, portMAX_DELAY);
+        const int W = cv->width(), H = cv->height();
+        const uint16_t* now = cv->getBuffer();
+        uint32_t px = 0;
+        frames++;
+        tft.startWrite();
+        int y = 0;
+        while (y < H) {
+            if (!all_ && memcmp(now + y * W, sent_ + y * W, W * 2) == 0) { y++; continue; }
+            int top = y, x0 = W, x1 = -1;
+            for (; y < H; y++) {
+                const uint16_t* a = now + y * W;
+                const uint16_t* b = sent_ + y * W;
+                int l = 0, r = W - 1;
+                if (!all_) {
+                    while (l < W && a[l] == b[l]) l++;
+                    if (l == W) break;
+                    while (a[r] == b[r]) r--;
+                }
+                x0 = l < x0 ? l : x0;
+                x1 = r > x1 ? r : x1;
+            }
+            int w = x1 - x0 + 1;
+            tft.setAddrWindow(x0, top, w, y - top);
+            for (int r = top; r < y; r++) {
+                tft.writePixels((uint16_t*)(now + r * W + x0), w);
+                memcpy(sent_ + r * W + x0, now + r * W + x0, w * 2);
+            }
+            px += (uint32_t)w * (y - top);
+        }
+        tft.endWrite();
+        all_ = false;
+        if (px) { pushes++; pixels += px; last_pixels = px; }
+        xSemaphoreGive(mu_);
+    }
+    // What the panel was last sent, a rectangle of it: RGB565, high byte first, rows top to bottom.
+    bool shot(int x, int y, int w, int h, std::string& out) {
+        if (!ok || x < 0 || y < 0 || w < 1 || h < 1 || x + w > cv->width() || y + h > cv->height()) return false;
+        xSemaphoreTake(mu_, portMAX_DELAY);
+        out.resize((size_t)w * h * 2);
+        size_t i = 0;
+        for (int r = y; r < y + h; r++)
+            for (int c = x; c < x + w; c++) {
+                uint16_t v = sent_[r * cv->width() + c];
+                out[i++] = (char)(v >> 8);
+                out[i++] = (char)(v & 0xFF);
+            }
+        xSemaphoreGive(mu_);
+        return true;
+    }
+
+private:
+    uint16_t* sent_ = nullptr;                     // what the panel holds
+    bool all_ = true;                              // nothing sent yet: the whole picture goes
+    SemaphoreHandle_t mu_ = xSemaphoreCreateMutex();
 };
 
 // ---- the gateway's MAC (B2), read from lwIP's ARP table on its own thread ------------------------
@@ -443,15 +506,18 @@ public:
     SemaphoreHandle_t mu = xSemaphoreCreateRecursiveMutex();      // what is shown, and the update
     SemaphoreHandle_t wire_mu = xSemaphoreCreateRecursiveMutex();
 
-    // What the screen shows: the status page, or the text screen.text put there.
+    // What the screen shows: the interface (ui.h), or the text screen.text put there.
+    ui::Ui ui;
+    uint64_t facts_at = 0, battery_at = 0, parts_at = 0;
+    float battery_v = 0;                          // the cell, read every few seconds and smoothed
+    std::vector<bool> parts_here;
     bool showing_text = false;
     std::vector<Line> text_lines;
     std::string text_raw;
     uint32_t text_bg = 0;
     uint64_t text_until = 0;
     std::string wstate = "starting";
-    std::atomic<bool> dirty{true}, clear{true};
-    uint64_t drawn_at = 0;
+    std::atomic<bool> dirty{true};
 
     // The firmware update (U3, U5; docs/firmware.md).
     std::string up_state = "idle", up_error, up_version;
@@ -557,55 +623,101 @@ public:
     }
 #endif
 
-    // ---- the screen ----
-    std::vector<Line> status_page() {
-        Lock l(mu);
-        std::vector<Line> p;
-        int cols = screen.columns(2);
-        p.push_back({"ROOK", 3, 0xFFD030});
-        std::string who = worker ? worker->moniker() : "";
-        p.push_back({who.empty() ? name : who, 2, 0xFFFFFF});
-        p.push_back({"", 1, 0});
-        uint32_t c = wstate == "linked" ? 0x30E060 : 0xFF9020;
-        for (auto& w : wrap(wstate, cols)) p.push_back({w, 2, c});
-        p.push_back({"", 1, 0});
-        if (online()) {
-            p.push_back({ssid(), 2, 0x30D0E0});
-            p.push_back({ip(), 2, 0x909090});
-            p.push_back({std::to_string(rssi()) + " dBm", 2, 0x909090});
-        } else {
-            p.push_back({nvs.get(NS, "wifi").empty() ? "no Wi-Fi set" : "no Wi-Fi", 2, 0xFF3030});
-        }
 #ifdef ROOK_BOARD_BATTERY
-        float v = battery_volts();
-        char b[24];
-        snprintf(b, sizeof b, "%.2f V %d%%", v, battery_percent(v));
-        p.push_back({b, 2, 0x909090});
+    static const char* power_status(float v, bool usb) {
+        return v >= 4.15f ? "fully-charged" : usb ? "charging" : "discharging";
+    }
 #endif
-        if (up_state != "idle") p.push_back({"update " + up_state, 2, 0xE040E0});
-        p.push_back({"", 1, 0});
-        p.push_back({"v" ROOK_FW_VERSION + std::string(trial ? " trial" : ""), 1, 0x909090});
-        p.push_back({name, 1, 0x909090});
-        return p;
+
+    // ---- the screen ----
+    // What the interface shows, gathered about once a second (the battery and the bus less often).
+    void gather() {
+        uint64_t now = now_ms();
+        ui::Facts f;
+        f.name = name;
+        f.moniker = worker ? worker->moniker() : "";
+        f.version = ROOK_FW_VERSION;
+        f.kind = ROOK_KIND;
+        f.hub = worker ? worker->hub() : "";
+        f.slot = ota.running();
+        f.wifi = online();
+        f.wifi_set = !nvs.get(NS, "wifi").empty();
+        f.ssid = ssid();
+        f.ip = ip();
+        f.rssi = rssi();
+        f.rotation = screen.rotation;
+        f.width = screen.width();
+        f.height = screen.height();
+        f.heap = ESP.getFreeHeap();
+        struct timeval tv;
+        gettimeofday(&tv, nullptr);
+        f.clock_set = tv.tv_sec > 1700000000;
+#ifdef ROOK_BOARD_BATTERY
+        if (!battery_at || now - battery_at >= 5000) {
+            float v = battery_volts();
+            battery_v = battery_at ? battery_v * 0.7f + v * 0.3f : v;
+            battery_at = now ? now : 1;
+        }
+        bool usb = Serial.isPlugged();
+        f.battery = true;
+        f.volts = battery_v;
+        f.percent = battery_percent(battery_v);
+        f.power = power_status(battery_v, usb);
+        f.charging = f.power != "discharging";
+#endif
+        if (!parts_at || now - parts_at >= 10000) {
+            Lock l(wire_mu);
+            parts_here.clear();
+            for (auto& p : board::PARTS) {
+                Wire.beginTransmission(p.address);
+                parts_here.push_back(Wire.endTransmission() == 0);
+            }
+            parts_at = now ? now : 1;
+        }
+        size_t i = 0;
+        for (auto& p : board::PARTS) f.parts.push_back({p.name, p.what, i < parts_here.size() && parts_here[i++]});
+        Lock l(mu);
+        f.trial = trial;
+        f.link_text = wstate;
+        f.link = wstate == "linked" ? ui::LINK_ON
+                 : wstate == "linking" || wstate == "knocking" || wstate == "starting" || wstate == "waiting for approval"
+                       ? ui::LINK_CONNECTING : ui::LINK_OFF;
+        if (up_state != "idle") {
+            f.update = up_state;
+            f.update_percent = up_size ? (int)(up_got * 100 / up_size) : 0;
+        }
+        ui.facts(f);
     }
     std::string showing() {
         Lock l(mu);
-        if (showing_text) return text_raw;
-        std::string s;
-        for (auto& ln : status_page()) s += ln.text + "\n";
-        return s;
+        return showing_text ? text_raw : ui.shown();
     }
-    void draw() {
-        std::vector<Line> lines;
-        uint32_t bg = 0;
-        {
-            Lock l(mu);
-            if (showing_text) { lines = text_lines; bg = text_bg; }
+    // A key of the interface, from whatever buttons the board has. Any key puts screen.text's
+    // text away first.
+    void key(ui::Key k) {
+        Lock l(mu);
+        if (showing_text) {
+            showing_text = false;
+            text_until = 0;
+        } else {
+            ui.key(k);
         }
-        if (lines.empty() && !showing_text) lines = status_page();
-        screen.draw(lines, bg, clear.exchange(false));
-        drawn_at = now_ms();
+        dirty = true;
     }
+    // The board's own button, until the Wiimote's are wired: a press is the next tab, held it
+    // steps down the list.
+    void button(bool down) {
+        uint64_t now = now_ms();
+        if (down && !btn_down) { btn_since = now; btn_repeat = 0; }
+        if (down && btn_down && now - btn_since >= 600 && now - btn_repeat >= 350) {
+            btn_repeat = now;
+            key(ui::KEY_DOWN);
+        }
+        if (!down && btn_down && !btn_repeat && now - btn_since >= 30) key(ui::KEY_NEXT);
+        btn_down = down;
+    }
+    bool btn_down = false;
+    uint64_t btn_since = 0, btn_repeat = 0;
 
     // ---- the firmware update ----
     void fill_update(JsonObject o) {
@@ -691,12 +803,10 @@ public:
             if (showing_text && text_until && now >= text_until) {
                 showing_text = false;
                 text_until = 0;
-                clear = true;
                 dirty = true;
             }
             if (trial && now >= trial_until) back = true;
             if (restart_at && now >= restart_at) restart = true;
-            if (!showing_text && now - drawn_at >= 5000) dirty = true;   // the signal and the battery move
         }
         if (back) {
             say("update: no Rook Core hub answered in the trial window; going back to the build before");
@@ -709,7 +819,21 @@ public:
             delay(300);
             ESP.restart();
         }
-        if (dirty.exchange(false)) draw();
+        if (!facts_at || now - facts_at >= 1000 || dirty) {
+            facts_at = now ? now : 1;
+            gather();
+        }
+        bool draw = dirty.exchange(false);
+        {
+            Lock l(mu);
+            if (showing_text) {
+                if (draw) screen.lines(text_lines, text_bg);
+            } else if (screen.ok && (ui.due((uint32_t)now) || draw)) {
+                ui.draw(*screen.cv, (uint32_t)now);
+                draw = true;
+            }
+        }
+        if (draw) screen.push();
     }
 
     void caps(rc::Worker& w);
@@ -746,8 +870,8 @@ void Mote::caps(rc::Worker& w) {
           });
 
     w.cap("device.info",
-          "What this device is: its board and chip, memory, firmware kind, version and slot, Wi-Fi, the screen's "
-          "size and what it shows, and the parts its board profile knows on its I2C bus, each present or not.",
+          "What this device is: its board and chip, memory, firmware kind, version and slot, Wi-Fi, the screen "
+          "(its size, what it shows as text, the open tab, how many pictures it has drawn and Rookie's state), and the parts its board profile knows on its I2C bus, each present or not.",
           NO_ARGS, [this](rc::Call& c) {
               JsonObject r = c.result.to<JsonObject>();
               r["name"] = name;
@@ -785,6 +909,25 @@ void Mote::caps(rc::Worker& w) {
               s["columns"] = screen.columns(2);
               s["rows"] = screen.rows(2);
               s["showing"] = showing();
+              {
+                  // The interface, and proof it is being drawn: pictures made, those that changed
+                  // the panel, the pixels sent, and where Rookie is.
+                  Lock l(mu);
+                  s["text"] = showing_text;
+                  s["tab"] = ui::Ui::TAB_NAMES[ui.tab()];
+                  s["frames"] = screen.frames.load();
+                  s["pushes"] = screen.pushes.load();
+                  s["pixels"] = screen.pixels.load();
+                  s["last_pixels"] = screen.last_pixels.load();
+                  JsonObject k = s["rookie"].to<JsonObject>();
+                  k["state"] = ui.rookie.state();
+                  k["mood"] = ui.mood();
+                  k["theme"] = ui.rookie.theme();
+                  k["row"] = ui.rookie.row();
+                  k["frame"] = ui.rookie.frame();
+                  k["steps"] = ui.rookie.steps();
+                  k["drawn"] = ui.rookie.drawn();
+              }
               // The board's parts (its profile), and whether each answers on the bus now.
               JsonArray parts = r["parts"].to<JsonArray>();
               {
@@ -805,10 +948,10 @@ void Mote::caps(rc::Worker& w) {
           });
 
     w.cap("screen.text",
-          "Show text on this device's screen, wrapped to its width. seconds: how long it stays before the status "
-          "page comes back (0, the default, keeps it until the next call). size 1 to 6 (default 2: about 13 "
+          "Show text on this device's screen, wrapped to its width. seconds: how long it stays before the "
+          "interface comes back (0, the default, keeps it until the next call or a key). size 1 to 6 (default 2: about 13 "
           "characters by 17 lines held upright). color and background: a name (white, black, red, green, blue, "
-          "yellow, orange, cyan, magenta, grey) or #rrggbb. Empty text brings the status page back. The font is "
+          "yellow, orange, cyan, magenta, grey) or #rrggbb. Empty text brings the interface back. The font is "
           "ASCII; other characters show as ?.",
           R"({"type":"object","additionalProperties":false,"required":["text"],"properties":{"text":{"type":"string"},"seconds":{"type":"number","minimum":0},"size":{"type":"integer","minimum":1,"maximum":6},"color":{"type":"string"},"background":{"type":"string"}}})",
           [this](rc::Call& c) {
@@ -839,7 +982,6 @@ void Mote::caps(rc::Worker& w) {
                   text_lines.clear();
                   for (int i = 0; i < (int)lines.size() && i < rows; i++) text_lines.push_back({lines[i], (uint8_t)size, fg});
                   text_until = showing_text && seconds > 0 ? now_ms() + (uint64_t)(seconds * 1000) : 0;
-                  clear = true;
                   dirty = true;
               }
               c.result["shown"] = !text.empty();
@@ -847,6 +989,97 @@ void Mote::caps(rc::Worker& w) {
               c.result["rows"] = rows;
               c.result["lines"] = lines.size();
               c.result["cut"] = (int)lines.size() > rows;       // more lines than the screen holds
+              return true;
+          });
+
+    w.cap("screen.key",
+          "Press a key of this device's interface, as its buttons do: next or prev (the tab: Devices, Assistant, "
+          "Games, Settings), up or down (the row in a list), ok, back. Any key puts screen.text's text away. Gives "
+          "the open tab and what the screen then shows.",
+          R"({"type":"object","additionalProperties":false,"required":["key"],"properties":{"key":{"type":"string","enum":["next","prev","up","down","ok","back"]}}})",
+          [this](rc::Call& c) {
+              ui::Key k;
+              if (!ui::key_of(c.args["key"] | "", k)) {
+                  c.message = "No such key.";
+                  c.next = std::string("Give key as one of: ") + ui::KEY_NAMES + ".";
+                  return false;
+              }
+              key(k);
+              Lock l(mu);
+              c.result["tab"] = ui::Ui::TAB_NAMES[ui.tab()];
+              c.result["showing"] = showing();
+              return true;
+          });
+
+    w.cap("screen.shot",
+          "What this device's screen was last sent, or a rectangle of it (x, y, width, height; the default is the "
+          "whole screen): data is base64 of RGB565 pixels, two bytes each, the high byte first, rows top to "
+          "bottom. At most 8192 pixels a call: take a tall screen in bands.",
+          R"({"type":"object","additionalProperties":false,"properties":{"x":{"type":"integer","minimum":0},"y":{"type":"integer","minimum":0},"width":{"type":"integer","minimum":1},"height":{"type":"integer","minimum":1}}})",
+          [this](rc::Call& c) {
+              int x = c.args["x"] | 0, y = c.args["y"] | 0;
+              int w = c.args["width"] | (screen.width() - x), h = c.args["height"] | (screen.height() - y);
+              c.result["screen_width"] = screen.width();
+              c.result["screen_height"] = screen.height();
+              if (w < 1 || h < 1 || x + w > screen.width() || y + h > screen.height()) {
+                  c.message = "That rectangle is not on the screen.";
+                  c.next = "The screen is " + std::to_string(screen.width()) + " by " + std::to_string(screen.height()) + ".";
+                  return false;
+              }
+              if ((long)w * h > 8192) {
+                  c.message = "That is " + std::to_string((long)w * h) + " pixels; one call gives at most 8192.";
+                  c.next = "Take it in bands: at this width, height " + std::to_string(8192 / w) + " at most, moving y.";
+                  return false;
+              }
+              std::string raw;
+              if (!screen.shot(x, y, w, h, raw)) {
+                  c.message = "The screen has no picture to give.";
+                  c.next = "device.info says whether the screen started.";
+                  return false;
+              }
+              c.result["x"] = x;
+              c.result["y"] = y;
+              c.result["width"] = w;
+              c.result["height"] = h;
+              c.result["format"] = "rgb565be";
+              c.result["frames"] = screen.frames.load();
+              c.result["data"] = rc::b64((const uint8_t*)raw.data(), raw.size());
+              return true;
+          });
+
+    w.cap("screen.rookie",
+          "Set what Rookie, the animated rook on the Assistant tab, is doing: state is auto (the default: he "
+          "follows the link: asleep with no Wi-Fi, loading while the mote reaches its hub, idle once linked) or "
+          "one of his states (idle, listening, thinking, waiting, confused, talking, happy, error, sleeping, "
+          "loading, working and more: states lists them), for seconds (0: until the next call). theme recolours "
+          "him (themes lists them) and is kept. With no arguments it only reports.",
+          R"({"type":"object","additionalProperties":false,"properties":{"state":{"type":"string"},"seconds":{"type":"number","minimum":0},"theme":{"type":"string"}}})",
+          [this](rc::Call& c) {
+              Lock l(mu);
+              JsonArray st = c.result["states"].to<JsonArray>();
+              for (auto& x : Rookie::states()) st.add(x);
+              JsonArray th = c.result["themes"].to<JsonArray>();
+              for (auto& x : Rookie::themes()) th.add(x);
+              if (!c.args["theme"].isNull()) {
+                  std::string t = c.args["theme"] | "";
+                  if (!ui.rookie.theme(t)) {
+                      c.message = "Rookie has no theme called that.";
+                      c.next = "Give theme as one of themes.";
+                      return false;
+                  }
+                  nvs.put(NS, "theme", t);
+              }
+              if (!c.args["state"].isNull()) {
+                  double seconds = c.args["seconds"] | 0.0;
+                  if (!ui.mood(c.args["state"] | "", (uint32_t)seconds, (uint32_t)now_ms())) {
+                      c.message = "Rookie has no state called that.";
+                      c.next = "Give state as auto or one of states.";
+                      return false;
+                  }
+              }
+              dirty = true;
+              c.result["state"] = ui.mood();
+              c.result["theme"] = ui.rookie.theme();
               return true;
           });
 
@@ -861,7 +1094,7 @@ void Mote::caps(rc::Worker& w) {
               bool usb = Serial.isPlugged();
               c.result["volts"] = round(v * 100) / 100.0;
               c.result["percent"] = battery_percent(v);
-              c.result["status"] = v >= 4.15f ? "fully-charged" : usb ? "charging" : "discharging";
+              c.result["status"] = power_status(v, usb);
               c.result["usb"] = usb;
               return true;
           });
@@ -1042,6 +1275,24 @@ static void console(const std::string& line) {
     } else if (verb == "rot" && !rest.empty()) {
         mote.nvs.put_int(NS, "rot", atoi(rest.c_str()) & 3);
         restart_soon("rotation saved");
+    } else if (verb == "theme" && !rest.empty()) {
+        Lock l(mote.mu);
+        if (mote.ui.rookie.theme(rest)) {
+            mote.nvs.put(NS, "theme", rest);
+            mote.dirty = true;
+            say("theme saved: " + rest);
+        } else {
+            std::string all;
+            for (auto& t : Rookie::themes()) all += (all.empty() ? "" : ", ") + t;
+            say("no such theme; they are: " + all);
+        }
+    } else if (verb == "tz" && !rest.empty()) {
+        // A POSIX TZ ("CST6CDT,M3.2.0,M11.1.0"): the clock in the bar is in it.
+        mote.nvs.put(NS, "tz", rest);
+        setenv("TZ", rest.c_str(), 1);
+        tzset();
+        mote.dirty = true;
+        say("time zone saved: " + rest);
     } else if (verb == "forget") {
         // The hub's approval and any join token: the next start knocks again, with the same key.
         mote.nvs.erase(NS_CORE, "identity");
@@ -1055,7 +1306,7 @@ static void console(const std::string& line) {
         ESP.restart();
     } else if (!verb.empty()) {
         say("commands: wifi <ssid> <password> | hub <url> | name <name> | token <join token> | rot <0-3> | "
-            "forget | status | restart");
+            "theme <name> | tz <POSIX TZ> | forget | status | restart");
     }
 }
 
@@ -1076,6 +1327,15 @@ void setup() {
     WiFi.mode(WIFI_STA);
     WiFi.setAutoReconnect(true);
     configTime(0, 0, "pool.ntp.org", "time.cloudflare.com");
+    std::string tz = mote.nvs.get(NS, "tz");
+    if (!tz.empty()) {                                // else the bar's clock is in UTC
+        setenv("TZ", tz.c_str(), 1);
+        tzset();
+    }
+    mote.ui.rookie.theme(mote.nvs.get(NS, "theme"));  // one not known leaves the site's default
+#ifdef ROOK_BOARD_BUTTON
+    pinMode(board::BUTTON_BOOT, INPUT_PULLUP);
+#endif
 
     mote.name = mote.nvs.get(NS, "name");
     if (mote.name.empty()) {
@@ -1110,6 +1370,9 @@ void loop() {
             line += c;
         }
     }
+#ifdef ROOK_BOARD_BUTTON
+    mote.button(digitalRead(board::BUTTON_BOOT) == LOW);
+#endif
     mote.tick();
-    delay(20);
+    delay(10);
 }

@@ -77,23 +77,52 @@ until the firmware has caps for it. The first is the Waveshare ESP32-S3-LCD-1.47
 octal PSRAM, ST7789 172x320, QMI8658, microSD, battery sense, one RGB LED), kind `mote-waveshare-s3-lcd-147b`. It is
 to live in a Wiimote's shell, so its profile already names the button expander (0x20), the PixArt IR camera (0x58)
 and the Nunchuk (0x52); `device.info` says which answer on the bus. Not driven yet: the IMU, those three, the RGB
-LED, the BOOT button, an I2S microphone and amplifier, an IR LED. The microSD slot is never opened, so a card in it
+LED, an I2S microphone and amplifier, an IR LED. The microSD slot is never opened, so a card in it
 is left as it is.
 
 | | |
 |---|---|
 | `worker.ping` | `{pong: true, at, uptime}`; `at` is 0 until the mote has the time from the network (SNTP). |
-| `device.info` | Board, chip, memory, firmware kind, version and slot, Wi-Fi, the screen and what it shows, the board's parts and which are present. |
-| `screen.text {text, seconds, size, color, background}` | Text on the screen, wrapped. `seconds` 0 keeps it; empty text brings the status page back. ASCII font. |
+| `device.info` | Board, chip, memory, firmware kind, version and slot, Wi-Fi, the screen (its size and turn, what it shows as text, the open tab, pictures drawn and pixels sent, Rookie's state and frame), the board's parts and which are present. |
+| `screen.text {text, seconds, size, color, background}` | Text on the whole screen, wrapped. `seconds` 0 keeps it until the next call or a key; empty text brings the interface back. ASCII font. |
+| `screen.key {key}` | Presses a key of the interface: `next`, `prev` (the tab), `up`, `down` (the row), `ok`, `back`. `{tab, showing}`. |
+| `screen.shot {x, y, width, height}` | What the panel was last sent, or a rectangle of it: base64 RGB565, high byte first; at most 8192 pixels a call. `scripts/mote_shot.py` joins the bands into a PNG. |
+| `screen.rookie {state, seconds, theme}` | What Rookie is doing: `auto` (he follows the link) or one of his states, for `seconds`; `theme` recolours him and is kept. Lists both. |
 | `battery.status` | `{volts, percent, status, usb}`. The board gives no charger signal: `status` is worked out from the voltage and whether a computer is on the USB plug. |
 | `firmware.status`, `firmware.begin`, `firmware.write`, `firmware.finish`; event `firmware.ask` | The firmware feed's side, as the remote's (below): two 6.4 MB slots, a new build on trial until a hub answers. |
 
-The status page shows the moniker, the worker's state, Wi-Fi, the battery and the version. Settings are in NVS
-`rook-mote` (`seed`, `wifi` as JSON `[{ssid, pass}]`, `wifi_last`, `name`, `rot`) and `rook-core`, as the remote's.
-The name is `mote-` and the MAC's last four digits until one is saved.
+**The interface** (`src/ui.cpp`) is the 0.5 remote's look (`firmware-remote/src/ui.cpp` on origin/remote/xiao-s3: the
+bridge's and the gamepad's wide screen) on a colour screen. A status bar: the time (the Wi-Fi network's name until
+the clock is set), a rook for the hub (steady when linked, blinking on its way, struck through and red when not
+there), the Wi-Fi's strength in four bars, a bolt when on power, and the battery filled as far as it is charged. Under
+it the remote's four tabs with its sliding highlight: **Devices** (the board's parts, each on the bus or not: the
+mote controls nothing until it has buttons), **Assistant** (Rookie, the moniker in a frame, the link's state, the
+version), **Games** (none: the remote's need buttons) and **Settings** (name, moniker, link, hub, Wi-Fi, IP, signal,
+battery volts and percent, power, version, kind, slot, screen, Rookie, memory). An update takes the body with a card
+and a bar. It opens on Assistant.
+
+**Rookie** is the hub site's own, in its pixel style: `scripts/gen_rookie.js` runs
+`hub/rook_hub/defaults/agents/shell/rookie.js` under node and writes every frame of every state (175 frames of 32 x 25
+cells, 140 KB) and the eight themes' colours to `src/rookie_frames.h`, which is checked in; run it again when
+rookie.js changes. He ticks every 110 ms and lives as on the site (bobs, blinks, looks about, turns, stretches, plays
+with his yo-yo). Left on `auto` he shows the mote's state: asleep with no Wi-Fi, loading while it reaches its hub,
+waiting while it waits for approval, glad for a moment when it links, then idle; downloading during an update.
+
+**Drawing.** Everything is drawn on a picture in PSRAM, and only the rows and columns that differ from what the panel
+holds are sent: nothing flickers, a frame of Rookie talking sends about 300 pixels, and `screen.shot` can hand the
+picture out.
+
+**Keys.** The interface takes keys (`ui::Key`: next, prev, up, down, ok, back) from `Mote::key`, whatever the
+buttons are. Today that is the board's BOOT button (a press: the next tab; held: down the list) and `screen.key`.
+The Wiimote's buttons, through the expander at 0x20, are to call the same function; that driver is not written.
+
+Settings are in NVS `rook-mote` (`seed`, `wifi` as JSON `[{ssid, pass}]`, `wifi_last`, `name`, `rot`, `theme`, `tz`)
+and `rook-core`, as the remote's. The name is `mote-` and the MAC's last four digits until one is saved. The bar's
+clock is UTC until a time zone is saved.
 
 **Setting one up** (over USB, 115200 baud): the console takes `wifi <ssid> <password>`, `hub <url>`, `name <name>`,
-`token <join token>`, `rot <0-3>`, `forget` (the approval: it knocks again, same key), `status`, `restart`.
+`token <join token>`, `rot <0-3>`, `theme <name>` (Rookie's), `tz <POSIX TZ>` (such as `CST6CDT,M3.2.0,M11.1.0`),
+`forget` (the approval: it knocks again, same key), `status`, `restart`.
 `firmware/mote/scripts/mote_setup.py` sends them, with the Wi-Fi password and the join token read from files so
 neither is typed on a command line or printed. Mint the token (`worker.join-token`) last: it lasts ten minutes.
 
@@ -102,6 +131,14 @@ hub with a join token, linked, and answered `worker.ping`, `device.info`, `batte
 `firmware.status` through the hub; the feed's `firmware.list` names it as a device. **Not verified:** what the
 screen looks like (nobody looked at it: colours, rotation and the 34-column offset are the driver's defaults for this
 panel), a build sent by the feed and the bootloader's rollback on this board, and a restart without USB power.
+
+**Proof of 0.2.0 (14 December 2026).** The same board, turned 180 degrees (`rot 2`), flashed over USB: it came back
+linked under the same moniker; `worker.ping`, `device.info`, `battery.status` and `firmware.status` answered through
+the hub; `screen.key` went round the four tabs and down the lists; `screen.text` took the screen and gave it back
+(empty text, after its seconds, and on a key); `screen.shot` pictures of every tab were looked at; with Rookie
+talking the mote drew 10 pictures a second, about 300 pixels each. **Not verified:** the glass itself (the pictures
+are what the panel was sent), the BOOT button (nobody pressed it), a screen held sideways (`rot 1` or `3`: the
+layout allows for it, nobody tried it), the update card, and what 0.1.1 left unverified above.
 
 ## The firmware feed (built-in plugin `firmware`)
 
