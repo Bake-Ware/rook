@@ -3,7 +3,7 @@
 
 Secrets come from files, never from the command line, and are never printed:
 
-    python mote_setup.py --port /dev/ttyACM0 --wifi Narnia --wifi-password-file ~/wifi.psk
+    python mote_setup.py --port /dev/ttyACM0 --wifi MyNetwork --wifi-password-file ~/wifi.password
     python mote_setup.py --port /dev/ttyACM0 --hub https://hub.example.com --name wiimote
     python mote_setup.py --port /dev/ttyACM0 --token-file ~/join.token --watch 60
     python mote_setup.py --port /dev/ttyACM0 --status
