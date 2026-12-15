@@ -58,7 +58,49 @@ std::string session_psk(const uint8_t key[32], const uint8_t ephemeral[32], cons
 // ---------------------------------------------------------------------------------
 
 void Worker::cap(const std::string& name, const std::string& description, const std::string& schema, Handler fn) {
-    caps_[name] = Cap{description, schema, fn};
+    Cap c;
+    c.description = description;
+    c.schema = schema;
+    c.fn = fn;
+    caps_[name] = c;
+}
+
+void Worker::cap_static(const char* name, const char* description, const char* schema, Handler fn) {
+    Cap c;
+    c.description_c = description;
+    c.schema_c = schema;
+    c.fn = fn;
+    caps_[name] = c;
+}
+
+// The caps as a JSON list, put on the end of out one cap at a time: no document ever holds
+// them all (a knock and every heartbeat carry every cap, and on a small device they are the
+// biggest thing it sends).
+size_t Worker::caps_size() const {
+    size_t n = 2;
+    for (auto& c : caps_) n += c.first.size() + strlen(c.second.about()) + strlen(c.second.shape()) + 64;
+    return n;
+}
+
+void Worker::caps_json(std::string& out) const {
+    std::string one;
+    bool first = true;
+    out += '[';
+    for (auto& c : caps_) {
+        JsonDocument d;
+        d["name"] = c.first;
+        d["description"] = c.second.about();
+        d["returns"] = "result";
+        serializeJson(d, one);                            // {"name":...,"description":...,"returns":"result"}
+        one.pop_back();
+        if (!first) out += ',';
+        first = false;
+        out += one;
+        out += ",\"schema\":";
+        out += c.second.shape();
+        out += '}';
+    }
+    out += ']';
 }
 
 void Worker::begin(const std::string& hub_url, const std::string& name, const std::string& token) {
@@ -120,6 +162,8 @@ void Worker::load_identity() {
 // ---- knock (R2, R5) ------------------------------------------------------------
 
 bool Worker::knock() {
+    std::string body;
+    {
     JsonDocument k;
     k["type"] = "knock";
     k["protocol"] = PROTOCOL;
@@ -127,19 +171,16 @@ bool Worker::knock() {
     k["key"] = hex(key_, 32);
     JsonArray macs = k["macs"].to<JsonArray>();
     for (auto& m : dev_.macs()) macs.add(m);
-    JsonArray caps = k["caps"].to<JsonArray>();
-    for (auto& c : caps_) {
-        JsonObject o = caps.add<JsonObject>();
-        o["name"] = c.first;
-        o["description"] = c.second.description;
-        o["schema"] = serialized(c.second.schema);
-        o["returns"] = "result";
-    }
     k["link_key"] = hex(link_key_, 32);
     k["link_signature"] = sign_link_key(secret_, link_key_);
     if (!token_.empty()) k["token"] = token_;
-    std::string body;
+    body.reserve(measureJson(k) + caps_size() + 16);
     serializeJson(k, body);
+    body.pop_back();                                      // the caps go on the end, one at a time
+    body += ",\"caps\":";
+    caps_json(body);
+    body += '}';
+    }                                                     // the document is let go before the request is made
     Reply r;
     std::string err;
     if (!http(dev_.dialer(), "POST", hub_ + "/knock", body, r, err)) {
@@ -207,14 +248,6 @@ std::string Worker::heartbeat() {
     dev_.facts(facts);
     JsonArray macs = facts["macs"].to<JsonArray>();
     for (auto& m : dev_.macs()) macs.add(m);
-    JsonArray caps = b["caps"].to<JsonArray>();
-    for (auto& c : caps_) {
-        JsonObject o = caps.add<JsonObject>();
-        o["name"] = c.first;
-        o["description"] = c.second.description;
-        o["schema"] = serialized(c.second.schema);
-        o["returns"] = "result";
-    }
     std::string gw = dev_.gateway_mac();
     if (gw.empty()) b["band"]["gateway_mac"] = nullptr;
     else b["band"]["gateway_mac"] = gw;
@@ -222,13 +255,25 @@ std::string Worker::heartbeat() {
     b["max_message"] = max_message;
     if (!config_version_.empty()) b["config_version"] = config_version_;
     std::string s;
+    s.reserve(measureJson(b) + caps_size() + 16);
     serializeJson(b, s);
+    s.pop_back();                                         // the caps go on the end, one at a time
+    s += ",\"caps\":";
+    caps_json(s);
+    s += '}';
     return s;
 }
 
-void Worker::queue(uint32_t session, const std::string& message) {
+void Worker::queue(uint32_t session, std::string message) {
     std::lock_guard<std::mutex> g(mu_);
-    out_.emplace_back(session, message);
+    out_.emplace_back(session, std::move(message));
+}
+
+size_t Worker::queued_bytes() {
+    std::lock_guard<std::mutex> g(mu_);
+    size_t n = 0;
+    for (auto& m : out_) n += m.second.size();
+    return n;
 }
 
 bool Worker::emit(const std::string& name, JsonVariantConst payload) {
@@ -240,7 +285,7 @@ bool Worker::emit(const std::string& name, JsonVariantConst payload) {
     if (!e["payload"].is<JsonObject>()) e["payload"].to<JsonObject>();
     std::string s;
     serializeJson(e, s);
-    queue(session_, s);
+    queue(session_, std::move(s));
     events_sent_++;
     return true;
 }
@@ -261,25 +306,44 @@ static std::string error_message(const std::string& id, const std::string& code,
 void Worker::answer(std::shared_ptr<Call> call) {
     auto it = caps_.find(call->cap);
     std::string reply;
+    try {
     if (it == caps_.end()) {
         reply = error_message(call->id, "unknown_cap", name_ + " does not serve " + call->cap + ".",
                               "List the caps " + name_ + " announces and call one of those.");
     } else if (it->second.fn(*call)) {
-        JsonDocument r;
-        r["type"] = "result";
-        r["id"] = call->id;
-        r["result"] = call->result;
-        serializeJson(r, reply);
+        // Written round the result as it stands (serializeJson starts the string afresh, so the
+        // result goes in first and the head is put before it): no second copy in another document.
+        JsonDocument id;
+        id.set(call->id);
+        std::string head;
+        serializeJson(id, head);
+        head = "{\"type\":\"result\",\"id\":" + head + ",\"result\":";
+        reply.reserve(head.size() + measureJson(call->result) + 1);
+        serializeJson(call->result, reply);
+        reply.insert(0, head);
+        reply += "}";
+        call->result.clear();
     } else {
         reply = error_message(call->id, call->code.empty() ? "cap_failed" : call->code,
                               call->message.empty() ? call->cap + " failed." : call->message,
                               call->next.empty() ? "Read " + name_ + "'s state (remote.state) and try again." : call->next);
     }
+    } catch (...) {
+        // Out of memory while the cap ran or its answer was written (a small device): the caller
+        // is told so, in a few bytes, rather than left waiting.
+        std::string().swap(reply);
+        call->result.clear();
+        try {
+            reply = error_message(call->id, "cap_failed", name_ + " ran out of memory answering " + call->cap + ".",
+                                  "Call it again in a moment; ask for less at once if it has a way to.");
+        } catch (...) {
+        }
+    }
     {
         std::lock_guard<std::mutex> g(mu_);
         running_.erase(call->id);
     }
-    if (!call->stopped()) queue(call->session, reply);   // stopped: the hub has ended it already
+    if (!call->stopped() && !reply.empty()) queue(call->session, std::move(reply));   // stopped: the hub has ended it already
 }
 
 void Worker::handle(const std::string& message, uint32_t session, bool& replied) {
@@ -307,6 +371,12 @@ void Worker::handle(const std::string& message, uint32_t session, bool& replied)
         call->cap = d["cap"] | "";
         call->args.set(d["args"]);
         call->session = session;
+        if (call->args.overflowed()) {
+            // No memory for the arguments (a small device): said so, not run on half of them.
+            queue(session, error_message(call->id, "cap_failed", name_ + " had no memory to take that call.",
+                                         "Call it again in a moment."));
+            return;
+        }
         {
             std::lock_guard<std::mutex> g(mu_);
             running_[call->id] = call->stop_;
@@ -403,6 +473,7 @@ bool Worker::session() {
     uint32_t session = ++session_;
     Tele t;
     t.max_message = max_message;
+    t.tx_window = tx_window < 1 ? 1 : tx_window > Tele::TX_WINDOW ? Tele::TX_WINDOW : tx_window;
     t.random = [&net](uint8_t* p, size_t n) { net.random(p, n); };
     t.transmit = [&ws](const uint8_t* p, size_t n) { return ws.send(p, n); };
     bool replied = false;
@@ -454,8 +525,10 @@ bool Worker::session() {
                 std::lock_guard<std::mutex> g(mu_);
                 out.swap(out_);
             }
-            for (auto& m : out)
-                if (m.first == session) t.send(m.second);    // a message of an earlier session: its call is over
+            for (auto& m : out) {
+                if (m.first == session) t.send(std::move(m.second));    // a message of an earlier session: its call is over
+                std::string().swap(m.second);
+            }
         }
     }
     linked_ = false;
@@ -486,7 +559,21 @@ void Worker::run() {
                 continue;
             }
         }
-        if (session()) {
+        bool held = false;
+        try {
+            held = session();
+        } catch (...) {
+            // Out of memory in the middle of a message (a small device): this session is over,
+            // its calls with it, and the next one starts as after any lost link.
+            linked_ = false;
+            {
+                std::lock_guard<std::mutex> g(mu_);
+                for (auto& r : running_) r.second->store(true);
+                out_.clear();
+            }
+            set_status("link lost");
+        }
+        if (held) {
             wait = 0;
             continue;
         }

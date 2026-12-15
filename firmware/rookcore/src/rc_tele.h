@@ -41,11 +41,13 @@ public:
     void connected(uint64_t now);                 // the transport (re)connected: HELLO goes first (SPEC 9.3)
     void receive(const uint8_t* frame, size_t n, uint64_t now);
     void tick(uint64_t now);
-    bool send(const std::string& message);        // queued in order on Channel 0; false once dead
+    bool send(const std::string& message);
+    bool send(std::string&& message);             // the same, and the message is used up        // queued in order on Channel 0; false once dead
     bool answered() const { return answered_; }   // the hub answered HELLO: it holds this session's key
     bool open() const { return state_ == EST; }   // Channel 0 is established
     bool dead() const { return dead_; }
     const std::string& why() const { return why_; }
+    size_t tx_window = TX_WINDOW;                  // frames sent and not yet acknowledged: 1 to TX_WINDOW
     size_t max_message = 65536;                    // the largest message this side takes (heartbeat max_message)
     size_t queued() const { return queue_.size() + unacked_.size(); }
     void end();                                   // GOODBYE, and the link is over

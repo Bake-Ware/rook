@@ -55,6 +55,7 @@ Ordered by use and by what scheduled or always-on work depends on them. "Owner" 
 - Live ESP32 workers: the plain remote, onn-remote (the one in daily use), gamepad, ATOM Echo. 495 calls in 30 days, 210 of them to caps Core's firmware lacks: `remote.ir` 86, `remote.press` 47, `remote.chat` 40, `remote.bt` 20, `remote.screen` 13, `remote.devices` 4. `remote.map` with onn-remote's arguments (`screen_off`, `sleep`, `tz`, `heap_check`) would be refused. ATOM: `chat`, `say`, `led`, `tone`, `set`, `coredump`.
 - Core firmware serves `remote.state, display, ask, wait, map, wifi, update` and the `firmware.*` feed. E1 named gamepad, onn-remote and ATOM as "next"; no brief exists.
 - These remotes go dark at the flip, or stay behind on the live hub.
+- **Update, 15 December: the onn-remote is on Core.** `firmware/bridge` (kind `remote-onn-xiao-esp32c3`) serves `remote.ir`, `press`, `chat`, `bt`, `screen`, `scan`, `devices`, `device` and `remote.map` with its own arguments, and takes the firmware feed; it was flashed over 0.5 with its profiles, bond and key kept (docs/firmware.md, "The bridge"). It links over plain HTTP, since TLS does not fit in its memory. Voice from it reaches the hub, but the `remote-voice` job's `voice_via` named a worker this hub does not have. Still open: the gamepad and the ATOM Echo.
 
 ### 6. The voice path from the remotes
 

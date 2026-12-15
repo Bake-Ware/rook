@@ -8,6 +8,7 @@ feed and the move from 0.5 are in [docs/firmware.md](../docs/firmware.md).
 rookcore/    the worker for small devices (C++17): crypto, Telesthete, HTTP/WebSocket, knock/link/heartbeat/calls/events
 remoteapp/   the remote's caps, screen, buttons and update, apart from its board
 remote/      the ESP32-S3 build (PlatformIO)
+bridge/      the onn remote bridge: a XIAO ESP32-C3 hosting a Bluetooth TV remote, with IR and profiles (PlatformIO)
 mote/        the mote: its caps, and one board profile per board in src/boards/ (PlatformIO)
 host/        the same code for a PC, with a stand-in board: how it is tested (tests/test_firmware.py)
 ```
@@ -37,6 +38,14 @@ python scripts/mote_setup.py --token-file <file holding a join token> --watch 60
 
 The host build (g++ and make): `make -C firmware/host` makes `build/rook-remote-host` and `build/vectors`.
 
+The bridge (it has no room for TLS, so its hub is given as `http://`):
+
+```
+cd firmware/bridge
+ROOK_HUB=http://hub.example.com pio run       # .pio/build/bridge/firmware.bin
+python3 scripts/flash_app.py --port /dev/ttyACM1 --mac AA:BB:CC:DD:EE:FF    # the spare slot, on trial; NVS untouched
+```
+
 ## A build says what it is
 
 Each build carries `rook-firmware-kind:<kind>` and `rook-firmware-version:<version>`, each ended by a zero byte
@@ -48,4 +57,4 @@ hub.
 
 - Monocypher 4.0.2 (`rookcore/third_party/monocypher`), BSD-2-Clause or CC0: from the 4.0.2 release.
 - ArduinoJson 7.4.2 (`rookcore/third_party/arduinojson`), MIT: the single-header release.
-- Adafruit SSD1306 and GFX, fetched by PlatformIO for the remote build; Adafruit ST7735 and ST7789 and GFX for the mote.
+- Adafruit SSD1306 and GFX, fetched by PlatformIO for the remote and bridge builds; NimBLE-Arduino 1.4 for the bridge; Adafruit ST7735 and ST7789 and GFX for the mote.
