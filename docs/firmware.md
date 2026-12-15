@@ -11,6 +11,7 @@ them on Rook Core: the ESP32-S3 button remote. Code in `firmware/`, the hub's si
 | `firmware/rookcore/` | A Rook Core worker for small devices, in portable C++17: Ed25519, X25519, HKDF and ChaCha20-Poly1305 (Monocypher 4.0.2, vendored), the Telesthete link (`rc_tele`: SPEC v1.2 at the pinned 92bcae0, written from the spec), HTTP/1.1 and WebSocket over any byte stream (`rc_net`), and the worker (`rc_worker`): knock, the link exchange, heartbeat, calls, events, as docs/protocol.md and docs/link-design.md say. JSON is ArduinoJson 7.4.2, vendored. |
 | `firmware/remoteapp/` | What the remote does, apart from its board: its caps, the screen, the buttons' meaning, the menu, and its side of an update. |
 | `firmware/remote/` | The ESP32-S3 build (PlatformIO, Arduino): Wi-Fi, NVS, the SSD1306, the PCF8574 and GPIO buttons, the firmware slots (esp_ota and the bootloader's rollback), TLS. |
+| `firmware/bridge/` | The onn remote bridge (below): a XIAO ESP32-C3 that hosts a Bluetooth TV remote, sends IR and keeps device profiles. 0.5's bridge program on rookcore. |
 | `firmware/mote/` | The mote: a Wi-Fi board with a screen (below). Its caps and its board profiles. |
 | `firmware/host/` | The same rookcore and remote app built for a PC, with a stand-in board: a text screen on stdout, settings in files, two firmware slots in files with the bootloader's rollback emulated. `tests/test_firmware.py` runs it against a real hub. |
 
@@ -63,6 +64,56 @@ waits for approval, as any worker (R2).
 2.5), so a man in the middle cannot link the remote anywhere. The certificate is not checked unless the build is given
 one (`-DROOK_CA_PEM=...`), as 0.5's remote did not check it either: until approval, a knock and its join token could
 be read by whoever answers the address (Needs Bake).
+
+## The bridge (the onn remote)
+
+`firmware/bridge/`, kind `remote-onn-xiao-esp32c3`. A Seeed XIAO ESP32-C3 (4 MB flash) with an SSD1306, an IR LED,
+and a bonded onn Google TV remote on Bluetooth: its keys, microphone and find-me are bridged. It is 0.5's bridge
+program (`firmware-remote`, env `bridge`, 0.12.10) with its band client replaced by rookcore (`src/corelink.cpp`).
+The menus, profiles, IR, the Wi-Fi manager, the LAN scan and Tetris are as they were. Swarm, 2048 and Towers are left
+out for memory and flash room.
+
+**Coming from 0.5.** Flash the app only. The bridge reads 0.5's NVS namespace `rook-remote` in place: the seed (so
+the key is the same), the Wi-Fi list, the profiles and IR codes, the key names, the Bluetooth bond and the settings.
+0.5's `enroll` and `replay` keys are left alone and not read. What Core adds is kept in its own namespace,
+`rook-core` (hub, link secret, identity, trial window). The partition table is 0.5's (`min_spiffs.csv`: NVS at
+0x9000, two 1.9 MB app slots). `scripts/flash_app.py` checks the chip's MAC and the table, writes one app slot and
+never the bootloader, the table or NVS; `--restore` puts back a whole image read earlier.
+
+**Caps.** `worker.ping`; `remote.state`, `display`, `chat`, `screen`, `press`, `map`, `ask`, `wait`, `bt`, `ir`,
+`wifi`, `scan`, `devices`, `device`, `update`, `coredump`; `firmware.status`, `begin`, `write`, `finish`. Events:
+`remote.button`, `firmware.ask`, and voice as 0.5 sent it (`remote.voice.part`, `remote.voice`). Presses made while
+the link is down are held (40 events, 12 KB) and sent when it is back, unless they are older than 2 s.
+
+**Updates.** The feed's build goes into the spare slot (2048-byte pieces, about 4 minutes), boots on trial and is
+kept once a Core hub answers a knock or a heartbeat; otherwise the bootloader goes back after the trial window (300 s
+unless the hub says). A USB flash into the spare slot is on trial the same way.
+
+**Memory is the limit.** With Bluetooth, Wi-Fi and the link up the C3 has about 45 KB of heap free (largest block
+16 to 24 KB). What that costs:
+
+- **No TLS.** mbedTLS needs two 16 KB record buffers. The bridge is given the hub as `http://...`. The link is
+  still Telesthete-encrypted, and the approval and every link_accept are signed by the hub key, so nobody in the
+  middle can link the bridge elsewhere or read the link. A knock and a join token would cross in the clear: approve
+  its key (`worker.approve`) and give it no token. (Needs Bake: the hub must answer plain HTTP for it.)
+- rookcore holds less at once for it: cap texts are read in place (`cap_static`), the caps are written into a knock
+  or heartbeat one at a time, a message is cut into chunks without a second copy, one frame is in flight at a time
+  (`tx_window = 1`), calls run on one standing 8 KB task, and it takes messages up to 8 KB. Out of memory in a call
+  answers that call with an error; in the link, it ends the session and the bridge links again.
+- The LAN scan sends one search at a time and does not send `upnp:rootdevice`: one media server's ten answers in
+  20 ms took the free heap to 6 KB.
+- Measured on the device: lowest free heap since start 27 KB through a scan, heartbeats and hub calls; 13 KB during
+  a feed. `remote.state` reports `heap`, `heap_min` and `heap_block`.
+
+**Console** (USB serial, 115200): `status`, `key`, `hub <url>`, `token <t>`, `name <n>`, `wifi <ssid> <password>`,
+`forget`, `restart`. `scripts/console.py` talks to it without resetting the chip; `scripts/bridge_shot.py` presses
+keys and saves the screen's picture through the hub.
+
+**Proven on the device** (15 December 2026, 0.12.10 to 1.0.1): the same key and six profiles after the flash, the
+bond reconnecting without pairing, link and relink after restarts, the caps above through the hub, `remote.button`
+in the journal, the feed's build kept, and a build that never keeps itself rolled back by the bootloader. **Not
+proven:** IR reaching a TV (nobody watched), the glass, voice end to end (the hub's `remote-voice` job named a
+worker that is not on this hub), TV control through the hub's jobs.
 
 ## The mote
 
@@ -221,7 +272,7 @@ keeps it once it reaches the 0.5 hub, or goes back to Core.
 
 ## Next (not in this PR)
 
-The gamepad node, the onn-remote variants and the ATOM Echo voice mote. Of the remote's 0.5 caps: `remote.bt`
+The gamepad node and the ATOM Echo voice mote (the onn remote bridge is done: "The bridge" above). Of the remote's 0.5 caps: `remote.bt`
 (pairing a Bluetooth remote) and voice through it (`remote.voice`; the hub's side is the default plugin
 `remote-voice`, which takes 0.5's events as they are: `remote.voice.part {id, seq, data}`, then `remote.voice {id,
 parts, codec}`), and `remote.scan`,

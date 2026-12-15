@@ -283,7 +283,13 @@ void Tele::chunk(const std::string& c) {
     parts_[idx] = c.substr(FRAG_HEADER);
     if (++got_ < total_) return;
     std::string m;
-    for (auto& part : parts_) m += part;
+    size_t size = 0;
+    for (auto& part : parts_) size += part.size();
+    m.reserve(size);
+    for (auto& part : parts_) {                   // each part let go as it is joined on
+        m += part;
+        std::string().swap(part);
+    }
     total_ = 0;
     parts_.clear();
     have_.clear();
@@ -302,7 +308,7 @@ void Tele::acked(uint64_t ack) {
 
 void Tele::pump() {
     if (state_ != EST || dead_) return;
-    size_t window = remote_window_ < TX_WINDOW ? remote_window_ : TX_WINDOW;
+    size_t window = remote_window_ < tx_window ? remote_window_ : tx_window;
     while (!queue_.empty() && unacked_.size() < window) {
         uint64_t seq = snd_next_++;
         unacked_[seq] = Frame{ACK, seq, queue_.front(), 0, 0};
@@ -313,15 +319,20 @@ void Tele::pump() {
     }
 }
 
-bool Tele::send(const std::string& m) {
+bool Tele::send(const std::string& m) { return send(std::string(m)); }
+
+// The message is cut into its chunks from the end, and gives each piece up as it goes, so a
+// long one (a small device's heartbeat with all its caps) is never held twice.
+bool Tele::send(std::string&& m) {
     if (dead_) return false;
     uint8_t fid[16];
     if (random) random(fid, 16);
     size_t total = m.empty() ? 1 : (m.size() + CHUNK - 1) / CHUNK;
     if (total > 65535) return false;               // SPEC 6.6: a message is at most 65535 chunks
-    for (size_t i = 0; i < total; i++) {
+    size_t at = queue_.size();
+    for (size_t i = total; i-- > 0;) {
         std::string c;
-        c.reserve(FRAG_HEADER + CHUNK);
+        c.reserve(FRAG_HEADER + (m.size() - i * CHUNK));
         c += (char)0x01;
         c.append((const char*)fid, 16);
         c += (char)(i >> 8 & 0xff);
@@ -329,7 +340,9 @@ bool Tele::send(const std::string& m) {
         c += (char)(total >> 8 & 0xff);
         c += (char)(total & 0xff);
         c.append(m, i * CHUNK, CHUNK);
-        queue_.push_back(std::move(c));
+        m.resize(i * CHUNK);
+        if (i * 2 == total || i == 0) m.shrink_to_fit();
+        queue_.insert(queue_.begin() + at, std::move(c));
     }
     pump();
     return true;

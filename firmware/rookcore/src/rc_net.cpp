@@ -61,8 +61,12 @@ bool http(Dialer& d, const char* method, const std::string& url, const std::stri
     if (!body.empty() || strcmp(method, "POST") == 0)
         req += "Content-Type: application/json\r\nContent-Length: " + std::to_string(body.size()) + "\r\n";
     req += "\r\n";
-    req += body;
-    if (!c->write((const uint8_t*)req.data(), req.size())) { err = "could not send to " + u.host; return false; }
+    // The head, then the body as it is: no second copy of it (a knock carries every cap).
+    if (!c->write((const uint8_t*)req.data(), req.size()) ||
+        (!body.empty() && !c->write((const uint8_t*)body.data(), body.size()))) {
+        err = "could not send to " + u.host;
+        return false;
+    }
     std::string buf;
     size_t head;
     while ((head = buf.find("\r\n\r\n")) == std::string::npos)
