@@ -160,6 +160,77 @@ def test_bad_arguments_are_refused_before_anything_is_written(home):
     assert not (home / ".rook-scripts").exists()
 
 
+def test_unquoted_shell_secrets_are_refused_and_values_read_at_run_time_pass(home):
+    hook = part()["_hook"]
+    top = "#!/bin/sh\n# what: a\n# when: b\n# usage: c\n# touches: d\n"
+    for line in ("ACCESS_CODE=12345678", "export API_TOKEN=abcdef0123456789abcdef", "local secret=made-up-9",
+                 "curl --password=made-up-9 http://x/"):
+        found = hook["problems"]("s.sh", top + line + "\n")
+        assert found and "looks like a password, token or code" in found[0] and "made-up-9" not in found[0], line
+    for line in ('CODE=$(python3 -c "print(1)")', "TOKEN=$1", "TOKEN=${X}", 'export TOKEN="$X"', "PASSWORD=",
+                 'token = os.environ["X"]', "password=args.password", "code = json.load(open(conf))"):
+        assert hook["problems"]("s.sh", top + line + "\n") == [], line
+    for line in ('token = os.environ["X"]', "password=args.password", "code = json.load(open(conf))",
+                 "client.connect(password=pw)"):
+        assert hook["problems"]("s.py", top.replace("/bin/sh", "/usr/bin/env python3") + line + "\n") == [], line
+    assert hook["problems"]("s.py", top + 'ACCESS_CODE = "12345678"\n')        # quoted, in any language
+
+
+def test_home_folders_on_macos_and_windows_and_appdata_as_the_machines(home):
+    hook = part()["_hook"]
+    top = "# what: a\n# when: b\n# usage: c\n# touches: d\n"
+    for path in ("/Users/bake/work", "C:\\Users\\bake\\work", "c:/users/John Smith/Documents/x",
+                 "%USERPROFILE%\\Desktop", "$env:USERPROFILE\\work"):
+        found = hook["problems"]("w.ps1", top + f"cd {path}\n")
+        assert found and "is a path into a folder under a home folder" in found[0], path
+    for path in ("/Users/bake/.config/x", "C:\\Users\\bake\\AppData\\Local\\Studio", "%USERPROFILE%\\.ssh\\config"):
+        assert hook["problems"]("w.ps1", top + f"cd {path}\n") == [], path
+
+
+# ------------------------------------------------------------------ one save at a time
+
+def shelf_is_whole(shelf, names):
+    tracked = set(git(shelf, "ls-files").stdout.split())
+    assert set(names) <= tracked and all((shelf / n).is_file() for n in names)
+    index = (shelf / "INDEX.md").read_text()
+    assert all(f"- `{n}`:" in index for n in names)
+    assert git(shelf, "status", "--porcelain").stdout == ""
+    assert len(git(shelf, "log", "--oneline").stdout.splitlines()) == len(names)
+
+
+def test_saves_at_once_in_one_worker_all_land(home):
+    caps = part()["CAPS"]
+
+    async def all_at_once():
+        return await asyncio.gather(*(caps["script.save"].handler(dict(HEADER, name=f"c{i}.sh", content=f"echo {i}\n"))
+                                      for i in range(12)))
+    saved = asyncio.run(all_at_once())
+    assert all(s["replaced"] is False and s["commit"] for s in saved)
+    shelf_is_whole(home / ".rook-scripts", [f"c{i}.sh" for i in range(12)])
+
+
+SAVER = """
+import asyncio, sys, types
+namespace = {"WORKER": types.SimpleNamespace(config={}, data="/nowhere", name="box", hub_url="http://hub")}
+exec(compile(open(sys.argv[1]).read(), "scripts", "exec"), namespace)
+save = namespace["CAPS"]["script.save"].handler
+header = dict(what="x", when="y", usage="z", touches="reads only")
+async def main():
+    await asyncio.gather(*(save(dict(header, name=f"{sys.argv[2]}{i}.sh", content=f"echo {i}\\n")) for i in range(6)))
+asyncio.run(main())
+"""
+
+
+def test_saves_at_once_from_two_workers_on_one_machine_all_land(home, tmp_path):
+    """Two processes, as two workers on one machine (kaiju runs two), with the shelf not made yet."""
+    (tmp_path / "saver.py").write_text(SAVER)
+    env = dict(os.environ, PYTHONPATH=os.pathsep.join(str(ROOT / p) for p in ("core/python", "protocol/python")))
+    savers = [subprocess.Popen([sys.executable, str(tmp_path / "saver.py"), str(PLUGIN / "worker.py"), who], env=env)
+              for who in ("a", "b")]
+    assert [s.wait() for s in savers] == [0, 0]
+    shelf_is_whole(home / ".rook-scripts", [f"{who}{i}.sh" for who in "ab" for i in range(6)])
+
+
 # ------------------------------------------------------------------ the hook, for a person's own commit
 
 def test_a_local_git_commit_goes_through_the_same_hook_and_index_is_never_by_hand(home):
@@ -258,4 +329,4 @@ async def through_a_hub(tmp_path, home):
         plugin = next(p for p in rig.hub.plugins.list() if p["name"] == "scripts")
         assert [g["guidance"] for g in plugin["guidance"]] == ["preface", "debrief"]
         assert json.loads((PLUGIN / "plugin.json").read_text())["guidance"]["preface"].startswith(
-            "Scripts for this machine are in ~/.rook-scripts")
+            "If this machine has ~/.rook-scripts")
