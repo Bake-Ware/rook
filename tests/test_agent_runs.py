@@ -231,6 +231,88 @@ async def scenario(tmp_path):
                                      ("agent.run.done", "did: north")]
             assert got["debrief"] == f"did: {DEBRIEF}"
 
+            # 17. agent.stop mid-turn (F2): ended now, no debrief, one ended event naming who stopped it and why; its
+            #     token revoked and its stream closed, so its process ends.
+            def ended_events(run):
+                return [e for e in events(run) if e[0] == "agent.run.ended"]
+
+            async def stop(run, why=None):
+                failed, reply = await tool(door, "call", worker="hub", cap="agent.stop",
+                                           args=dict(run=run, **({"why": why} if why else {})), why="a test stops it")
+                assert not failed, reply
+                return reply
+
+            nap = (await start("nap"))["run"]
+            await eventually(lambda: said(body(nap)["session"]) == ["nap"], timeout=10)
+            stopped = await stop(nap, "changed my mind")
+            assert stopped["stopped"] is True and stopped["live_children"] == []
+            assert stopped["run"]["state"] == "ended" and stopped["run"]["debrief"] is None and stopped["run"]["run"] == nap
+            assert stopped["run"]["ended_at"] and not body(nap)["live"]
+            assert not hub.streams.get(stopped["run"]["stream"])["open"]
+            assert [t for t in hub.auth.list_tokens() if t["moniker"] == body(nap)["token"]][0]["revoked_at"] is not None
+            await asyncio.sleep(0.3)                                  # the follow job sees the close too: still one
+            assert ended_events(nap) == [("agent.run.ended", f"stopped by {alice['moniker']}: changed my mind")]
+            assert said(body(nap)["session"]) == ["nap"]                # no debrief: stopping is not finishing
+
+            # 18. A run that has already ended: said so, with the run; not an error, and no second event.
+            again = await stop(nap)
+            assert again["stopped"] is False and again["run"]["state"] == "ended" and "already ended" in again["note"]
+            assert len(ended_events(nap)) == 1
+
+            # 19. agent.send resumes a stopped run as any ended one.
+            assert (await ok("agent.send", run=nap, text="recall"))["resumed"] is True
+            got = await finished(nap)
+            assert said(got["session"]) == ["nap", "recall", DEBRIEF]
+
+            # 20. While a question stands.
+            asking = (await start("ask:shall I?"))["run"]
+            await eventually(lambda: body(asking)["state"] == "question" and body(asking).get("turns") == 1, timeout=10)
+            stopped = await stop(asking)
+            assert stopped["run"]["state"] == "ended" and ended_events(asking) == [
+                ("agent.run.ended", f"stopped by {alice['moniker']}")]
+
+            # 21. During the debrief: ended, not done, and no debrief kept.
+            fake().SLOW.add(DEBRIEF)
+            briefing = (await start("hello"))["run"]
+            await eventually(lambda: body(briefing).get("debriefing") is True, timeout=10)
+            await eventually(lambda: said(body(briefing)["session"]) == ["hello", DEBRIEF], timeout=10)
+            stopped = await stop(briefing, "enough")
+            fake().SLOW.discard(DEBRIEF)
+            assert stopped["run"]["state"] == "ended" and stopped["run"]["debrief"] is None
+            assert [e for e, _ in events(briefing)] == ["agent.run.started", "agent.run.done", "agent.run.ended"]
+
+            # 22. While starting: it does not slip through. agent.start answers run_stopped; the run is kept, ended;
+            #     the harness's stream is closed and the token revoked.
+            starting = asyncio.ensure_future(hub.call("hub", "agent.start", {"task": "late", "worker": a,
+                                                                             "harness": "fake-harness"},
+                                                      "a start to stop", user=alice["guid"]))
+            await eventually(lambda: len(fake().LATE) == 2, timeout=10)
+            [late_run] = [r for r in records.search(hub, type="agent-run", limit=-1) if r["body"]["state"] == "starting"]
+            stopped = await stop(late_run["moniker"], "too slow")
+            assert stopped["stopped"] is True and stopped["run"]["state"] == "ended"
+            assert (await starting)["code"] == "run_stopped"
+            assert ended_events(late_run["moniker"]) == [("agent.run.ended", f"stopped by {alice['moniker']}: too slow")]
+            with pytest.raises(HubError, match="revoked"):
+                hub.auth.verify(fake().LATE[-1])
+            assert not [s for s in hub.streams.list(open=True) if s["cap"] == "fake-harness.run"
+                        and s["moniker"] not in {st for r in records.search(hub, type="agent-run", limit=-1)
+                                                 for st in r["body"].get("streams", [])}]
+
+            # 23. It stops that run only: a child still live is named in the answer, and goes on.
+            parent = (await start("spawn:ask:are you there?"))["run"]
+            kid = await eventually(lambda: next((r["moniker"] for r in records.search(hub, type="agent-run", limit=-1)
+                                                 if r["body"].get("parent") == parent), None), timeout=10)
+            await eventually(lambda: body(kid)["state"] == "question", timeout=10)
+            await finished(parent)
+            await ok("agent.send", run=parent, text="nap")              # the parent live again, working
+            await eventually(lambda: said(body(parent)["session"])[-1:] == ["nap"], timeout=10)
+            stopped = await stop(parent)
+            assert stopped["run"]["state"] == "ended" and stopped["live_children"] == [kid]
+            assert body(kid)["live"] is True and body(kid)["state"] == "question"
+            await stop(kid)                             # its parent is told, as now: resumed by it
+            await eventually(lambda: any("is ended" in m for m in fake().SESSIONS[body(parent)["session"]]), timeout=10)
+            await finished(parent)
+
             # 12. A worker restart is never a silent loss: the run shows as ended, and agent.send resumes it.
             run10 = (await start("ask:hold on"))["run"]
             await eventually(lambda: body(run10)["state"] == "question", timeout=10)
@@ -273,6 +355,11 @@ log.flush()
 args = sys.argv[1:]
 if os.path.exists(LOG + ".nostart"):
     time.sleep(3600)                     # never says its session
+if "--input-format" not in args:         # agents-claude-code.turn: the prompt as text, one result
+    sys.stdin.read()
+    print(json.dumps({"type": "result", "subtype": "success", "is_error": False, "result": "a turn",
+                      "session_id": str(uuid.uuid4())}), flush=True)
+    sys.exit(0)
 session = args[args.index("--resume") + 1] if "--resume" in args else str(uuid.uuid4())
 config = json.load(open(args[args.index("--mcp-config") + 1]))["mcpServers"]["rook"]
 st = os.stat(args[args.index("--mcp-config") + 1]).st_mode & 0o777
@@ -352,7 +439,8 @@ async def harness(tmp_path, monkeypatch):
                 return reply
 
             await eventually(lambda: "agents-claude-code.run" in {c["name"] for c in hub.get_worker(box)["caps"]}, timeout=10)
-            version = (await ok("config.set", worker=box, set={"agents-claude-code": {"claude": str(fake)}}))["config"]["version"]
+            version = (await ok("config.set", worker=box, set={"agents-claude-code": {
+                "claude": str(fake), "permission_mode": "bypassPermissions"}}))["config"]["version"]   # the house agent's
             await eventually(lambda: hub.get_worker(box)["config_version"] == version, timeout=10)
 
             def logged():
@@ -365,7 +453,7 @@ async def harness(tmp_path, monkeypatch):
             first = logged()[0]["argv"]
             assert first[:6] == ["-p", "--output-format", "stream-json", "--verbose", "--input-format", "stream-json"]
             assert first[6:8] == ["--effort", "low"] and "--model" in first and first[first.index("--model") + 1] == "haiku"
-            assert first[first.index("--permission-mode") + 1] == "auto"          # it never stops to ask
+            assert first[first.index("--permission-mode") + 1] == "auto"   # always auto, whatever the setting (F2)
             assert not any("ey" in a and "." in a for a in first)                  # the token is in a 0600 file, not argv
             assert logged()[1] == {"message": "count the beds"}
             got = (await ok("agent.runs", run=run))["run"]
@@ -390,9 +478,16 @@ async def harness(tmp_path, monkeypatch):
                      if e["result"]["event"] == "agent.run.ended"]
             assert ended and ended[0]["run"] == run2
 
+            # A turn of the house agent's keeps the setting (F2).
+            failed, reply = await tool(door, "call", worker=box, cap="agents-claude-code.turn", args={"prompt": "hi"},
+                                       why="a turn")
+            assert not failed, reply
+            turn = [e["argv"] for e in logged() if "argv" in e][-1]
+            assert "--input-format" not in turn and turn[turn.index("--permission-mode") + 1] == "bypassPermissions"
+
             # The Rook mod for Claude Code finds no rules in a run (review 1, item 2): ROOK_CCMOD_DIR is the run's own
             # temporary folder, the one its door config is in, which holds no rules.json.
-            for e in (e for e in logged() if "argv" in e):
+            for e in (e for e in logged() if "argv" in e and "--input-format" in e["argv"]):
                 assert e["mod"] == str(pathlib.Path(e["argv"][e["argv"].index("--mcp-config") + 1]).parent)
                 assert e["mod_rules"] is False
 
@@ -400,8 +495,11 @@ async def harness(tmp_path, monkeypatch):
             (tmp_path / "claude.log.nostart").touch()
             calling = asyncio.ensure_future(hub.call(box, "agents-claude-code.run", {"prompt": "hi", "door": "x"},
                                                      "a start to stop", user=alice["guid"], call_id="stop-me"))
-            await eventually(lambda: len([e for e in logged() if "argv" in e]) == 4, timeout=10)
-            last = [e for e in logged() if "argv" in e][-1]
+            def runs():
+                return [e for e in logged() if "argv" in e and "--input-format" in e["argv"]]
+
+            await eventually(lambda: len(runs()) == 4, timeout=10)
+            last = runs()[-1]
             folder = pathlib.Path(last["mod"])
             assert folder.is_dir()
             hub.stop_call("stop-me", (alice["guid"], None), "in a test")

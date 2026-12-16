@@ -140,7 +140,8 @@ async def scenario(tmp_path):
                 "agent.list", "agent.look",                                                        # look and setup:
                 "agent.memory.misses", "agent.memory.pin", "agent.memory.search", "agent.memory.show",  # HA3; memory: MEM5);
                 "agent.memory.unpin", "agent.report", "agent.runs", "agent.send", "agent.setup",   # agent runs (brief F1):
-                "agent.site", "agent.skill", "agent.start",                                        # follow, report, runs, send, start
+                "agent.site", "agent.skill", "agent.start", "agent.stop",                          # follow, report, runs, send,
+                                                                                                   # start, stop (F2)
                 "appliance.add", "appliance.list", "appliance.remove",                             # the appliance plugin (T1)
                 "attention.archive", "attention.create", "attention.get", "attention.list",        # attention (cutover G2)
                 "attention.search", "attention.update",

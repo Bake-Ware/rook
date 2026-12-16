@@ -16,6 +16,8 @@ Each message is one turn. What the agent does, by the message (for the first, it
   askwait:<q>  reports question <q>, then ends its turn only once the answer is in, without using it (review 2)
   early        reports question through the door before it says its session (while agent.start waits)
   late         never says its session: agent.start waits until it is stopped
+  nap          a turn that goes on until it is stopped (F2)
+  any message in SLOW (set by a test) naps the same way, a debrief say
   anything else: "did: <message>"
 """
 
@@ -103,6 +105,8 @@ async def run(args, stream):
                 reply = " | ".join(SESSIONS[session])
             elif text == "early":
                 reply = "I asked early."
+            elif text == "nap" or text in SLOW:
+                await asyncio.Event().wait()         # until the stream is closed
             if text == "hold" or text.startswith("askwait:"):
                 if text.startswith("askwait:"):
                     await asyncio.to_thread(door, args["door"], "agent.report", {"state": "question", "note": text[8:]})
@@ -141,4 +145,5 @@ async def run(args, stream):
 
 TASKS = set()
 LATE = []            # the door tokens of runs that never said their session
+SLOW = set()         # messages a turn naps on until it is stopped (a test's)
 CAPS = {"fake-harness.run": Cap("A fake agent run (tests).", {"type": "object"}, run, opens_stream=True)}
