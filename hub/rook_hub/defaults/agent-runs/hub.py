@@ -14,7 +14,7 @@ started it, and lives on a stream of that cap: its output, one JSON object a lin
   resumes the same session under the same run, with a new token.
 - `agent.report {state, note}`: the agent's own word, with its own token (that is how the hub knows the run):
   working, question, stuck or done.
-- Stopping a run is closing its stream, as for anything else.
+- `agent.stop {run, why}` (F2): stop it now, with no debrief, as closing its stream does (which still works).
 
 The persistent job "Agent runs" (`agent.follow`, shipped in plugin.json: what runs as long as the hub runs is a
 job people can see, Bake 10 Dec) follows every live run's stream. Each change of state is an event on the bus,
@@ -207,17 +207,23 @@ async def start(call, args):
         "state": "starting", "by": person["guid"], "by_name": person["name"],
         "parent": parent["moniker"] if parent else None, "streams": [], "turns": 0, "debriefed": 0,
         "started_at": time.time(), "updated_at": time.time()}, owner=person["guid"])
-    try:
+    async def launched():
         opened, session, token = await _launch(call, record["guid"], worker, harness, dict(given, prompt=prompt, title=title),
                                                f"Start agent run '{title}' ({record['moniker']}).")
+        state = call.get(record["guid"])["body"]["state"]      # what the agent may have reported meanwhile stays
+        body = _change(call, record["guid"], state="working" if state == "starting" else state, stream=opened["stream"],
+                       streams=[opened["stream"]], session=session, token=token, live=True, position=0, n=0, given=0)
+        call.emit("agent.run.started", _payload(dict(record, body=body), None))
+        _woken()
+        return opened, session
+
+    try:
+        opened, session = await _starting(call, record["guid"], launched())
     except BaseException:
-        call.delete(record["guid"])
-        raise
-    state = call.get(record["guid"])["body"]["state"]          # what the agent may have reported meanwhile stays
-    body = _change(call, record["guid"], state="working" if state == "starting" else state, stream=opened["stream"],
-                   streams=[opened["stream"]], session=session, token=token, live=True, position=0, n=0, given=0)
-    call.emit("agent.run.started", _payload(dict(record, body=body), None))
-    _woken()
+        if not _stopped(call, record["guid"]):
+            call.delete(record["guid"])
+            raise
+        raise _stopped(call, record["guid"]) from None
     return {"run": record["moniker"], "stream": opened["stream"], "session": session, "title": title, "worker": worker}
 
 
@@ -239,25 +245,124 @@ async def deliver(call, record, text):
                     "Start a new run with agent.start.")
     given = {k: b[k] for k in ("cwd", "model", "effort") if b.get(k)}
     was = {"state": b["state"], "standing": b.get("standing")}
-    _change(call, record["guid"], state="starting", standing=None)   # a report made while it starts is kept
-    try:
+    _change(call, record["guid"], state="starting", standing=None, stop=None)   # a report made while it starts is kept
+
+    async def launched():
         opened, session, token = await _launch(call, record["guid"], b["worker"], b["harness"],
                                                dict(given, prompt=text, session=b["session"], title=record["title"]),
                                                f"Resume agent run '{record['title']}' ({record['moniker']}).")
+        state = call.get(record["guid"])["body"]["state"]
+        body = _change(call, record["guid"], state="working" if state == "starting" else state, stream=opened["stream"],
+                       streams=b.get("streams", []) + [opened["stream"]], session=session, token=token, live=True,
+                       position=0, n=0, given=0, ending=False, debriefing=False, ended_at=None, exit_code=None,
+                       output=None, failed=None)
+        call.emit("agent.run.started", dict(_payload(dict(record, body=body), None), resumed=True))
+        _woken()
+        return opened, session
+
+    try:
+        opened, session = await _starting(call, record["guid"], launched())
     except BaseException:
-        _change(call, record["guid"], **was)
-        raise
-    state = call.get(record["guid"])["body"]["state"]
-    body = _change(call, record["guid"], state="working" if state == "starting" else state, stream=opened["stream"],
-                   streams=b.get("streams", []) + [opened["stream"]], session=session, token=token, live=True,
-                   position=0, n=0, given=0, ending=False, debriefing=False, ended_at=None, exit_code=None,
-                   output=None, failed=None)
-    call.emit("agent.run.started", dict(_payload(dict(record, body=body), None), resumed=True))
-    _woken()
+        if not _stopped(call, record["guid"]):
+            _change(call, record["guid"], **was)
+            raise
+        raise _stopped(call, record["guid"]) from None
     return {"run": record["moniker"], "stream": opened["stream"], "session": session, "resumed": True}
 
 
 _ended = {}          # run guid -> an asyncio.Event set when its process has ended (a send waiting to resume)
+_launching = {}      # run guid -> the task starting or resuming its process, which agent.stop cancels (F2)
+
+
+async def _starting(call, guid, launched):
+    """Start or resume a run's process as a task of its own, so agent.stop can cancel it while it starts."""
+    task = asyncio.ensure_future(launched)
+    _launching[guid] = task
+    try:
+        return await task
+    finally:
+        if _launching.get(guid) is task:
+            del _launching[guid]
+
+
+def _stopped(call, guid):
+    """The error a start or resume answers when agent.stop stopped it while it started, else None."""
+    try:
+        record = call.get(guid)
+    except Error:
+        return None
+    stop = record["body"].get("stop")
+    if not stop or record["body"].get("live"):
+        return None
+    return Error("run_stopped", f"Agent run {record['moniker']} was {_stop_note(stop)} while it started.",
+                 f"agent.send resumes it; agent.runs with run {record['moniker']} shows it.")
+
+
+def _stop_note(stop):
+    return f"stopped by {stop['by']}" + (f": {stop['why']}" if stop.get("why") else "")
+
+
+def _process_ended(call, guid, code, gone):
+    """The run's process has ended (its stream closed, or its start stopped): the run is done if it finished, else
+    ended, with one event. Once only: False if it was already so. `gone`: the note when nobody stopped it."""
+    b = call.get(guid)["body"]
+    if not b.get("live") and b.get("state") != "starting":
+        return False
+    stop = b.get("stop")
+    done = b["state"] == "done" and not b.get("failed") and not stop       # stopping is not finishing (F2)
+    body = _change(call, guid, live=False, ending=False, debriefing=False, ended_at=time.time(), exit_code=code,
+                   state="done" if done else "ended", output=b.get("failed") or b.get("output"))
+    if not done:
+        _told(call, dict(call.get(guid), body=body), "ended", _stop_note(stop) if stop else gone)
+    return True
+
+
+async def _after_end(call, guid, token):
+    if token:
+        await _revoke(call, token)
+    ended = _ended.pop(guid, None)
+    if ended is not None:
+        ended.set()
+
+
+async def stop(call, args):
+    """agent.stop (F2): end the run's process now, through the same path as closing its stream; no debrief."""
+    why = args.get("why")
+    if why is not None and not isinstance(why, str):
+        raise Error("bad_message", "why is text.", "Give why as text, or leave it out.")
+    record = _run(call, args.get("run"))
+    guid, b = record["guid"], record["body"]
+    stopper = {"by": call.person()["moniker"], "why": why or None}
+    launching = _launching.get(guid)
+    if launching is not None and not launching.done():          # still starting: it must not slip through
+        _change(call, guid, stop=stopper)
+        launching.cancel()
+        await asyncio.wait({launching})
+        b = call.get(guid)["body"]
+        if not b.get("live"):                                   # its start was undone: stream closed, token revoked
+            _process_ended(call, guid, None, None)
+            await _after_end(call, guid, None)
+            return _stop_answer(call, guid, True)
+    if not b.get("live"):
+        return _stop_answer(call, guid, False)
+    _change(call, guid, stop=stopper)
+    try:
+        await call.close(b["stream"], why or "Stopped with agent.stop.")
+    except Error as e:                                          # it closed by itself meanwhile
+        log.info("agent run %s: stream %s already closed: %s", guid, b["stream"], e.message["message"])
+    stopped = _process_ended(call, guid, call.stream(b["stream"])["exit_code"], None)
+    await _after_end(call, guid, b.get("token") if stopped else None)
+    return _stop_answer(call, guid, stopped)
+
+
+def _stop_answer(call, guid, stopped):
+    record = call.get(guid)
+    live = [r["moniker"] for r in call.search(RUN, limit=-1)
+            if r["body"].get("parent") == record["moniker"] and (r["body"].get("live") or r["body"]["state"] == "starting")]
+    out = {"run": full(record), "stopped": stopped, "live_children": live}
+    if not stopped:
+        out["note"] = f"Agent run {record['moniker']} had already ended; nothing was stopped."
+    return out
 
 
 async def send(call, args):
@@ -400,8 +505,8 @@ class Follower:
             got = json.loads(raw)
         except ValueError:
             return
-        if not isinstance(got, dict) or not isinstance(got.get("n"), int):
-            return
+        if not isinstance(got, dict) or not isinstance(got.get("n"), int) or not self.body().get("live"):
+            return                                         # not a line, or the run was stopped meanwhile (F2)
         expected = self.body().get("n", 0)
         if got["n"] < expected:
             return                                         # seen already (a sync sends again from where it was)
@@ -459,20 +564,12 @@ class Follower:
         b = self.body()
         if b.get("stream") != self.stream:
             return
-        if b.get("token"):
-            await _revoke(self.call, b["token"])
         code = b.get("exit_code") if b.get("exit_code") is not None else got.get("exit_code")
-        done = b["state"] == "done" and not b.get("failed")
-        body = _change(self.call, self.guid, live=False, ending=False, ended_at=time.time(), exit_code=code,
-                       state="done" if done else "ended", output=b.get("failed") or b.get("output"))
-        if not done:
-            closer = self.call.stream(self.stream)["closed_by"]
-            note = (body.get("output") or "") if closer in (None, "worker", "hub") else f"stopped by {closer}"
-            gone = f"exit code {code}" if code is not None else "its process is gone (the worker or its plugin part restarted)"
-            _told(self.call, dict(self.call.get(self.guid), body=body), "ended", note or gone)
-        ended = _ended.pop(self.guid, None)
-        if ended is not None:
-            ended.set()
+        closer = self.call.stream(self.stream)["closed_by"]
+        note = (b.get("failed") or b.get("output") or "") if closer in (None, "worker", "hub") else f"stopped by {closer}"
+        gone = f"exit code {code}" if code is not None else "its process is gone (the worker or its plugin part restarted)"
+        if _process_ended(self.call, self.guid, code, note or gone):
+            await _after_end(self.call, self.guid, b.get("token"))
 
 
 # ------------------------------------------------------------------ caps
@@ -502,6 +599,11 @@ CAPS = {
         "type": "object", "required": ["run", "text"], "additionalProperties": False, "properties": {
             "run": {"type": "string", "description": "The run's moniker (agent.runs)."},
             "text": {"type": "string", "description": "The message."}}}),
+    "agent.stop": (stop, "Stop an agent run now, mid-turn or not, with no debrief: its process ends (as closing its "
+                         "stream does). Answers once it has: the run in full, and its child runs still live.", {
+        "type": "object", "required": ["run"], "additionalProperties": False, "properties": {
+            "run": {"type": "string", "description": "The run's moniker (agent.runs)."},
+            "why": {"type": "string", "description": "Why it is stopped; it goes in the ended event's note."}}}),
     "agent.report": (report, "For an agent run itself, with its own token: say how it is going (working, question, "
                              "stuck, done) with a note for whoever started it.", {
         "type": "object", "required": ["state"], "additionalProperties": False, "properties": {
