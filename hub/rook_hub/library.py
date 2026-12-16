@@ -384,6 +384,11 @@ class Call:
         a message into an agent run). Returns {"written": bytes}."""
         return await self._hub.streams.write(stream, text, **self._actor)
 
+    async def close(self, stream, why):
+        """Close a stream as the caller, with `why`, as the stream tool's close does (brief F1: a run that did not
+        start ends its process)."""
+        return await self._hub.streams.close(stream, why, **self._actor)
+
     def stream(self, stream):
         """A stream as the stream tool lists it: worker, cap, open, `closed_by` and the rest (brief F1: who stopped
         an agent run)."""

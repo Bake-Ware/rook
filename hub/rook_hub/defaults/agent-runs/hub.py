@@ -132,13 +132,19 @@ async def _launch(call, guid, worker, harness, args, why):
     token = await call.call("hub", "token.create", {"purpose": "agent"},
                             f"The door token of agent run '{args.get('title')}'; revoked when its process ends.")
     _change(call, guid, token=token["moniker"])
+    opened = None
     try:
         opened = await call.call(worker, f"{harness}.run", dict(args, door=token["token"]), why)
         if not isinstance(opened, dict) or not isinstance(opened.get("stream"), str):
             raise Error("not_a_harness", f"{harness}.run on {worker} did not open a stream.",
                         f"Use a harness whose worker part serves the stream cap {harness}.run (docs/agents.md).")
         session = await _first_session(call, opened["stream"])
-    except BaseException:
+    except BaseException:                    # never a half start: its stream (so its process) and its token go
+        if isinstance(opened, dict) and isinstance(opened.get("stream"), str):
+            try:
+                await call.close(opened["stream"], "The agent run did not start: its process ends.")
+            except Error as e:
+                log.info("agent run %s: stream %s not closed: %s", guid, opened["stream"], e.message["message"])
         await _revoke(call, token["moniker"])
         raise
     return opened, session, token["moniker"]
@@ -172,6 +178,14 @@ async def _revoke(call, token):
         log.warning("agent run token %s not revoked: %s", token, e.message["message"])
 
 
+async def _give(call, guid, stream, text):
+    """A message into the run's live process. `given` counts them, so a turn's reply that has not taken them all
+    (its `taken`) is not the run's end (review 1, item 4). Returns the message's number."""
+    given = _change(call, guid, given=call.get(guid)["body"].get("given", 0) + 1)["given"]
+    await call.write(stream, json.dumps({"text": text}, ensure_ascii=False) + "\n")
+    return given
+
+
 def _woken():
     if _wake is not None:
         _wake.set()
@@ -199,8 +213,9 @@ async def start(call, args):
     except BaseException:
         call.delete(record["guid"])
         raise
-    body = _change(call, record["guid"], state="working", stream=opened["stream"], streams=[opened["stream"]],
-                   session=session, token=token, live=True, position=0, n=0)
+    state = call.get(record["guid"])["body"]["state"]          # what the agent may have reported meanwhile stays
+    body = _change(call, record["guid"], state="working" if state == "starting" else state, stream=opened["stream"],
+                   streams=[opened["stream"]], session=session, token=token, live=True, position=0, n=0, given=0)
     call.emit("agent.run.started", _payload(dict(record, body=body), None))
     _woken()
     return {"run": record["moniker"], "stream": opened["stream"], "session": session, "title": title, "worker": worker}
@@ -215,7 +230,7 @@ async def deliver(call, record, text):
         await ended.wait()                                     # it is ending: resume once it has
         record, b = call.get(record["guid"]), call.get(record["guid"])["body"]
     if b.get("live"):
-        await call.write(b["stream"], json.dumps({"text": text}, ensure_ascii=False) + "\n")
+        await _give(call, record["guid"], b["stream"], text)
         _change(call, record["guid"], standing=None,           # more to do: an answer, or more work
                 state="working" if b["state"] in ("question", "stuck", "done") else b["state"])
         return {"run": record["moniker"], "stream": b["stream"], "sent": True}
@@ -223,12 +238,19 @@ async def deliver(call, record, text):
         raise Error("run_not_started", f"Agent run {record['moniker']} has no session to resume.",
                     "Start a new run with agent.start.")
     given = {k: b[k] for k in ("cwd", "model", "effort") if b.get(k)}
-    opened, session, token = await _launch(call, record["guid"], b["worker"], b["harness"],
-                                           dict(given, prompt=text, session=b["session"], title=record["title"]),
-                                           f"Resume agent run '{record['title']}' ({record['moniker']}).")
-    body = _change(call, record["guid"], state="working", stream=opened["stream"],
+    was = {"state": b["state"], "standing": b.get("standing")}
+    _change(call, record["guid"], state="starting", standing=None)   # a report made while it starts is kept
+    try:
+        opened, session, token = await _launch(call, record["guid"], b["worker"], b["harness"],
+                                               dict(given, prompt=text, session=b["session"], title=record["title"]),
+                                               f"Resume agent run '{record['title']}' ({record['moniker']}).")
+    except BaseException:
+        _change(call, record["guid"], **was)
+        raise
+    state = call.get(record["guid"])["body"]["state"]
+    body = _change(call, record["guid"], state="working" if state == "starting" else state, stream=opened["stream"],
                    streams=b.get("streams", []) + [opened["stream"]], session=session, token=token, live=True,
-                   position=0, n=0, standing=None, ending=False, debriefing=False, ended_at=None, exit_code=None,
+                   position=0, n=0, given=0, ending=False, debriefing=False, ended_at=None, exit_code=None,
                    output=None, failed=None)
     call.emit("agent.run.started", dict(_payload(dict(record, body=body), None), resumed=True))
     _woken()
@@ -398,17 +420,20 @@ class Follower:
         _change(self.call, self.guid, n=got["n"] + 1)
 
     async def reply(self, got):
-        """A turn ended: what it means for the run (module docstring)."""
+        """A turn ended: what it means for the run (module docstring). More work stands while a message given to
+        the process is not yet taken (`taken` below `given`) or the harness says some are queued."""
         b = _change(self.call, self.guid, turns=self.body().get("turns", 0) + 1, reply=got.get("text"))
         record = self.call.get(self.guid)
+        taken = got.get("taken") if isinstance(got.get("taken"), int) else b.get("given", 0)
+        more = bool(got.get("queued")) or taken < b.get("given", 0)
         if got.get("error"):
             _change(self.call, self.guid, failed=got.get("text") or "the harness reported an error")
             await self.end()
-        elif b.get("debriefing"):
+        elif b.get("debriefing") and taken >= b.get("debrief_at", 0):    # the turn that took the debrief
             _change(self.call, self.guid, debrief=got.get("text"), debriefing=False, debriefed=b["turns"])
-            if not got.get("queued"):
+            if not more:
                 await self.end()
-        elif got.get("queued") or b.get("standing") in ("question", "stuck"):
+        elif b.get("debriefing") or more or b.get("standing") in ("question", "stuck"):
             return                                         # more is coming, or it waits for an answer
         else:
             note = (b.get("report") or {}).get("note") if b.get("standing") == "done" else None
@@ -416,9 +441,8 @@ class Follower:
             _told(self.call, dict(record, body=body), "done", note or got.get("text"))
             debriefs = self.call.guidance(b["worker"])["debriefs"]
             if debriefs and b["turns"] > b.get("debriefed", 0):
-                _change(self.call, self.guid, debriefing=True)
-                await self.call.write(self.stream, json.dumps({"text": "\n\n".join(t for _, t in debriefs)},
-                                                              ensure_ascii=False) + "\n")
+                _change(self.call, self.guid, debriefing=True, debrief_at=b.get("given", 0) + 1)
+                await _give(self.call, self.guid, self.stream, "\n\n".join(t for _, t in debriefs))
             else:
                 await self.end()
 
