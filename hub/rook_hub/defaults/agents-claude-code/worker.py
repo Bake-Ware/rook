@@ -24,7 +24,7 @@ CF3; `config.set {worker, set: {"agents-claude-code": {...}}}`), each with 0.5's
     claude           the claude program: a name on PATH or a full path (claude)
     model            the model when the agent names none (opus)
     model_three      model "three" (haiku)
-    permission_mode  --permission-mode for agent turns (auto: brief HA2)
+    permission_mode  --permission-mode for agent turns (auto: brief HA2); a run is always auto (F2)
     allowed_tools    --allowedTools, a list (none)
     mcp_config       a further MCP config file for agent turns (none)
     isolate          leave out the signed-in user's own Claude Code settings, hooks and MCP
@@ -619,8 +619,8 @@ def parse(code, out, err, structured=False):
 #        JSON is a message as it stands.
 #
 # Closing the stream ends the process (and everything it started) at once, as does this worker stopping or its
-# plugin part being dropped (which closes the stream). Its permission mode is the
-# plugin's `permission_mode` setting (auto), so it never stops to ask.
+# plugin part being dropped (which closes the stream). Its permission mode is always auto (RUN_MODE), so it never
+# stops to ask; the plugin's `permission_mode` setting is the house agent's.
 
 RUN_ARGS = ("prompt", "session", "cwd", "model", "effort", "door", "title")
 GROUP = {"start_new_session": True} if os.name == "posix" else {}     # its own process group: ended as one
@@ -629,6 +629,9 @@ _going = set()       # the runs going now
 # names, else its own. A run's points at its temporary folder, which holds none, so the mod adds nothing to a run
 # (no end-of-turn ask in place of the agent's answer, review 1) and the person's own sessions keep it.
 NO_MOD = "ROOK_CCMOD_DIR"
+# A run always starts in Claude Code's automatic permission mode (brief F1; F2), whatever this plugin's
+# permission_mode setting says: that setting is the house agent's turns' (`agents-claude-code.turn`).
+RUN_MODE = "auto"
 
 
 def message(text, uid=None):
@@ -658,7 +661,8 @@ async def run(args, stream):
     chosen = settings()
     temp = tempfile.mkdtemp(prefix="rook-run-")
     door = door_config(temp, chosen["door_url"], args["door"]) if args.get("door") else None
-    cmd = argv(chosen, session=args.get("session"), model=args.get("model"), door_config=door, messages=True,
+    cmd = argv(dict(chosen, permission_mode=RUN_MODE), session=args.get("session"), model=args.get("model"),
+               door_config=door, messages=True,
                effort=args.get("effort"))
     env = environment(chosen, chosen_model(chosen, args.get("model"))) or dict(os.environ)
     env[NO_MOD] = temp                   # the Rook mod's hook finds no rules here: none of its end-of-turn asks
