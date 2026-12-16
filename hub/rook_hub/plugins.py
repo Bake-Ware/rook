@@ -56,7 +56,7 @@ import uuid
 
 from rook_protocol import ProtocolError, encode, validate
 
-from . import jobs, records
+from . import guidance, jobs, records
 from .errors import HubError
 from .library import Call, Plugin
 from .journal import iso
@@ -128,6 +128,7 @@ def read_manifest(folder):
     if skill is not None and (not isinstance(skill, str) or not (folder / skill).is_file()):
         raise HubError("bad_manifest", f"{path}: skill must name a file in the folder; it is {skill!r}.", fix)
     read_site(folder, manifest, path, fix)
+    guidance.check(manifest, path, fix)      # brief F1: the guidance section, if any
     return manifest
 
 
@@ -172,6 +173,7 @@ class Plugins:
         from . import owner_only     # __init__.py imports this module first
         declared = Plugin(name, folder, self.hub.state_dir / "plugin-data" / name)
         if "hub" not in manifest:
+            guidance.declare(declared, manifest)     # its guidance texts are its settings (brief F1)
             return declared, None
         path = folder / manifest["hub"]["module"]
         self._loads += 1
@@ -213,6 +215,11 @@ class Plugins:
         for driver in declared.drivers.values():
             _check_driver(name, driver)
         _check_declared(name, folder, declared)
+        try:
+            guidance.declare(declared, manifest)     # its guidance texts are its settings (brief F1)
+        except HubError:
+            sys.modules.pop(module_name, None)
+            raise
         return declared, module_name
 
     def _clashes(self, declared):
@@ -368,14 +375,15 @@ class Plugins:
             for part in w["plugins"] or []:
                 if part["name"] == row["name"]:
                     (failed if "error" in part else loaded).append(
-                        {"worker": w["moniker"], **{k: v for k, v in part.items() if k != "name"}})
+                        {"worker": w["moniker"], **{k: v for k, v in part.items() if k not in ("name", "caps")}})
         return {"guid": row["guid"], "moniker": row["moniker"], "name": row["name"], "version": row["version"],
                 "installed_at": iso(row["installed_at"]),
                 "caps": sorted(cap for cap, entry in self.caps.items() if entry[0] == row["name"]),
                 "record_types": types,
                 "drivers": sorted(d for d, entry in self.drivers.items() if entry[0] == row["name"]),
                 "worker": "worker" in manifest, "site": "site" in manifest, "skill": "skill" in manifest,
-                "worker_config": worker_config(manifest), "loaded_on": loaded, "failed_on": failed}
+                "worker_config": worker_config(manifest), "loaded_on": loaded, "failed_on": failed,
+                **({"guidance": shown} if (shown := guidance.listing(self.hub, row["name"])) else {})}
 
     def list(self):
         with self.hub._lock:
@@ -706,8 +714,8 @@ CAPS = {
     "plugin.list": (list_plugins, {
         "description": "List the installed plugins: version, the caps and record types each added, whether "
                        "it has a worker section, a site section and a skill, the settings its worker part reads from a "
-                       "worker's config (worker_config: name -> {line, secret}), and which workers loaded its worker "
-                       "part or failed to.",
+                       "worker's config (worker_config: name -> {line, secret}), which workers loaded its worker "
+                       "part or failed to, and its guidance texts (preface, debrief, worker note, cap hints) when it has any.",
         "schema": {"type": "object", "additionalProperties": False, "properties": {}},
     }),
     "worker.plugins": (receives, {

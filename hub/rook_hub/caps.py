@@ -12,7 +12,7 @@ config.py), and roll up the heartbeat history (H5; history.py). Installed plugin
 
 import datetime
 
-from . import backup, config, devices, history, jobs, plugins, scrub, updates, vault
+from . import backup, config, devices, guidance, history, jobs, plugins, scrub, updates, vault
 from .errors import HubError
 
 HUB = "hub"  # the worker name that addresses the hub's own caps
@@ -143,7 +143,9 @@ def interval(hub, args, actor):
 SETTINGS = {"name": "The hub's name, shown on the site.",
             "worker": "The worker version this hub wants its Linux workers on; they move themselves to it. \"this\": the "
                       "worker this hub ships with. Another version it kept, by name. {version, url, sha256}: one from "
-                      "elsewhere. \"\": none, every worker keeps what it runs."}
+                      "elsewhere. \"\": none, every worker keeps what it runs.",
+            "house_rules": "The hub owner's house rules: given to every agent at the door and at the head of every "
+                           "agent the hub starts (brief F1). Blank: none."}
 
 
 def setting_list(hub, args, actor):
@@ -152,7 +154,7 @@ def setting_list(hub, args, actor):
     from .library import Call
     with hub._lock:
         user, token = hub.auth.actor(**actor)
-    values = {"name": hub.name(), "worker": updates.wanted(hub)}
+    values = {"name": hub.name(), "worker": updates.wanted(hub), "house_rules": guidance.house_rules(hub)}
     wanted = args.get("plugin")
     found = [] if wanted else [{"section": "hub", "key": key, "value": values[key], "description": description}
                                for key, description in SETTINGS.items()]
@@ -162,9 +164,14 @@ def setting_list(hub, args, actor):
         settings = Call(hub, plugin, actor, user, token).settings
         for key, spec in hub.plugins.declared_settings(plugin).items():
             mine = spec["where"] == "hub" or user is not None
-            found.append({"section": plugin, "plugin": plugin, "key": key, "where": spec["where"],
-                          "value": settings.get(key) if mine else spec["default"],
-                          "chosen": settings.chosen(key) if mine else False, "description": spec["doc"]})
+            entry = {"section": plugin, "plugin": plugin, "key": key, "where": spec["where"],
+                     "value": settings.get(key) if mine else spec["default"],
+                     "chosen": settings.chosen(key) if mine else False, "description": spec["doc"]}
+            if "guidance" in spec:          # a guidance text (brief F1): its default, and pending or changed
+                shown = guidance.state(hub, plugin, key, spec)
+                entry.update({name: shown[name] for name in ("guidance", "cap", "default", "pending", "default_changed")
+                              if name in shown})
+            found.append(entry)
     if wanted and not found:
         raise HubError("unknown_plugin", f"No loaded plugin {wanted!r} has settings.",
                        "List the settings with setting.list and no plugin to see whose there are.")
@@ -182,14 +189,21 @@ def setting_set(hub, args, actor):
             user, token = hub.auth.actor(**actor)
         settings = Call(hub, plugin, actor, user, token).settings
         spec = settings._declared(key)
-        return {"section": plugin, "plugin": plugin, "key": key, "where": spec["where"],
-                "value": settings.set(key, args.get("value"))}
+        if "guidance" in spec and args.get("value") is not None and not isinstance(args.get("value"), str):
+            raise HubError("bad_message", f"{key} is a guidance text: text, or null to forget the choice.",
+                           "Give the text as a string.")
+        value = settings.set(key, args.get("value"))
+        if "guidance" in spec:              # saving a guidance text chooses (approves) it (brief F1)
+            guidance.chosen(hub, plugin, key, spec, value)
+        return {"section": plugin, "plugin": plugin, "key": key, "where": spec["where"], "value": value}
     if key not in SETTINGS:
         raise HubError("unknown_setting", f"The hub has no setting {key!r}.",
                        f"The settings are {', '.join(SETTINGS)}, and each plugin's under its name; "
                        "setting.list shows them with their values.")
     if key == "worker":
         return {"section": "hub", "key": key, "value": updates.want(hub, args.get("value"), actor)}
+    if key == "house_rules":
+        return {"section": "hub", "key": key, "value": guidance.set_house_rules(hub, args.get("value"), actor)}
     return {"section": "hub", "key": key, "value": hub.set_name(args.get("value"), **actor)}
 
 

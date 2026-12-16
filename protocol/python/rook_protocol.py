@@ -218,6 +218,7 @@ MESSAGES = {
             "name": (_string, REQ),
             "version": (_string, REQ),
             "error": (_string, OPT),
+            "caps": (_list_of(_cap_name), OPT),   # brief F1: the caps the part added (whose hint is whose)
         })), OPT),
         "max_message": (_positive, OPT),          # D4: the largest message it can receive
         "open_streams": (_list_of(_string), OPT),  # D5: the streams it opened and still has

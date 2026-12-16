@@ -29,6 +29,7 @@ A JSON object (JSON, because the standard library reads it).
 | `worker_config` | object | no | The settings its worker part reads from its section of a worker's config (`WORKER.config`), each name with a line saying what it is: `{"model": "the model when the agent names none (opus)"}`, or `{"line": "...", "secret": true}` for one best kept in the vault. A worker's card on the Workers page offers them by name (brief AP9, part 3). `plugin.list` gives them as `worker_config`. Install never refuses a plugin for it: an entry that is not one of those two forms is offered as nothing, and so is a `worker_config` that is not an object. |
 | `skill` | string | no | A file in the folder that teaches an agent how to set up and use the plugin (PL5). |
 | `persistent_jobs` | list | no | The persistent jobs the plugin needs: work that runs for as long as the hub runs (a bot's connection, say). Each is `{"title", "description", "cap", "args"}`, `cap` one of the plugin's own hub caps, one that holds on and returns only when its work ends. Installing the plugin makes each as a job of the system owner with trigger `persistent`, unless the system owner has a job calling that cap; installing it again ends their running calls, so the new code's start in their place. They are jobs like any other: on the Jobs page and in `job.list` (with the plugin, and whether the call is running and since when), their runs in the journal, paused, un-paused and deleted as any job is. This is the only way a plugin runs something for as long as the hub runs (Bake, 10 Dec). See "Persistent jobs" below. |
+| `guidance` | object | no | What the plugin tells the agents that use it (brief F1, part A), as data the hub hands out itself: `preface`, `debrief` and `worker` (each text) and `caps` (cap name to a hint, each text). Each text becomes one of the plugin's settings. See "Guidance" below. |
 
 The hub refuses a manifest that is missing, is not JSON, or breaks any rule above, and the error says what to fix. Fields it does not know are kept and ignored.
 
@@ -37,6 +38,33 @@ The hub refuses a manifest that is missing, is not JSON, or breaks any rule abov
 A job whose trigger is `persistent` (`match: {"event": "persistent"}`) has its one call kept running. The hub starts it when it starts serving, when the job is made or un-paused, and again whenever the call ends, ok or failed: at the next tick of the bus (a second) after a run that went well, and after a failed one, after the pause the worker link waits between its own tries (0.5 s, doubling while runs fail in a row, to 30 s; a run that lasted 30 s starts the doubling again), for ever. Each run has its run ID, is journaled as the job's, and ends in `job.success` or `job.fail`, so a failing one costs one run a pause. Pausing or deleting the job ends its running call (`call_stopped`, naming who), and `job.cancel` on its run ends the call, which then starts again: a restart. `job.update` changes the next run, not the running one. An event named `persistent` matches no job. Nothing waits on a persistent job: the hub starts, links workers and serves calls whether one runs, fails or never returns.
 
 A cap meant for one holds its work (a connection) and returns only when the work ends. When the call is stopped its handler is cancelled (`asyncio.CancelledError`), and should let that through.
+
+### Guidance (brief F1, part A)
+
+```json
+"guidance": {
+  "preface": "Before you touch the garden, read the garden skill.",
+  "debrief": "Say which beds you watered.",
+  "caps":    {"garden.water": "Water before noon."},
+  "worker":  "This machine waters the garden."
+}
+```
+
+Every field is optional and is text; there is no length cap or other bound. A manifest without the section behaves exactly as before. Install refuses a section of any other shape (`bad_manifest`). The hub reads it when the plugin loads, gathers every plugin's, and hands it out itself (`hub/rook_hub/guidance.py`); no model decides what is said.
+
+- `preface` is said to every agent the hub starts (`agent.start`, brief F1 part B), after the house rules and before the task; `debrief` is asked of it once, when it is done. Both apply to the workers that loaded the plugin's worker part, or to every worker when the plugin has no `worker` section.
+- `worker` is a note on those same workers: the door's `workers` tool shows it as `notes: [{plugin, text}]`.
+- `caps` hints a cap the plugin serves itself: one of its hub caps, a cap of one of its drivers, or a cap its worker part added on a worker (each part's heartbeat report names the caps it added, docs/protocol.md). The door's `caps` tool shows it with the cap as `hint: {plugin, text}`, only where the plugin serves that cap. A hint on any other cap is kept as a setting and never shown.
+
+**Each text is a setting of the plugin**, made from the manifest as it loads, so an author cannot leave it out: `guidance.preface`, `guidance.debrief`, `guidance.worker` and `guidance.cap.<cap>`, each `where: hub`, its default the manifest's text. A setting the plugin's code declares under one of those names is refused (`bad_plugin`). They are read and changed like any plugin setting (`setting.list` and `setting.set` with `plugin`, and the Settings page's Plugins section, under "Guidance"). What a person saved is the chosen value (`chosen`).
+
+- A cap hint or worker note is used at once, at its default.
+- A preface or debrief is used only once chosen: until then `setting.list` marks it `pending: true` and `plugin.list` gives its `text` as null. Saving it as it stands approves it (one click on the Settings page); saving an edit approves the edit. Setting it to null forgets it: pending again. There is no other approval, and it holds back only those words: the plugin works at once.
+- A plugin update never replaces a chosen text. The default it was chosen against is kept beside it, and `setting.list` and `plugin.list` say `default_changed: true` when the plugin's default has changed since; the Settings page shows the mark and offers the new default.
+
+In `setting.list` a guidance setting also has `guidance` (`preface`, `debrief`, `worker` or `cap`), `cap` for a hint, `default`, `pending` and `default_changed`. `plugin.list` gives a plugin with guidance a `guidance` list of `{key, guidance, cap?, text, default, chosen, pending, default_changed}`, `text` being what is used now; a plugin without one has no `guidance` field.
+
+**House rules** are the hub owner's own, not a plugin's: the hub setting `house_rules` (`setting.set {key: house_rules, value}`, the Settings page's Hub section), blank by default. They are given at the end of the MCP door's `initialize` instructions ("House rules, from this hub's owner:") and at the head of every preface.
 
 ### `hub`: what runs at the hub (built)
 
@@ -125,7 +153,7 @@ These were added to the plugin library so the house agent could be a plugin (INV
 | `call.person(who=None)`, `call.workers()`, `call.as_caller(user, token=None)` | A user (the caller, or one named by GUID, moniker or name); every worker with whether it is online and the caps it announces; the same plugin's Call as someone else. |
 | `call.skills()`, `await call.carried()` | Every skill a loaded plugin declares; the skills carried on this caller's turn now, as (name, lead-in, file). |
 
-**Settings at the door.** `setting.list` lists the hub's own settings, then each loaded plugin's: section and plugin, key, where, value (a where="person" one is the caller's own), `chosen`, and description. `{plugin}` narrows it to one plugin. `setting.set {plugin, key, value}` sets a plugin's setting; a `null` value forgets it. Without `plugin`, both caps work as before.
+**Settings at the door.** `setting.list` lists the hub's own settings (`name`, `worker`, `house_rules`), then each loaded plugin's: section and plugin, key, where, value (a where="person" one is the caller's own), `chosen`, and description. `{plugin}` narrows it to one plugin. `setting.set {plugin, key, value}` sets a plugin's setting; a `null` value forgets it. Without `plugin`, both caps work as before.
 
 ### Drivers: devices at the hub (built)
 
@@ -167,7 +195,7 @@ Agents install through MCP with the hub caps (PL4):
 
 - `plugin.install {path}` takes a plugin's folder on the hub's disk. The hub checks the manifest, copies the folder to `<state dir>/plugins/` and loads it at once, with no restart. A plugin of the same name is replaced at once, and its records stay.
 - `plugin.install {url}` takes the http or https URL of a zip or tar archive (plain, gzip, bzip2 or xz) of a plugin's folder: `plugin.json` at the archive's top, or in its one top-level folder, as a GitHub release asset or branch archive (`…/archive/refs/heads/main.zip`) has it (PL4; brief 61). The hub downloads it off its loop, with no time or size limit, unpacks it into a temporary folder (refusing anything outside it, and links), installs from there as from a folder, and removes the temporary folder. The Settings page takes a URL in the same field as a folder.
-- `plugin.list` shows each plugin: name, GUID, moniker, version, the caps and record types it added, whether it has a worker section, a site section and a skill, and the workers that loaded its worker part (`loaded_on`) or failed to (`failed_on`, with the error).
+- `plugin.list` shows each plugin: name, GUID, moniker, version, the caps and record types it added, whether it has a worker section, a site section and a skill, and the workers that loaded its worker part (`loaded_on`) or failed to (`failed_on`, with the error), and its `guidance` when it has any (see "Guidance").
 
 When the hub starts it loads every installed plugin. One that fails to load is logged (logger `rook_hub.plugins`) and skipped, and the hub carries on. A skipped plugin's worker part is not pushed to workers either.
 

@@ -19,7 +19,7 @@ from aiohttp import web
 
 from rook_protocol import SIGNALS
 
-from . import bands, caps, devices, journal
+from . import bands, caps, devices, guidance, journal
 from .errors import HubError
 
 PATH = "/mcp"
@@ -38,6 +38,12 @@ INSTRUCTIONS = (
     "runs twice. To stop a call that is still running, close its stream (stream tool, action close, with a "
     "why): the work on the worker ends, and the reply says who stopped it.")
 
+def instructions(hub):
+    """The initialize instructions: INSTRUCTIONS, then the hub owner's house rules when there are any (brief F1)."""
+    rules = guidance.house_rules(hub).strip()
+    return INSTRUCTIONS + (f"\n\nHouse rules, from this hub's owner:\n{rules}" if rules else "")
+
+
 FOLLOW = ("The call is still running and goes on by itself. Follow it with the stream tool: action \"read\", "
           "stream \"{stream}\", wait 40, from 0 and then each reply's next, until open is false. The last entry "
           "is the call's reply; if it has parts n, the first n entries joined are the result, as JSON. Do not call "
@@ -54,14 +60,16 @@ TOOLS = [
          "cap \"worker.approve\", args {\"key\": its key}. If likely_rekey_of names a known worker that "
          "lost its key, use cap \"worker.attach\" instead. Devices (a TV, a lamp: anything with an API "
          "that cannot run a worker) are listed as workers with device true, their band, their route "
-         "and whether they were reachable at the last status poll; call their caps by their moniker."),
+         "and whether they were reachable at the last status poll; call their caps by their moniker. A worker "
+         "may carry notes from its plugins (notes: [{plugin, text}]): read them before working there."),
      "inputSchema": {"type": "object", "properties": {}, "additionalProperties": False}},
     {"name": "caps",
      "description": (
          "Show what workers can do: each cap's name, one-line description, argument schema, and whether "
          "it returns a result or opens a stream. Narrow with worker (a moniker or GUID, or \"hub\" for "
          "the hub's own caps) and with match (part of a cap name, such as \"shell.\" or \"exec\"). "
-         "Offline workers are included and marked."),
+         "Offline workers are included and marked. A cap may carry a hint from the plugin that serves it "
+         "(hint: {plugin, text}): read it before using the cap."),
      "inputSchema": {"type": "object", "additionalProperties": False, "properties": {
          "worker": {"type": "string", "description": "Moniker or GUID of one worker, or \"hub\"."},
          "match": {"type": "string", "description": "Only caps whose name contains this."}}}},
@@ -148,6 +156,7 @@ async def workers(hub, token, args):
         "band": band_of.get(w["guid"]), "roaming": band_of.get(w["guid"]) is None,
         "caps": [c["name"] for c in w["caps"]], "serves_devices": w["guid"] not in opted_out,
         **({"streams": w["streams"]} if w["streams"] is not None else {}),
+        **({"notes": notes} if (notes := guidance.notes(hub, w)) else {}),     # plugins' worker notes (brief F1)
     } for w in hub.list_workers()]
     found += [dict(d, owner=_owner(hub, d["owner"]), caps=[c["name"] for c in d["caps"]])
               for d in devices.list_devices(hub)]                          # a device is a worker with caps (D1)
@@ -162,18 +171,20 @@ async def workers(hub, token, args):
 
 async def list_caps(hub, token, args):
     worker, match = args.get("worker"), args.get("match") or ""
-    groups = [] if worker not in (None, caps.HUB) else [("hub", True, caps.descriptors(hub))]
+    groups = [] if worker not in (None, caps.HUB) else [("hub", True, caps.descriptors(hub), guidance.hints(hub))]
     if worker != caps.HUB:
         device = devices.find(hub, worker) if worker is not None else None
         chosen = [] if device else [hub.get_worker(worker)] if worker is not None else hub.list_workers()
-        groups += [(w["moniker"], w["online"], w["caps"]) for w in chosen]
-        groups += [(d["moniker"], d["reachable"] is not False, d["caps"]) for d in devices.list_devices(hub)
+        groups += [(w["moniker"], w["online"], w["caps"], guidance.hints(hub, worker=w)) for w in chosen]
+        groups += [(d["moniker"], d["reachable"] is not False, d["caps"], guidance.hints(hub, device=d))
+                   for d in devices.list_devices(hub)
                    if worker is None or (device is not None and d["guid"] == device["guid"])]              # devices too (D1)
     return _dumps({"caps": [
         {"worker": name, "online": online, "caps": [
-            {"name": c["name"], "description": c["description"], "returns": c["returns"], "schema": c["schema"]}
+            {"name": c["name"], "description": c["description"], "returns": c["returns"], "schema": c["schema"],
+             **({"hint": hints[c["name"]]} if c["name"] in hints else {})}          # its plugin's hint (brief F1)
             for c in announced if match in c["name"]]}
-        for name, online, announced in groups]})
+        for name, online, announced, hints in groups]})
 
 
 async def call(hub, token, args):
@@ -286,7 +297,7 @@ def add_routes(app, hub):
                 "protocolVersion": asked if asked in VERSIONS else VERSIONS[-1],
                 "capabilities": {"tools": {}},
                 "serverInfo": {"name": "rook-hub", "version": "0.1.0"},
-                "instructions": INSTRUCTIONS})
+                "instructions": instructions(hub)})
         if method == "ping":
             return _rpc(message_id, result={})
         if method == "tools/list":

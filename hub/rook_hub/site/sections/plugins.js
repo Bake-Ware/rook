@@ -2,19 +2,26 @@
    added, and install from a folder on the hub's disk, or from a URL of an archive of one, through
    the plugin.install hub cap.
    Before it installs it says what will happen, including that a plugin of the same name
-   is replaced at once. It asks the hub again every few seconds. */
-import { api, toast } from '/site/shell.js';
+   is replaced at once. It asks the hub again every few seconds.
+   Each plugin's guidance (brief F1): every text its plugin.json gives, editable here through
+   setting.set. A preface or debrief waits, marked pending, until it is saved: saving it as it is
+   approves it (one click), editing it approves the edit. A text chosen before the plugin changed its
+   default says so, with the new default a click away. */
+import { api, call, toast } from '/site/shell.js';
 import { ago } from '/site/pages/parts.js';
 
 const REFRESH_MS = 5000;
 
 export default {
-  data() { return { plugins: null, error: '', path: '', pending: null, outcome: null, busy: false, timer: null }; },
+  data() { return { plugins: null, error: '', path: '', pending: null, outcome: null, busy: false, timer: null, drafts: {} }; },
+  computed: { guided() { return (this.plugins || []).filter(p => p.guidance && p.guidance.length); } },
   mounted() { this.load(); this.timer = setInterval(this.load, REFRESH_MS); },
   unmounted() { clearInterval(this.timer); },
   methods: {
     async load() {
       try { this.plugins = (await api('GET', '/api/plugins')).plugins; this.error = ''; } catch (e) { this.error = e.message; }
+      for (const p of this.plugins || [])        // each guidance text's box: kept while the person types
+        for (const g of p.guidance || []) if (!(this.id(p, g) in this.drafts)) this.drafts[this.id(p, g)] = g.chosen ? g.text : g.default;
     },
     refusal(e) { return e.data && e.data.code ? e.data : { message: e.message }; },
     /* First say what installing from this folder would do; the person then confirms. */
@@ -45,6 +52,22 @@ export default {
     workers(p, list) {
       return list.map(w => w.worker + (w.version && w.version !== p.version ? ' (' + w.version + ')' : '')
         + (w.error ? ': ' + w.error : '')).join(', ');
+    },
+    id(p, g) { return p.name + '|' + g.key; },
+    what(g) {
+      return g.guidance === 'cap' ? 'hint on ' + g.cap : { preface: 'preface', debrief: 'debrief', worker: 'worker note' }[g.guidance];
+    },
+    async saveGuidance(p, g, value) {
+      const id = this.id(p, g);
+      this.busy = true;
+      try {
+        await call('hub', 'setting.set', { plugin: p.name, key: g.key, value },
+          (g.pending ? 'Approved ' : 'Changed ') + p.name + "'s " + this.what(g) + ' on the Settings page.');
+        delete this.drafts[id];
+        await this.load();
+        toast((g.pending ? 'Approved ' : 'Saved ') + p.name + "'s " + this.what(g));
+      } catch (e) { toast(e.message); }
+      this.busy = false;
     },
     ago,
   },
@@ -89,6 +112,26 @@ export default {
             <span v-if="!p.worker && !p.skill" class="dim2 small">—</span></span>
         </div>
         <div v-if="plugins && !plugins.length" class="tr"><span class="note" style="grid-column:1/-1">No plugins installed.</span></div>
+      </div>
+    </section>
+
+    <section v-if="guided.length" class="panel">
+      <div class="panel-head"><h2>Guidance</h2><span class="sub">what each plugin tells agents · a preface or debrief is used once you approve it</span></div>
+      <div class="panel-body form-stack">
+        <div v-for="p in guided" :key="p.guid">
+          <h3>{{ p.name }}</h3>
+          <div v-for="g in p.guidance" :key="g.key" class="field">
+            <span>{{ what(g) }}
+              <span v-if="g.pending" class="badge bad">pending: not used until approved</span>
+              <span v-if="g.default_changed" class="badge plain">{{ p.name }}'s default changed since this was chosen</span></span>
+            <textarea v-model="drafts[id(p, g)]" rows="3" spellcheck="true"></textarea>
+            <div style="display:flex;gap:8px;margin-top:4px">
+              <button v-if="g.pending" class="btn accent" type="button" :disabled="busy" @click="saveGuidance(p, g, drafts[id(p, g)])">{{ drafts[id(p, g)] === g.default ? 'Approve' : 'Approve as edited' }}</button>
+              <button v-else class="btn" type="button" :disabled="busy || drafts[id(p, g)] === (g.chosen ? g.text : g.default)" @click="saveGuidance(p, g, drafts[id(p, g)])">Save</button>
+              <button v-if="g.default_changed" class="btn ghost" type="button" @click="drafts[id(p, g)] = g.default">Use the new default</button>
+            </div>
+          </div>
+        </div>
       </div>
     </section>
   </div>`,
