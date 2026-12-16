@@ -1,0 +1,9 @@
+{
+  "name": "scripts",
+  "version": "0.1.0",
+  "worker": {"python": {"module": "worker.py"}},
+  "guidance": {
+    "preface": "Scripts for this machine are in ~/.rook-scripts: read INDEX.md there before you write a helper. Run them in place with shell.exec, never copy them, and fix one there when it is wrong. Anything new you write is generic, with what is specific to the job (its folder above all) passed as arguments.",
+    "debrief": "Which scripts did you write in this run? Save the ones worth using again to the shelf with script.save, with their header (what, when, usage, touches). If none, say so in a line."
+  }
+}
