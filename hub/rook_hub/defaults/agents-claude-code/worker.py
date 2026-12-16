@@ -615,7 +615,8 @@ def parse(code, out, err, structured=False):
 #        line from n again (lines written while the link was down are lost on the way). A line that is not
 #        JSON is a message as it stands.
 #
-# Closing the stream ends the process (and everything it started) at once. Its permission mode is the
+# Closing the stream ends the process (and everything it started) at once, as does this worker stopping or its
+# plugin part being dropped (which closes the stream). Its permission mode is the
 # plugin's `permission_mode` setting (auto), so it never stops to ask.
 
 RUN_ARGS = ("prompt", "session", "cwd", "model", "effort", "door", "title")
@@ -680,6 +681,7 @@ class Going:
         self.said = ""                   # the last text Claude Code wrote: the run's last output
         self.outbox = []
         self.turn = Turn(self.outbox.append)
+        self.idle = False                # between turns, with nothing queued
         self.erring = asyncio.ensure_future(self._read_err())
         self.out = asyncio.ensure_future(self._read_out())
         self.into = None
@@ -704,6 +706,8 @@ class Going:
         """A message for Claude Code, at once, mid-turn or not."""
         if self.proc.stdin.is_closing():
             return
+        if self.idle:                    # a new turn starts now: its elapsed time counts from here
+            self.turn, self.idle = Turn(self.outbox.append), False
         try:
             self.proc.stdin.write(message(text))
             await self.proc.stdin.drain()
@@ -766,19 +770,24 @@ class Going:
         if ev.get("type") == "result":
             reply = ev.get("result") if isinstance(ev.get("result"), str) else ""
             self.said = reply or self.said
+            queued = ev.get("queued_turn_count") if isinstance(ev.get("queued_turn_count"), int) else 0
+            self.turn, self.idle = Turn(self.outbox.append), not queued    # each turn's progress is its own
             await self.emit({"run": "reply", "text": reply,
                              "error": bool(ev.get("is_error")) or ev.get("subtype", "success") != "success",
-                             "queued": ev.get("queued_turn_count") if isinstance(ev.get("queued_turn_count"), int) else 0,
+                             "queued": queued,
                              "session": ev.get("session_id") or self.session})
 
     async def _read_in(self):
         held = b""
-        while (data := await self.stream.read()) is not None:
-            held += data
-            *lines, held = held.split(b"\n")
-            for line in lines:
-                await self._given(line.decode("utf-8", "replace"))
-        self.kill()                      # its stream is closed: the run is stopped
+        try:
+            while (data := await self.stream.read()) is not None:
+                held += data
+                *lines, held = held.split(b"\n")
+                for line in lines:
+                    await self._given(line.decode("utf-8", "replace"))
+        finally:
+            self.kill()                  # its stream is closed, or this worker is stopping: the run is stopped
+            shutil.rmtree(self.temp, ignore_errors=True)     # and its door config goes, even if nothing else runs
 
     async def _given(self, text):
         try:

@@ -544,7 +544,7 @@ async def older_core(tmp_path, monkeypatch):
 # versions before house-agent's tip were read from its history, each with the files it last had.
 RECORDED = {
     "access-android": {"0.1.0": "7017dbe7a519eb32e50a1a184462cfd528bef63c1a0f557e866e33d6f8a06ebd"},   # what Rook may do on the phone (AP9)
-    "agent-runs": {"0.1.0": "7bbff6e6bb62f5a24313f3d825b4b3212429554df84e3eaa6828478c461948fe"},   # agent runs (F1 part B)
+    "agent-runs": {"0.1.0": "c98ae22cc2cf3971c8f387031078aabfd69a819bd3d1ab1b500cff85c8d56066"},   # agent runs (F1 part B)
     "agents": {"0.1.0": "a848c4503bd9e67f25b9bfb9c58de5851dc5ad36e1a3bd49af3b7de3041d72a4",
                "0.2.0": "909084182684abe95242f81f66aa119ea74810d347693557fe2e96a23234e76a",
                "0.3.0": "a21cae8e3453a4b38a9242f235c14df7ea3a1750ac779aee0bf7fd6de374fa68",
@@ -566,7 +566,7 @@ RECORDED = {
                            "0.3.1": "34d52c06d1ebfd1030234e03c31a949828618be1b0e2743c9d629b5463fb1d4b",   # declares its settings: worker_config (AP9 part 3)
                            "0.4.0": "dcf8ad786957a70ffc04d0e0ceb20c7eee7a862f8b396e30a027fa40c516d1c6",   # tools; stream-json, words before bare markup (S2)
                            "0.5.0": "02dcdb60e09ec5ab759756585c33f0d60e75803a052e57211ba74f1234850291",   # progress: the turn as it happens (S3)
-                           "0.6.0": "09a8175dfc849bedcd68b01b35e6898661c1f0ed8dd495cbdad487cd07ca9e1b"},  # run: the agent-run harness (F1 part B)
+                           "0.6.0": "d76f65e6d710499a6cabc7bc9b7226eec4d5e5f68ded5f929b0f9869f9590e42"},  # run: the agent-run harness (F1 part B)
     "app-android": {"0.1.0": "186e318f162c98e13f358d4f3bd568c0de8923038b93a987967d3e47e16be06c",   # the phone's apps (AP2)
                     "0.2.0": "0a908a78c34f3fcf29e22e7af0b664e1482dd88ca3b53dbe6d22fdc4d1e2b0c0",   # screen: true reads the screen (AP5)
                     "0.2.1": "07e43ed16a9d61ec5370afa8ed7487b7536219f5bfb18fc43f35ab7e66823cfc"},   # every app, and why one cannot open, before the first unlock (AP8)

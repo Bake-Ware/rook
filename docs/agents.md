@@ -101,9 +101,9 @@ Every line out has `n`, its place (0, 1, 2 ...).
 |---|---|
 | `{"text": ...}` | A message for the agent, taken at once, even mid-turn. A line that is not JSON is a message as it stands. |
 | `{"end": true}` | Close the agent's input: it ends when its turn does. |
-| `{"sync": n}` | Send every line from `n` again. A worker's lines written while its link is down are lost on the way; the follow job sees the gap (or, on an idle run, the worker coming back online) and asks. |
+| `{"sync": n}` | Send every line from `n` again. A worker's lines written while its link is down are lost on the way; the follow job sees the gap and asks; on an idle run it asks when it sees the worker back online, and once when it starts following a run (after a hub restart, or the job unpaused). An idle run is looked at every 40 seconds (`READ_WAIT`): that is how often a read with nothing new is made again, not a limit on anything. |
 
-Closing the stream ends the process and everything it started, at once.
+Closing the stream ends the process and everything it started, at once. So does the worker stopping, or the plugin's worker part being dropped or replaced (which closes its streams): a run's process never outlives the worker that holds it, except a worker killed outright (SIGKILL, power loss), which can end nothing; its agent then sees its input close and should stop when its turn ends (not verified with real Claude Code).
 
 ### Claude Code (`agents-claude-code.run`, built)
 

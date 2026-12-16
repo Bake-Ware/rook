@@ -329,7 +329,9 @@ class Follower:
 
     def __init__(self, call, guid, stream):
         self.call, self.guid, self.stream = call, guid, stream
-        self.held, self.asked, self.online = b"", None, True
+        self.held, self.asked = b"", None
+        self.online = False              # not seen yet: a follower that starts after a hub restart, or with the job
+                                         # unpaused, asks once for what the run wrote while nobody was following
 
     def body(self):
         return self.call.get(self.guid)["body"]
@@ -356,7 +358,8 @@ class Follower:
 
     async def relinked(self):
         """Lines written while the worker's link was down are lost on the way: when the worker is back after
-        being away, ask the harness for every line from the next one (its `sync`)."""
+        being away (or is first seen by this follower), ask the harness for every line from the next one (its
+        `sync`)."""
         worker = self.body()["worker"]
         online = any(w["online"] for w in self.call.workers() if worker in (w["moniker"], w["name"], w["guid"]))
         if online and not self.online:
