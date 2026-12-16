@@ -379,6 +379,27 @@ class Call:
         None: all of them."""
         return await self._hub.streams.read_all(stream, position, wait, limit)
 
+    async def write(self, stream, text):
+        """Send `text` as input to a worker's stream, as the caller, as the stream tool's write does (brief F1:
+        a message into an agent run). Returns {"written": bytes}."""
+        return await self._hub.streams.write(stream, text, **self._actor)
+
+    def stream(self, stream):
+        """A stream as the stream tool lists it: worker, cap, open, `closed_by` and the rest (brief F1: who stopped
+        an agent run)."""
+        return self._hub.streams.get(stream)
+
+    def guidance(self, worker):
+        """What the hub gives an agent it starts on `worker` (a moniker, name or GUID), from the plugins'
+        guidance (brief F1, guidance.py): {"preface": the house rules and every approved preface that applies
+        there, as one text ("" when none), "debriefs": [(plugin, text)] every approved debrief that applies}."""
+        from . import guidance
+        record = next((w for w in self._hub.list_workers() if worker in (w["moniker"], w["name"], w["guid"])), None)
+        if record is None:
+            raise HubError("unknown_worker", f"No worker is called {worker!r}.",
+                           "List the workers and use a moniker from there.")
+        return {"preface": guidance.preface(self._hub, record), "debriefs": guidance.debriefs(self._hub, record)}
+
     def busy(self, key):
         """Whether anything this plugin asked of `later` with `key` is still waiting or running."""
         return (self.plugin, key) in self._hub.plugins._queues
