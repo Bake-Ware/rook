@@ -93,6 +93,7 @@ import signal
 import sys
 import tempfile
 import time
+import uuid
 from pathlib import Path
 
 from rook_worker import Cap
@@ -608,7 +609,8 @@ def parse(code, out, err, structured=False):
 #
 #   out  one JSON object a line: {"run": "started", "session"}, the progress a turn writes (delta, step,
 #        done, usage), {"run": "reply", "text", "error", "queued", "taken", "session"} as each turn ends
-#        (`taken`: how many messages from the stream it had given Claude Code by then), and
+#        (`taken`: how many messages from the stream Claude Code's turns have used by then, from each result's
+#        `user_message_uuids`), and
 #        {"run": "exited", "code", "output"} once the process has ended, before the stream closes with its
 #        exit code. Every line has `n`, its place (0, 1, 2 ...).
 #   in   one JSON object a line: {"text": ...} a message for it, taken at once, even mid-turn (Claude Code
@@ -629,10 +631,11 @@ _going = set()       # the runs going now
 NO_MOD = "ROOK_CCMOD_DIR"
 
 
-def message(text):
-    """One user message, as Claude Code's stream-json input takes it."""
-    return (json.dumps({"type": "user", "message": {"role": "user", "content": [{"type": "text", "text": text}]}},
-                       ensure_ascii=False) + "\n").encode("utf-8")
+def message(text, uid=None):
+    """One user message, as Claude Code's stream-json input takes it. With `uid`, its uuid: the result of the turn
+    that uses it names it in `user_message_uuids`."""
+    body = {"type": "user", "message": {"role": "user", "content": [{"type": "text", "text": text}]}}
+    return (json.dumps(dict(body, uuid=uid) if uid else body, ensure_ascii=False) + "\n").encode("utf-8")
 
 
 async def run(args, stream):
@@ -692,7 +695,8 @@ class Going:
         self.outbox = []
         self.turn = Turn(self.outbox.append)
         self.idle = False                # between turns, with nothing queued
-        self.taken = 0                   # messages taken from the stream and given to Claude Code (not the prompt)
+        self.taken = 0                   # messages from the stream a turn has used, by its result (not the prompt)
+        self.waiting = set()             # the uuids of messages from the stream that no turn has used yet
         self.erring = asyncio.ensure_future(self._read_err())
         self.out = asyncio.ensure_future(self._read_out())
         self.into = None
@@ -713,14 +717,18 @@ class Going:
         self.into = asyncio.ensure_future(self._read_in())
         return self.session
 
-    async def tell(self, text):
-        """A message for Claude Code, at once, mid-turn or not."""
+    async def tell(self, text, counted=False):
+        """A message for Claude Code, at once, mid-turn or not. `counted`: one from the stream, which `taken` counts
+        once a turn's result says it used it (review 2)."""
         if self.proc.stdin.is_closing():
             return
         if self.idle:                    # a new turn starts now: its elapsed time counts from here
             self.turn, self.idle = Turn(self.outbox.append), False
+        uid = str(uuid.uuid4())
+        if counted:
+            self.waiting.add(uid)
         try:
-            self.proc.stdin.write(message(text))
+            self.proc.stdin.write(message(text, uid))
             await self.proc.stdin.drain()
         except (BrokenPipeError, ConnectionResetError):
             pass                         # it has ended: its output says why
@@ -782,7 +790,11 @@ class Going:
             reply = ev.get("result") if isinstance(ev.get("result"), str) else ""
             self.said = reply or self.said
             queued = ev.get("queued_turn_count") if isinstance(ev.get("queued_turn_count"), int) else 0
-            self.turn, self.idle = Turn(self.outbox.append), not queued    # each turn's progress is its own
+            used = ev.get("user_message_uuids")
+            used = set(used) & self.waiting if isinstance(used, list) else set(self.waiting)  # no list: an older
+            self.taken += len(used)                                        # Claude Code, which used all it had
+            self.waiting -= used
+            self.turn, self.idle = Turn(self.outbox.append), not queued and not self.waiting   # each turn's own
             await self.emit({"run": "reply", "text": reply,
                              "error": bool(ev.get("is_error")) or ev.get("subtype", "success") != "success",
                              "queued": queued, "taken": self.taken,
@@ -812,11 +824,9 @@ class Going:
         elif isinstance(got, dict) and got.get("end") is True:
             self.proc.stdin.close()
         elif isinstance(got, dict) and isinstance(got.get("text"), str):
-            self.taken += 1
-            await self.tell(got["text"])
+            await self.tell(got["text"], counted=True)
         elif text.strip():
-            self.taken += 1
-            await self.tell(text)
+            await self.tell(text, counted=True)
 
     def kill(self):
         if self.proc.returncode is None:

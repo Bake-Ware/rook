@@ -28,8 +28,10 @@ started it.
 - `question` and `stuck` come only from the agent's own `agent.report`. The hub never guesses `stuck` from
   silence.
 - `done`: the agent reported done, or a turn ended with no question or stuck report standing, nothing queued,
-  and every message the hub gave the process taken (the reply's `taken` is the hub's count, `given`): a message
-  sent just as a turn ends is more work, so one finish gives one `done` and at most one debrief.
+  and every message the hub gave the process used by a turn (the reply's `taken` is the hub's count, `given`): a
+  message sent just as a turn ends is more work, so one finish gives one `done` and at most one debrief. An
+  answer to a question or stuck report answers it for the turn that uses it: the end of the asking turn, which
+  has not used it, is neither done nor a debrief.
   The hub then sends ONE debrief turn holding every approved debrief that applies to the worker, joined (none
   approved: no turn), keeps its answer on the run (`debrief`), and ends the process. A resumed run is debriefed
   again only if it did more turns since.
@@ -94,7 +96,7 @@ The cap answers only once the agent has started; its stream carries, one JSON ob
 |---|---|
 | `{"run": "started", "session": id}` | The first line, as soon as the session id is known. |
 | `{"progress": ...}` | What a turn does as it goes, in agents-claude-code's progress form (`delta`, `step`, `done`, `usage`; docs/plugins.md, `agents-claude-code`). |
-| `{"run": "reply", "text", "error", "queued", "taken", "session"}` | A turn ended: its reply, whether it was an error, how many messages are queued behind it, and how many messages (`{"text"}` lines, not the prompt) the harness had taken from the stream and given the agent by then. |
+| `{"run": "reply", "text", "error", "queued", "taken", "session"}` | A turn ended: its reply, whether it was an error, how many messages are queued behind it, and `taken`: how many messages from the stream (`{"text"}` lines, not the prompt) the agent's turns have used so far, by what the agent itself says a turn used, not by what was written to its input. |
 | `{"run": "exited", "code", "output"}` | The process ended: its exit code and its last output. Then the stream closes with that exit code. |
 
 Every line out has `n`, its place (0, 1, 2 ...).
@@ -117,7 +119,10 @@ file. The Rook mod for Claude Code (a hook in the person's own Claude Code setti
 `ROOK_CCMOD_DIR`; a run's process has that set to its temporary folder, which holds none, so the mod adds
 nothing to a run (no end-of-turn ask in place of the agent's answer) and the person's own sessions keep it.
 Messages go in on its standard input as stream-json user messages, so one sent mid-turn is queued by
-Claude Code itself and used without a restart. It shares `argv`, the settings, the door config and the
+Claude Code itself and used without a restart. Each has a `uuid`; the `result` that ends a turn lists the ones
+that turn used (`user_message_uuids`), and `taken` counts from that. `queued_turn_count` is not relied on: it
+counts only messages stamped as a person's. A Claude Code whose results have no `user_message_uuids` (an older
+build) is taken to have used every message it was given. It shares `argv`, the settings, the door config and the
 progress lines with `agents-claude-code.turn`, which is unchanged. Built for Claude Code 2.1.346.
 
 ### Codex and OpenCode (not built)

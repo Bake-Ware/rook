@@ -219,6 +219,18 @@ async def scenario(tmp_path):
             with pytest.raises(HubError, match="revoked"):
                 hub.auth.verify(fake().LATE[0])
 
+            # 16. Question reported, answer sent, the asking turn ends (without using the answer), the answering turn
+            #     ends (review 2): the end of the asking turn is neither done nor a debrief. One done, one debrief, both
+            #     after the answer's turn.
+            run13 = (await start("askwait:which bed?"))["run"]
+            await eventually(lambda: body(run13)["state"] == "question", timeout=10)
+            await ok("agent.send", run=run13, text="north")
+            got = await finished(run13)
+            assert said(got["session"]) == ["askwait:which bed?", "north", DEBRIEF] and got["turns"] == 3
+            assert events(run13) == [("agent.run.started", None), ("agent.run.question", "which bed?"),
+                                     ("agent.run.done", "did: north")]
+            assert got["debrief"] == f"did: {DEBRIEF}"
+
             # 12. A worker restart is never a silent loss: the run shows as ended, and agent.send resumes it.
             run10 = (await start("ask:hold on"))["run"]
             await eventually(lambda: body(run10)["state"] == "question", timeout=10)
@@ -248,8 +260,11 @@ def alive(pid):
 
 
 STAND_IN = '''#!/usr/bin/env python3
-"""A stand-in for Claude Code's stream-json mode: its argv to the log, the init line, then a turn per message."""
-import json, os, sys, time, uuid
+"""A stand-in for Claude Code's stream-json mode: its argv to the log, the init line, then a turn per message.
+Each result names the messages its turn used (user_message_uuids) with queued_turn_count 0, as Claude Code
+2.1.346 writes them. `ask:<q>` reports question <q> through the door, then ends its turn only once the answer is
+on its input, without using it (review 2)."""
+import json, os, select, sys, time, urllib.request, uuid
 log = open(LOG, "a")
 mod = os.environ.get("ROOK_CCMOD_DIR")
 log.write(json.dumps({"argv": sys.argv[1:], "pid": os.getpid(), "mod": mod,
@@ -263,15 +278,49 @@ config = json.load(open(args[args.index("--mcp-config") + 1]))["mcpServers"]["ro
 st = os.stat(args[args.index("--mcp-config") + 1]).st_mode & 0o777
 open(LOG + ".tokens", "a").write(json.dumps([config["headers"]["Authorization"].split()[-1], oct(st)]) + "\\n")
 print(json.dumps({"type": "system", "subtype": "init", "session_id": session}), flush=True)
-for line in sys.stdin:
-    text = json.loads(line)["message"]["content"][0]["text"]
+held = b""
+
+
+def pending():
+    return b"\\n" in held or bool(select.select([0], [], [], 0)[0])
+
+
+def next_line():
+    global held
+    while b"\\n" not in held:
+        data = os.read(0, 65536)
+        if not data:
+            return None
+        held += data
+    line, held = held.split(b"\\n", 1)
+    return line
+
+
+def report(state, note):
+    body = json.dumps({"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {"name": "call", "arguments": {
+        "worker": "hub", "cap": "agent.report", "args": {"state": state, "note": note}, "why": "the stand-in asks"}}})
+    request = urllib.request.Request(config["url"], data=body.encode(), method="POST",
+                                     headers=dict(config["headers"], **{"Content-Type": "application/json"}))
+    urllib.request.urlopen(request).read()
+
+
+while (line := next_line()) is not None:
+    given = json.loads(line)
+    text = given["message"]["content"][0]["text"]
     log.write(json.dumps({"message": text}) + "\\n")
     log.flush()
     if text.endswith("hang"):
         time.sleep(3600)
+    answer = "echo: " + text[-12:]
+    if text.rsplit("\\n\\n", 1)[-1].startswith("ask:"):
+        report("question", text.rsplit("\\n\\n", 1)[-1][4:])
+        while not pending():                 # the answer comes while this turn still writes its last words
+            time.sleep(0.01)
+        answer = "I asked; I will go on once you answer."
     print(json.dumps({"type": "assistant", "message": {"content": [{"type": "text", "text": "on it"}]}}), flush=True)
-    print(json.dumps({"type": "result", "subtype": "success", "is_error": False, "result": "echo: " + text[-12:],
-                      "session_id": session, "queued_turn_count": 0}), flush=True)
+    print(json.dumps({"type": "result", "subtype": "success", "is_error": False, "result": answer,
+                      "session_id": session, "queued_turn_count": 0,
+                      "user_message_uuids": [given["uuid"]] if given.get("uuid") else []}), flush=True)
 '''
 
 
@@ -370,6 +419,27 @@ async def harness(tmp_path, monkeypatch):
                 assert token not in argvs and token.encode() not in stored
                 with pytest.raises(HubError, match="revoked"):
                     hub.auth.verify(token)
+
+            # The same order on Claude Code's own lines (review 2): question reported, answer sent, the asking turn's
+            # result (user_message_uuids without the answer, queued_turn_count 0), then the answering turn's.
+            # One done, after the answer's turn, then one debrief.
+            debrief = "Say which beds."
+            plugin = write_plugin(tmp_path / "garden", {"name": "garden", "version": "1", "guidance": {"debrief": debrief}})
+            await ok("plugin.install", path=plugin)
+            await ok("setting.set", plugin="garden", key="guidance.debrief", value=debrief)
+            run3 = (await ok("agent.start", task="ask:which bed?"))["run"]
+            await eventually(lambda: records.get(hub, run3)["body"]["state"] == "question", timeout=10)
+            await ok("agent.send", run=run3, text="north")
+            await eventually(lambda: records.get(hub, run3)["body"]["state"] == "done"
+                             and records.get(hub, run3)["body"]["live"] is False, timeout=10)
+            got = (await ok("agent.runs", run=run3))["run"]
+            assert [e["message"].rsplit("\n\n", 1)[-1] for e in logged()[-3:]] == ["ask:which bed?", "north", debrief]
+            assert got["turns"] == 3 and got["debrief"] == "echo: " + debrief[-12:]
+            said = [(e["result"]["event"], e["result"]["payload"]["note"])
+                    for e in reversed(journal.read(hub, kind="event", text=run3, limit=50))
+                    if e["result"]["event"].startswith("agent.run.")]
+            assert said == [("agent.run.started", None), ("agent.run.question", "which bed?"),
+                            ("agent.run.done", "echo: north")]
     finally:
         worker.stop()
         await asyncio.gather(task, return_exceptions=True)

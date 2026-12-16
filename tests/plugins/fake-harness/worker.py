@@ -11,8 +11,9 @@ Each message is one turn. What the agent does, by the message (for the first, it
   spawn:<task> starts a child run through the door (agent.start on this worker, this harness)
   lose         one line of its turn is lost on the way (as over a dropped link): the hub asks again (sync)
   recall       answers with every message this session has had (proves a resume keeps the session)
-  hold         ends its turn only once the next message is in, with a reply written as if before it came
-               (`taken` as it was): the hub must not take that reply as the end
+  hold         ends its turn only once the next message is in, without using it (`taken` counts only the
+               messages a turn used, as Claude Code's result names them): the hub must not take that reply as the end
+  askwait:<q>  reports question <q>, then ends its turn only once the answer is in, without using it (review 2)
   early        reports question through the door before it says its session (while agent.start waits)
   late         never says its session: agent.start waits until it is stopped
   anything else: "did: <message>"
@@ -65,7 +66,11 @@ async def run(args, stream):
         if first == "early":
             await asyncio.to_thread(door, args["door"], "agent.report", {"state": "question", "note": "early bird?"})
         await emit({"run": "started", "session": session})
+        prompt_turn = True
         while (text := await inbox.get()) is not None:
+            if not prompt_turn:
+                taken[0] += 1                        # this turn uses it (the prompt is not counted)
+            prompt_turn = False
             SESSIONS[session].append(text)
             text = text.rsplit("\n\n", 1)[-1]          # a first message is the preface, then the task
             await emit({"progress": "step", "step": str(len(lines)), "tool": "fake", "summary": text[:40]})
@@ -98,11 +103,13 @@ async def run(args, stream):
                 reply = " | ".join(SESSIONS[session])
             elif text == "early":
                 reply = "I asked early."
-            had = taken[0]
-            if text == "hold":
+            if text == "hold" or text.startswith("askwait:"):
+                if text.startswith("askwait:"):
+                    await asyncio.to_thread(door, args["door"], "agent.report", {"state": "question", "note": text[8:]})
+                    reply = "I asked; I will go on once you answer."
                 while inbox.empty():
                     await asyncio.sleep(0.01)
-                await emit({"run": "reply", "text": reply, "error": False, "queued": 0, "taken": had,
+                await emit({"run": "reply", "text": reply, "error": False, "queued": 0, "taken": taken[0],
                             "session": session})
                 continue
             await emit({"run": "reply", "text": reply, "error": error, "queued": inbox.qsize(), "taken": taken[0],
@@ -123,7 +130,6 @@ async def run(args, stream):
                 elif message.get("end"):
                     inbox.put_nowait(None)
                 else:
-                    taken[0] += 1
                     inbox.put_nowait(message["text"])
         going.cancel()                       # the stream was closed: the run is stopped
 

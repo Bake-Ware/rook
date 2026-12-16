@@ -566,7 +566,7 @@ RECORDED = {
                            "0.3.1": "34d52c06d1ebfd1030234e03c31a949828618be1b0e2743c9d629b5463fb1d4b",   # declares its settings: worker_config (AP9 part 3)
                            "0.4.0": "dcf8ad786957a70ffc04d0e0ceb20c7eee7a862f8b396e30a027fa40c516d1c6",   # tools; stream-json, words before bare markup (S2)
                            "0.5.0": "02dcdb60e09ec5ab759756585c33f0d60e75803a052e57211ba74f1234850291",   # progress: the turn as it happens (S3)
-                           "0.6.0": "8de7a5e4f6b269ec13f5bbaa2be5d440143a47c9bffb2578414ce9cb52c642e4"},  # run: the agent-run harness (F1 part B)
+                           "0.6.0": "f87720a364b4b0a025ef40c52562d7abac5b8110d183289929b14d9fdbe0f5c4"},  # run: the agent-run harness (F1 part B)
     "app-android": {"0.1.0": "186e318f162c98e13f358d4f3bd568c0de8923038b93a987967d3e47e16be06c",   # the phone's apps (AP2)
                     "0.2.0": "0a908a78c34f3fcf29e22e7af0b664e1482dd88ca3b53dbe6d22fdc4d1e2b0c0",   # screen: true reads the screen (AP5)
                     "0.2.1": "07e43ed16a9d61ec5370afa8ed7487b7536219f5bfb18fc43f35ab7e66823cfc"},   # every app, and why one cannot open, before the first unlock (AP8)
