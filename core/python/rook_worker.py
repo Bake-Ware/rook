@@ -773,7 +773,8 @@ class Worker:
             # D5: the handles of every stream this worker opened and still has open, built here, as the
             # heartbeat goes on the link, from the same `streams` that stream_open and stream_close change.
             "open_streams": sorted(self.streams),
-            "plugins": [dict(name=name, version=part.version, **({"error": part.error} if part.error else {}))
+            "plugins": [dict(name=name, version=part.version, **({"error": part.error} if part.error else
+                                                                 {"caps": sorted(part.caps)}))   # brief F1: whose caps
                         for name, part in sorted(self.plugins.items())],
         }
         if self.config_version is not None:
