@@ -34,7 +34,14 @@ import asyncio
 import os
 import shutil
 import subprocess
+import threading
+from contextlib import contextmanager
 from pathlib import Path
+
+try:
+    import fcntl
+except ImportError:          # Windows
+    fcntl = None
 
 from rook_worker import Cap
 
@@ -59,9 +66,12 @@ import sys
 FIELDS = ("what", "when", "usage", "touches")
 INDEX = "INDEX.md"
 FIELD = re.compile(r"#\s*(what|when|usage|touches)\s*:(.*)$", re.IGNORECASE)
-# A path under a home folder: ~/x, $HOME/x, ${HOME}/x, /home/<name>/x, /root/x. Its first folder decides:
-# one starting with a dot (the shelf, ~/.config, ~/.var ...) belongs to the machine; any other is a job's.
-HOME_PATH = re.compile(r"""(?<![\w~.$/-])(?:~|\$HOME|\$\{HOME\}|/home/[\w.-]+|/root)/(?P<first>[^/\s'"`$;:|&<>(){}\[\],*]+)[^\s'"`;|&<>(){},]*""")
+# A path under a home folder: ~/x, $HOME/x, ${HOME}/x, /home/<name>/x, /root/x, macOS's /Users/<name>/x,
+# Windows' C:\Users\<name>\x, %USERPROFILE%\x and $env:USERPROFILE\x. Its first folder decides: one starting with
+# a dot (the shelf, ~/.config, ~/.var ...) or Windows' AppData belongs to the machine; any other is a job's.
+HOME_PATH = re.compile(r"""(?<![\w~.$/\\-])(?:~|\$HOME|\$\{HOME\}|/home/[\w.-]+|/Users/[\w.-]+|/root|[A-Z]:[\\/]Users[\\/][\w.-]+(?: [\w.-]+)*|%USERPROFILE%|\$env:USERPROFILE)[\\/](?P<first>[^\\/\s'"`$;:|&<>(){}\[\],*]+)[^\s'"`;|&<>(){},]*""", re.IGNORECASE)
+MACHINE = (".", "appdata")      # a first folder starting with one of these is the machine's
+SECRET_NAME = r"[\w-]*(?:passw(?:or)?d|passwd|pwd|secret|token|api[_-]?key|access[_-]?code|auth[_-]?key)[\w-]*"
 SECRETS = (
     (re.compile(r"-----BEGIN [A-Z ]*PRIVATE KEY-----"), "a private key"),
     (re.compile(r"\b(?:gh[pousr]_[A-Za-z0-9]{20,}|github_pat_\w{20,})"), "a GitHub token"),
@@ -70,11 +80,14 @@ SECRETS = (
     (re.compile(r"\bxox[abprs]-[A-Za-z0-9-]{10,}"), "a Slack token"),
     (re.compile(r"\bAIza[0-9A-Za-z_-]{35}"), "a Google key"),
     (re.compile(r"\b\d{6,}:[A-Za-z0-9_-]{30,}"), "a bot token"),
-    (re.compile(r"""(?i)[\w-]*(?:passw(?:or)?d|passwd|pwd|secret|token|api[_-]?key|access[_-]?code|auth[_-]?key)[\w-]*["']?\s*[:=]\s*["'](?![$%{])[^"'\s]+["']"""),
+    (re.compile(rf"""(?i){SECRET_NAME}["']?\s*[:=]\s*["'](?![$%{{])[^"'\s]+["']"""),
      "a password, token or code written into it"),
     (re.compile(r"""://[^\s/:@'"]+:(?![$%{])[^\s/@'"]+@"""), "a password in an address"),
     (re.compile(r"""\becho\s+(?!["']?\$)\S+\s*\|\s*sudo\s+-S"""), "a sudo password"),
 )
+# In a shell script a value needs no quotes (NAME=value, export NAME=value). One that starts with $, `, ( or a
+# quote is read when the script runs (or is the quoted case above), and a dotted name (args.password) is not a value.
+SHELL_SECRET = re.compile(rf"""(?i)(?:^|[\s;&|(]){SECRET_NAME}=(?![$`("'\s;&|)]|[A-Za-z_]\w*\.[A-Za-z_]|$)[^\s;&|)]+""")
 
 
 def is_script(name):
@@ -97,19 +110,25 @@ def header(text):
     return found
 
 
+def is_python(name, text):
+    return name.endswith(".py") or text.startswith("#!") and "python" in text.split("\n", 1)[0]
+
+
 def problems(name, text):
     """What keeps `name` off the shelf, each saying what to fix; [] when nothing does."""
     found = []
+    secrets = SECRETS if is_python(name, text) else SECRETS + ((SHELL_SECRET, "a password, token or code written into it"),)
     missing = [f for f in FIELDS if not header(text).get(f)]
     if missing:
         found.append(f"{name}: its header has no {', '.join(missing)}. Start the script (after a #! line) with "
                      "the comment lines '# what: ...', '# when: ...', '# usage: ...' and '# touches: ...'.")
     for number, line in enumerate(text.splitlines(), 1):
         for path in HOME_PATH.finditer(line):
-            if not path.group("first").startswith("."):
+            if not path.group("first").lower().startswith(MACHINE):
                 found.append(f"{name} line {number}: {path.group(0)} is a path into a folder under a home folder. "
-                             "Take it as an argument; only paths under a dot folder (~/.config/...) may be written in.")
-        for pattern, what in SECRETS:
+                             "Take it as an argument; only paths under a dot folder (~/.config/...) or AppData may "
+                             "be written in.")
+        for pattern, what in secrets:
             if pattern.search(line):
                 found.append(f"{name} line {number}: this looks like {what}. Read it when the script runs, from where "
                              "this machine keeps it (a file under a dot folder, the environment); never write it in.")
@@ -144,7 +163,7 @@ def main():
         print("The shelf refuses this commit. Fix:", *("- " + p for p in found), sep="\n", file=sys.stderr)
         return 1
     names = [n for n in git("ls-files", "-z").decode().split("\0") if n and is_script(n)]
-    with open(INDEX, "w", encoding="utf-8") as out:
+    with open(INDEX, "w", encoding="utf-8", newline="\n") as out:
         out.write(index({n: staged(n) for n in names}))
     git("add", INDEX)
     return 0
@@ -240,7 +259,7 @@ def _make_shelf(shelf):
     hook = shelf / ".git" / "hooks" / "pre-commit"
     if not hook.exists() or hook.read_text(encoding="utf-8", errors="replace") != HOOK:
         hook.parent.mkdir(parents=True, exist_ok=True)
-        hook.write_text(HOOK, encoding="utf-8")
+        hook.write_text(HOOK, encoding="utf-8", newline="\n")
     hook.chmod(0o755)
     # Here, not in a global setting, so the hook runs for this shelf whatever core.hooksPath says elsewhere.
     _git(shelf, "config", "core.hooksPath", ".git/hooks")
@@ -262,12 +281,39 @@ def _with_header(content, fields):
     return "".join(top + [f"# {f}: {fields[f]}\n" for f in FIELDS] + rest)
 
 
+_queue = asyncio.Lock()        # this worker's saves, in the order they came
+_saving = threading.Lock()     # where there is no fcntl: one save at a time in this process
+
+
+@contextmanager
+def _one_at_a_time(shelf):
+    """One save at a time on this shelf: a lock on the shelf's folder, taken by every save of every worker on
+    the machine (kaiju runs two), so concurrent saves wait their turn instead of meeting in git's own locks.
+    Waiting is not bounded: the lock is held only while a save runs, and the system drops it if that dies."""
+    shelf.mkdir(parents=True, exist_ok=True)
+    if fcntl is None:
+        with _saving:
+            yield
+        return
+    folder = os.open(shelf, os.O_RDONLY)
+    try:
+        fcntl.flock(folder, fcntl.LOCK_EX)
+        yield
+    finally:
+        os.close(folder)
+
+
 def _save(name, content, fields):
     shelf = _shelf()
+    with _one_at_a_time(shelf):
+        return _save_now(shelf, name, content, fields)
+
+
+def _save_now(shelf, name, content, fields):
     _make_shelf(shelf)
     path = shelf / name
     before = path.read_bytes() if path.exists() else None
-    path.write_text(_with_header(content, fields), encoding="utf-8")
+    path.write_text(_with_header(content, fields), encoding="utf-8", newline="\n")
     path.chmod(0o755)
     try:
         _git(shelf, "add", "--", name)
@@ -306,7 +352,8 @@ async def script_save(args):
     lines = [f for f in FIELDS if "\n" in args[f]]
     if lines:
         raise ValueError(f"{', '.join(lines)} must be one line each: each is one line of the script's header")
-    return await asyncio.to_thread(_save, name, args["content"], {f: args[f].strip() for f in FIELDS})
+    async with _queue:       # this worker's saves wait here, not each in a thread of their own
+        return await asyncio.to_thread(_save, name, args["content"], {f: args[f].strip() for f in FIELDS})
 
 
 CAPS = {} if ANDROID or shutil.which("git") is None else {
