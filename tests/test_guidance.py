@@ -154,6 +154,19 @@ async def scenario(tmp_path):
             assert guidance.preface(hub, worker(a)) == "Never reboot the router."
             await call("setting.set", key="house_rules", value="")
             assert door_module.instructions(hub) == door_module.INSTRUCTIONS
+
+            # 8. A guidance text is text: anything else is refused where it is set, and the door keeps working
+            #    (review 1, item 1).
+            for key in ("guidance.worker", "guidance.cap.guide.hub", "guidance.preface"):
+                for value in (5, ["a"], {"a": 1}, True):
+                    failed, reply = await tool(door, "call", worker="hub", cap="setting.set",
+                                               args={"plugin": "guide", "key": key, "value": value}, why="not text")
+                    assert failed and "bad_message" in reply, reply
+            failed, listing = await tool(door, "workers")
+            assert not failed and any(n["plugin"] == "guide" for w in listing["workers"] for n in w.get("notes", []))
+            failed, listing = await tool(door, "caps", worker="hub")
+            assert not failed and listing
+            assert guidance.preface(hub, worker(a)) == ""
     finally:
         for w, _ in running:
             w.stop()

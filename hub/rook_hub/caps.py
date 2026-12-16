@@ -189,6 +189,9 @@ def setting_set(hub, args, actor):
             user, token = hub.auth.actor(**actor)
         settings = Call(hub, plugin, actor, user, token).settings
         spec = settings._declared(key)
+        if "guidance" in spec and args.get("value") is not None and not isinstance(args.get("value"), str):
+            raise HubError("bad_message", f"{key} is a guidance text: text, or null to forget the choice.",
+                           "Give the text as a string.")
         value = settings.set(key, args.get("value"))
         if "guidance" in spec:              # saving a guidance text chooses (approves) it (brief F1)
             guidance.chosen(hub, plugin, key, spec, value)
