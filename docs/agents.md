@@ -141,4 +141,6 @@ process's end, and honours `text`, `end` and `sync`.
   pipes; a worker restart ends it. Keeping it would need a detached process with its own files or socket that a
   restarted worker attaches to again: not simple. A restart shows the run `ended`, and `agent.send` resumes it.
 - **Stuck from silence.** The hub does not guess; only the agent's own report says stuck.
+- **A worker that never comes back.** A dropped link never ends a run, so a run on a worker gone for good stays
+  as it was, with its token live, until that worker links again and its heartbeat closes the stream.
 - **Runs page.** None, as the brief says; `agent.runs`, records and streams on the site show them.
