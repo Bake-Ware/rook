@@ -607,7 +607,8 @@ def parse(code, out, err, structured=False):
 # fails with Claude Code's own error: never a half start. Then:
 #
 #   out  one JSON object a line: {"run": "started", "session"}, the progress a turn writes (delta, step,
-#        done, usage), {"run": "reply", "text", "error", "queued", "session"} as each turn ends, and
+#        done, usage), {"run": "reply", "text", "error", "queued", "taken", "session"} as each turn ends
+#        (`taken`: how many messages from the stream it had given Claude Code by then), and
 #        {"run": "exited", "code", "output"} once the process has ended, before the stream closes with its
 #        exit code. Every line has `n`, its place (0, 1, 2 ...).
 #   in   one JSON object a line: {"text": ...} a message for it, taken at once, even mid-turn (Claude Code
@@ -622,6 +623,10 @@ def parse(code, out, err, structured=False):
 RUN_ARGS = ("prompt", "session", "cwd", "model", "effort", "door", "title")
 GROUP = {"start_new_session": True} if os.name == "posix" else {}     # its own process group: ended as one
 _going = set()       # the runs going now
+# The Rook mod for Claude Code (a hook in the person's Claude Code settings) reads its rules from the folder this
+# names, else its own. A run's points at its temporary folder, which holds none, so the mod adds nothing to a run
+# (no end-of-turn ask in place of the agent's answer, review 1) and the person's own sessions keep it.
+NO_MOD = "ROOK_CCMOD_DIR"
 
 
 def message(text):
@@ -652,18 +657,23 @@ async def run(args, stream):
     door = door_config(temp, chosen["door_url"], args["door"]) if args.get("door") else None
     cmd = argv(chosen, session=args.get("session"), model=args.get("model"), door_config=door, messages=True,
                effort=args.get("effort"))
+    env = environment(chosen, chosen_model(chosen, args.get("model"))) or dict(os.environ)
+    env[NO_MOD] = temp                   # the Rook mod's hook finds no rules here: none of its end-of-turn asks
     try:
         proc = await asyncio.create_subprocess_exec(*cmd, cwd=str(work), stdin=asyncio.subprocess.PIPE,
                                                     stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE,
-                                                    env=environment(chosen, chosen_model(chosen, args.get("model"))),
-                                                    **GROUP)
+                                                    env=env, **GROUP)
     except FileNotFoundError:
         shutil.rmtree(temp, ignore_errors=True)
         raise TurnFailed(f"{cmd[0]} not found: install Claude Code on this worker, or set its path with "
                          "config.set {worker, set: {\"agents-claude-code\": {\"claude\": \"/path/to/claude\"}}}") from None
     going = Going(proc, stream, temp)
-    await going.tell(prompt)
-    session = await going.start()
+    try:
+        await going.tell(prompt)
+        session = await going.start()
+    except BaseException:                # stopped while it starts (or it failed): no process or door config stays
+        going.abandon()
+        raise
     return {"title": args.get("title") or "Claude Code agent run",
             "description": f"A Claude Code agent run on this worker (session {session}). Out: what it does, one JSON "
                            "object a line; in: {\"text\": ...} a message for it. Closing the stream ends it."}
@@ -682,6 +692,7 @@ class Going:
         self.outbox = []
         self.turn = Turn(self.outbox.append)
         self.idle = False                # between turns, with nothing queued
+        self.taken = 0                   # messages taken from the stream and given to Claude Code (not the prompt)
         self.erring = asyncio.ensure_future(self._read_err())
         self.out = asyncio.ensure_future(self._read_out())
         self.into = None
@@ -774,7 +785,7 @@ class Going:
             self.turn, self.idle = Turn(self.outbox.append), not queued    # each turn's progress is its own
             await self.emit({"run": "reply", "text": reply,
                              "error": bool(ev.get("is_error")) or ev.get("subtype", "success") != "success",
-                             "queued": queued,
+                             "queued": queued, "taken": self.taken,
                              "session": ev.get("session_id") or self.session})
 
     async def _read_in(self):
@@ -801,8 +812,10 @@ class Going:
         elif isinstance(got, dict) and got.get("end") is True:
             self.proc.stdin.close()
         elif isinstance(got, dict) and isinstance(got.get("text"), str):
+            self.taken += 1
             await self.tell(got["text"])
         elif text.strip():
+            self.taken += 1
             await self.tell(text)
 
     def kill(self):
@@ -814,6 +827,13 @@ class Going:
                     self.proc.kill()
             except (ProcessLookupError, PermissionError):
                 pass
+
+    def abandon(self):
+        """A start that did not finish: the process, its readers and its door config go."""
+        self.kill()
+        for task in (self.out, self.erring):
+            task.cancel()
+        self._gone()
 
     def _gone(self):
         shutil.rmtree(self.temp, ignore_errors=True)
