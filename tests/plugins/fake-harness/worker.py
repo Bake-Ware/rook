@@ -11,6 +11,10 @@ Each message is one turn. What the agent does, by the message (for the first, it
   spawn:<task> starts a child run through the door (agent.start on this worker, this harness)
   lose         one line of its turn is lost on the way (as over a dropped link): the hub asks again (sync)
   recall       answers with every message this session has had (proves a resume keeps the session)
+  hold         ends its turn only once the next message is in, with a reply written as if before it came
+               (`taken` as it was): the hub must not take that reply as the end
+  early        reports question through the door before it says its session (while agent.start waits)
+  late         never says its session: agent.start waits until it is stopped
   anything else: "did: <message>"
 """
 
@@ -42,7 +46,7 @@ async def run(args, stream):
     SESSIONS.setdefault(session, [])
     if not args.get("session"):
         PROMPTS.append(args["prompt"])
-    lines, inbox, losing = [], asyncio.Queue(), []
+    lines, inbox, losing, taken = [], asyncio.Queue(), [], [0]
 
     async def emit(body):
         line = json.dumps(dict(body, n=len(lines))) + "\n"
@@ -54,6 +58,12 @@ async def run(args, stream):
             await stream.send(line)
 
     async def agent():
+        first = args["prompt"].rsplit("\n\n", 1)[-1]
+        if first == "late":
+            LATE.append(args["door"])
+            await asyncio.Event().wait()             # until the stream is closed
+        if first == "early":
+            await asyncio.to_thread(door, args["door"], "agent.report", {"state": "question", "note": "early bird?"})
         await emit({"run": "started", "session": session})
         while (text := await inbox.get()) is not None:
             SESSIONS[session].append(text)
@@ -86,7 +96,17 @@ async def run(args, stream):
                 await emit({"progress": "step", "step": "lost", "tool": "lost on the way"})
             elif text == "recall":
                 reply = " | ".join(SESSIONS[session])
-            await emit({"run": "reply", "text": reply, "error": error, "queued": inbox.qsize(), "session": session})
+            elif text == "early":
+                reply = "I asked early."
+            had = taken[0]
+            if text == "hold":
+                while inbox.empty():
+                    await asyncio.sleep(0.01)
+                await emit({"run": "reply", "text": reply, "error": False, "queued": 0, "taken": had,
+                            "session": session})
+                continue
+            await emit({"run": "reply", "text": reply, "error": error, "queued": inbox.qsize(), "taken": taken[0],
+                        "session": session})
         await emit({"run": "exited", "code": 0, "output": "bye"})
         await stream.close(0)
 
@@ -103,6 +123,7 @@ async def run(args, stream):
                 elif message.get("end"):
                     inbox.put_nowait(None)
                 else:
+                    taken[0] += 1
                     inbox.put_nowait(message["text"])
         going.cancel()                       # the stream was closed: the run is stopped
 
@@ -113,4 +134,5 @@ async def run(args, stream):
 
 
 TASKS = set()
+LATE = []            # the door tokens of runs that never said their session
 CAPS = {"fake-harness.run": Cap("A fake agent run (tests).", {"type": "object"}, run, opens_stream=True)}

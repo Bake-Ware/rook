@@ -180,6 +180,45 @@ async def scenario(tmp_path):
             assert {run5, run6, run7} <= {r["run"] for r in (await ok("agent.runs", state="ended"))["runs"]}
             assert {r["title"] for r in (await ok("agent.runs", query="shed"))["runs"]} == {"paint the shed"}
 
+            # 13. A message that comes just after a turn's last line (review 1, item 4): the harness wrote that turn's
+            #     reply before it took the message (`taken` below what the hub gave), so it is not the end. One done,
+            #     one debrief, and the debrief's answer is the debrief's.
+            run11 = (await start("hold"))["run"]
+            await eventually(lambda: body(run11).get("session") and said(body(run11)["session"]) == ["hold"], timeout=10)
+            await ok("agent.send", run=run11, text="after")
+            got = await finished(run11)
+            assert said(got["session"]) == ["hold", "after", DEBRIEF] and got["turns"] == 3
+            assert got["debrief"] == f"did: {DEBRIEF}"
+            assert [e for e, _ in events(run11)] == ["agent.run.started", "agent.run.done"]
+
+            # 14. A report the agent makes while agent.start (or a resume) waits is kept (review 1, item 5).
+            run12 = (await start("early"))["run"]
+            assert body(run12)["state"] == "question" and body(run12)["standing"] == "question"
+            assert ("agent.run.question", "early bird?") in events(run12)
+            await eventually(lambda: body(run12).get("turns") == 1, timeout=10)
+            assert body(run12)["state"] == "question"                       # its turn ended: it still waits
+            await ok("agent.send", run=run12, text="finish")
+            await finished(run12)
+            assert (await ok("agent.send", run=run12, text="early"))["resumed"] is True
+            assert body(run12)["state"] == "question" and body(run12)["standing"] == "question"
+            await ok("agent.send", run=run12, text="finish")
+            await finished(run12)
+
+            # 15. A start stopped while it waits for the session (review 1, item 3): no run, the token revoked, and
+            #     the stream closed, so the harness ends its process.
+            starting = asyncio.ensure_future(hub.call("hub", "agent.start", {"task": "late", "worker": a,
+                                                                             "harness": "fake-harness"},
+                                                      "a start to stop", user=alice["guid"], call_id="late-start"))
+            await eventually(lambda: fake().LATE, timeout=10)
+            known = {st for r in records.search(hub, type="agent-run", limit=-1) for st in r["body"].get("streams", [])}
+            [late] = [s for s in hub.streams.list(open=True) if s["cap"] == "fake-harness.run" and s["moniker"] not in known]
+            hub.stop_call("late-start", (alice["guid"], None), "in a test")
+            assert (await starting)["code"] == "call_stopped"
+            await eventually(lambda: not hub.streams.get(late["guid"])["open"], timeout=10)
+            assert not [r for r in records.search(hub, type="agent-run", limit=-1) if r["title"] == "late"]
+            with pytest.raises(HubError, match="revoked"):
+                hub.auth.verify(fake().LATE[0])
+
             # 12. A worker restart is never a silent loss: the run shows as ended, and agent.send resumes it.
             run10 = (await start("ask:hold on"))["run"]
             await eventually(lambda: body(run10)["state"] == "question", timeout=10)
@@ -200,13 +239,25 @@ async def scenario(tmp_path):
         hub.close()
 
 
+def alive(pid):
+    """Whether process `pid` is running (a zombie, ended but not yet waited for, is not)."""
+    try:
+        return pathlib.Path(f"/proc/{pid}/stat").read_text().split(") ", 1)[1][0] != "Z"
+    except (OSError, IndexError):
+        return False
+
+
 STAND_IN = '''#!/usr/bin/env python3
 """A stand-in for Claude Code's stream-json mode: its argv to the log, the init line, then a turn per message."""
 import json, os, sys, time, uuid
 log = open(LOG, "a")
-log.write(json.dumps({"argv": sys.argv[1:], "pid": os.getpid()}) + "\\n")
+mod = os.environ.get("ROOK_CCMOD_DIR")
+log.write(json.dumps({"argv": sys.argv[1:], "pid": os.getpid(), "mod": mod,
+                      "mod_rules": bool(mod) and os.path.exists(os.path.join(mod, "rules.json"))}) + "\\n")
 log.flush()
 args = sys.argv[1:]
+if os.path.exists(LOG + ".nostart"):
+    time.sleep(3600)                     # never says its session
 session = args[args.index("--resume") + 1] if "--resume" in args else str(uuid.uuid4())
 config = json.load(open(args[args.index("--mcp-config") + 1]))["mcpServers"]["rook"]
 st = os.stat(args[args.index("--mcp-config") + 1]).st_mode & 0o777
@@ -290,10 +341,29 @@ async def harness(tmp_path, monkeypatch):
                      if e["result"]["event"] == "agent.run.ended"]
             assert ended and ended[0]["run"] == run2
 
+            # The Rook mod for Claude Code finds no rules in a run (review 1, item 2): ROOK_CCMOD_DIR is the run's own
+            # temporary folder, the one its door config is in, which holds no rules.json.
+            for e in (e for e in logged() if "argv" in e):
+                assert e["mod"] == str(pathlib.Path(e["argv"][e["argv"].index("--mcp-config") + 1]).parent)
+                assert e["mod_rules"] is False
+
+            # Stopped while it starts (review 1, item 3): its process and its door config go.
+            (tmp_path / "claude.log.nostart").touch()
+            calling = asyncio.ensure_future(hub.call(box, "agents-claude-code.run", {"prompt": "hi", "door": "x"},
+                                                     "a start to stop", user=alice["guid"], call_id="stop-me"))
+            await eventually(lambda: len([e for e in logged() if "argv" in e]) == 4, timeout=10)
+            last = [e for e in logged() if "argv" in e][-1]
+            folder = pathlib.Path(last["mod"])
+            assert folder.is_dir()
+            hub.stop_call("stop-me", (alice["guid"], None), "in a test")
+            assert (await calling)["code"] == "call_stopped"
+            await eventually(lambda: not alive(last["pid"]) and not folder.exists(), timeout=10)
+            (tmp_path / "claude.log.nostart").unlink()
+
             # Each process had its own token, in a 0600 file; none is in an argument list or in the hub's data folder
             # (journal, records, stream recordings), and every one is revoked now its process has ended.
             tokens = [json.loads(line) for line in (tmp_path / "claude.log.tokens").read_text().splitlines()]
-            assert len({t for t, _ in tokens}) == 3 and {mode for _, mode in tokens} == {"0o600"}
+            assert len({t for t, _ in tokens}) == 3 and {mode for _, mode in tokens} == {"0o600"}   # not the stopped one
             argvs = json.dumps([e["argv"] for e in logged() if "argv" in e])
             stored = b"".join(p.read_bytes() for p in (tmp_path / "hub").rglob("*") if p.is_file())
             for token, _ in tokens:

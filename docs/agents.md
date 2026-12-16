@@ -11,9 +11,9 @@ not the house agent: it is one agent doing one task on one worker, for whoever s
 
 | Cap | What it does |
 |---|---|
-| `agent.start {task, worker, harness, cwd, model, effort, title}` | Starts an agent on `worker` (blank: the one online worker that has the harness) in `harness` (blank: `agents-claude-code`). The prompt is the house rules, then every approved preface that applies to that worker (docs/plugins.md, "Guidance"), then `task`. The run gets its own agent token, minted as the caller, so everything it does through the door is journaled under the caller and that token. The harness starts in its automatic permission mode, so it never stops to ask. It answers `{run, stream, session, title, worker}` only once the harness has said its session id, or fails with the harness's own error: never a half start (the run's record and token go again). |
+| `agent.start {task, worker, harness, cwd, model, effort, title}` | Starts an agent on `worker` (blank: the one online worker that has the harness) in `harness` (blank: `agents-claude-code`). The prompt is the house rules, then every approved preface that applies to that worker (docs/plugins.md, "Guidance"), then `task`. The run gets its own agent token, minted as the caller, so everything it does through the door is journaled under the caller and that token. The harness starts in its automatic permission mode, so it never stops to ask. It answers `{run, stream, session, title, worker}` only once the harness has said its session id, or fails with the harness's own error: never a half start (the run's record and token go again, and a stream the harness already opened is closed, which ends its process; so does stopping the call while it waits). A report the agent makes while it starts is kept. |
 | `agent.runs {query, state, worker, run}` | The catalogue, live and past: title, harness, worker, cwd, state, who started it, parent, stream, session id, last report, when. `query`: runs holding those words (title and task). `run`: one run in full, with its task, model, every stream it has had, its turns, last reply, debrief, exit code and last output. |
-| `agent.send {run, text}` | A message into a live run, taken at once, mid-turn or not (Claude Code queues it for the end of the turn it is in). To a run whose process has ended, it resumes the same session under the same run, on a new stream with a new token: `{run, stream, session, resumed: true}`. A run that is just ending (its debrief done) is resumed once it has ended. |
+| `agent.send {run, text}` | A message into a live run, taken at once, mid-turn or not (Claude Code takes it into the turn it is in, or starts a new turn with it). To a run whose process has ended, it resumes the same session under the same run, on a new stream with a new token: `{run, stream, session, resumed: true}`. A run that is just ending (its debrief done) is resumed once it has ended. |
 | `agent.report {state, note}` | For the agent itself, with its own token (that is how the hub knows which run): `working`, `question`, `stuck` or `done`, with a note. Anyone else gets `not_a_run`. |
 | Stopping | Close the run's stream, as for any stream (the door's stream tool, or the site). There is no stop cap. The process and everything it started end at once; the run is `ended`, "stopped by" whoever closed it. |
 | `agent.follow` | The persistent job "Agent runs" (below). Not for calling by hand. |
@@ -27,7 +27,9 @@ started it.
 
 - `question` and `stuck` come only from the agent's own `agent.report`. The hub never guesses `stuck` from
   silence.
-- `done`: the agent reported done, or a turn ended with no question or stuck report standing and nothing queued.
+- `done`: the agent reported done, or a turn ended with no question or stuck report standing, nothing queued,
+  and every message the hub gave the process taken (the reply's `taken` is the hub's count, `given`): a message
+  sent just as a turn ends is more work, so one finish gives one `done` and at most one debrief.
   The hub then sends ONE debrief turn holding every approved debrief that applies to the worker, joined (none
   approved: no turn), keeps its answer on the run (`debrief`), and ends the process. A resumed run is debriefed
   again only if it did more turns since.
@@ -92,7 +94,7 @@ The cap answers only once the agent has started; its stream carries, one JSON ob
 |---|---|
 | `{"run": "started", "session": id}` | The first line, as soon as the session id is known. |
 | `{"progress": ...}` | What a turn does as it goes, in agents-claude-code's progress form (`delta`, `step`, `done`, `usage`; docs/plugins.md, `agents-claude-code`). |
-| `{"run": "reply", "text", "error", "queued", "session"}` | A turn ended: its reply, whether it was an error, how many messages are queued behind it. |
+| `{"run": "reply", "text", "error", "queued", "taken", "session"}` | A turn ended: its reply, whether it was an error, how many messages are queued behind it, and how many messages (`{"text"}` lines, not the prompt) the harness had taken from the stream and given the agent by then. |
 | `{"run": "exited", "code", "output"}` | The process ended: its exit code and its last output. Then the stream closes with that exit code. |
 
 Every line out has `n`, its place (0, 1, 2 ...).
@@ -111,7 +113,10 @@ One `claude -p --output-format stream-json --verbose --input-format stream-json 
 [--model M] --permission-mode auto ...` process per run, in the plugin's work folder or `cwd`, with the plugin's
 worker settings (the same `config.set {worker, set: {"agents-claude-code": {...}}}` section the house agent's
 turns use; `permission_mode` is `auto`). Its MCP server is the hub's door with the run's token, from a 0600
-file. Messages go in on its standard input as stream-json user messages, so one sent mid-turn is queued by
+file. The Rook mod for Claude Code (a hook in the person's own Claude Code settings) reads its rules from
+`ROOK_CCMOD_DIR`; a run's process has that set to its temporary folder, which holds none, so the mod adds
+nothing to a run (no end-of-turn ask in place of the agent's answer) and the person's own sessions keep it.
+Messages go in on its standard input as stream-json user messages, so one sent mid-turn is queued by
 Claude Code itself and used without a restart. It shares `argv`, the settings, the door config and the
 progress lines with `agents-claude-code.turn`, which is unchanged. Built for Claude Code 2.1.346.
 
