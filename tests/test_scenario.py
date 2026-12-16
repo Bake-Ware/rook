@@ -85,7 +85,7 @@ async def lifecycle(tmp_path):
         await eventually(lambda: hub.get_worker(guid)["online"])
         await eventually(lambda: first.interval)
         assert first.interval == DEFAULT_INTERVAL
-        ALL = ["agents-claude-code.progress", "agents-claude-code.turn", "appliance.discover", "battery.status", "demo.echo", "demo.fail", "file.list", "file.read", "file.search", "file.stat",
+        ALL = ["agents-claude-code.progress", "agents-claude-code.run", "agents-claude-code.turn", "appliance.discover", "battery.status", "demo.echo", "demo.fail", "file.list", "file.read", "file.search", "file.stat",
                "file.write", "net.http", "net.tcp", "net.udp", "shell.env", "shell.exec", "shell.open", "shell.which", "tv.drive", "worker.ping"]
         # With the default plugins (PL7). The browser plugin's caps are announced only where Chrome is
         # installed, so they depend on the machine running this test and are left out here.

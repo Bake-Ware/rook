@@ -24,7 +24,7 @@ from rook_worker import Worker
 
 SHELL_CAPS = ["shell.env", "shell.exec", "shell.open", "shell.which"]
 NET_CAPS = ["net.http", "net.tcp", "net.udp"]
-NEW_CAPS = ["agents-claude-code.turn", "battery.status", "file.list", "file.read", "file.search", "file.stat", "file.write",
+NEW_CAPS = ["agents-claude-code.run", "agents-claude-code.turn", "battery.status", "file.list", "file.read", "file.search", "file.stat", "file.write",
             "shell.env", "worker.ping"]
 
 
@@ -97,8 +97,9 @@ class Rig:
 def test_a_new_hub_has_the_default_plugins_and_a_restart_keeps_them(tmp_path):
     hub = Hub(tmp_path / "hub")
     listed = hub.plugins.list()
-    assert [p["name"] for p in listed] == ["access-android", "agents", "agents-claude-code", "app-android", "appliance", "attention", "battery", "browser", "calendar", "call", "clipboard-android", "clock", "contact", "discord", "file", "firmware", "hid-android", "hid-desktop", "huddle", "knowledge", "location", "media-android", "net", "notification-android", "notification-desktop", "notify", "phone", "remote-voice", "screen-android", "screen-desktop", "shell", "signin", "sms", "sound-android", "speech", "tasks", "telegram", "tv", "tv-roku", "ui-android", "whiteboard", "worker"]
-    agents = listed[1]
+    assert [p["name"] for p in listed] == ["access-android", "agent-runs", "agents", "agents-claude-code", "app-android", "appliance", "attention", "battery", "browser", "calendar", "call", "clipboard-android", "clock", "contact", "discord", "file", "firmware", "hid-android", "hid-desktop", "huddle", "knowledge", "location", "media-android", "net", "notification-android", "notification-desktop", "notify", "phone", "remote-voice", "screen-android", "screen-desktop", "shell", "signin", "sms", "sound-android", "speech", "tasks", "telegram", "tv", "tv-roku", "ui-android", "whiteboard", "worker"]
+    agents = listed[2]
+    runs = listed[1]
     speech = next(p for p in listed if p["name"] == "speech")
     tvs = {p["name"]: p for p in listed if p["name"] in ("appliance", "tv", "tv-roku")}
     firmware = next(p for p in listed if p["name"] == "firmware")
@@ -111,7 +112,9 @@ def test_a_new_hub_has_the_default_plugins_and_a_restart_keeps_them(tmp_path):
     remote_voice = next(p for p in listed if p["name"] == "remote-voice")
     browser = next(p for p in listed if p["name"] == "browser")
     assert all(p["worker"] and p["caps"] == [] and not p["site"] for p in listed
-               if p not in (agents, speech, firmware, tasks, knowledge, signin, remote_voice, browser, *tvs.values(), *workbench, *bridges.values(), attention))    # worker parts only
+               if p not in (agents, runs, speech, firmware, tasks, knowledge, signin, remote_voice, browser, *tvs.values(), *workbench, *bridges.values(), attention))    # worker parts only
+    assert not runs["worker"] and not runs["site"] and runs["caps"] == ["agent.follow", "agent.report", "agent.runs",
+                                                                         "agent.send", "agent.start"]   # the facility (F1)
     assert browser["worker"] and browser["caps"] == ["browser.watch.keep"] and not browser["site"]   # a standing watch (cutover B3)
     assert not attention["worker"] and not attention["site"] and "attention.list" in attention["caps"]   # the hub's (cutover G2)
     assert not signin["worker"] and signin["caps"] == [] and not signin["site"]        # signin: HTTP paths alone (O1)
@@ -137,7 +140,7 @@ def test_a_new_hub_has_the_default_plugins_and_a_restart_keeps_them(tmp_path):
 
     again = Hub(tmp_path / "hub")                       # present: loaded as installed, nothing reinstalled
     assert {p["name"]: p["guid"] for p in again.plugins.list()} == first
-    assert len(list((tmp_path / "hub" / "plugins").iterdir())) == 42
+    assert len(list((tmp_path / "hub" / "plugins").iterdir())) == 43
     again.close()
 
 
@@ -149,7 +152,7 @@ def test_a_plugin_a_person_installed_in_a_defaults_place_is_kept(tmp_path):
     hub.plugins.install(replacement, {"user": hub.auth.create_user("Alice", "a password")["guid"], "token": None})
     hub.close()
     again = Hub(tmp_path / "hub")
-    assert {p["name"]: p["version"] for p in again.plugins.list()} == {"access-android": "0.1.0", "agents": "0.7.1", "agents-claude-code": "0.5.0",
+    assert {p["name"]: p["version"] for p in again.plugins.list()} == {"access-android": "0.1.0", "agent-runs": "0.1.0", "agents": "0.7.1", "agents-claude-code": "0.6.0",
                                                                      "app-android": "0.2.1", "appliance": "0.1.2", "attention": "0.1.0", "battery": "0.3.0", "browser": "0.4.0",
                                                                      "calendar": "0.1.1", "call": "0.1.1",
                                                                      "clipboard-android": "0.1.0", "clock": "0.1.0",
@@ -169,7 +172,7 @@ def test_a_data_directory_made_before_the_default_plugins_gets_them_on_its_next_
     (tmp_path / "hub").mkdir()
     sqlite3.connect(tmp_path / "hub" / "hub.db").close()
     hub = Hub(tmp_path / "hub")
-    assert [p["name"] for p in hub.plugins.list()] == ["access-android", "agents", "agents-claude-code", "app-android", "appliance", "attention", "battery", "browser", "calendar", "call", "clipboard-android", "clock", "contact", "discord", "file", "firmware", "hid-android", "hid-desktop", "huddle", "knowledge", "location", "media-android", "net", "notification-android", "notification-desktop", "notify", "phone", "remote-voice", "screen-android", "screen-desktop", "shell", "signin", "sms", "sound-android", "speech", "tasks", "telegram", "tv", "tv-roku", "ui-android", "whiteboard", "worker"]
+    assert [p["name"] for p in hub.plugins.list()] == ["access-android", "agent-runs", "agents", "agents-claude-code", "app-android", "appliance", "attention", "battery", "browser", "calendar", "call", "clipboard-android", "clock", "contact", "discord", "file", "firmware", "hid-android", "hid-desktop", "huddle", "knowledge", "location", "media-android", "net", "notification-android", "notification-desktop", "notify", "phone", "remote-voice", "screen-android", "screen-desktop", "shell", "signin", "sms", "sound-android", "speech", "tasks", "telegram", "tv", "tv-roku", "ui-android", "whiteboard", "worker"]
     hub.close()
 
 
@@ -514,13 +517,13 @@ async def older_core(tmp_path, monkeypatch):
         made = [r for r in after["records"] if r[3] == "agent"]          # the house agent, made at that start (HA2)
         assert len(made) == 1 and dict(after, records=[r for r in after["records"] if r[3] != "agent"]) == before
         rows = plugin_rows(data)
-        assert len(list((data / "plugins").iterdir())) == 42   # one copy per plugin: shell 0.1.0's is gone
+        assert len(list((data / "plugins").iterdir())) == 43   # one copy per plugin: shell 0.1.0's is gone
 
         # A second start with nothing new changes nothing.
         hub = Hub(data, vault_key_file=key)
         hub.close()
         assert plugin_rows(data) == rows and kept(data) == after
-        assert len(list((data / "plugins").iterdir())) == 42
+        assert len(list((data / "plugins").iterdir())) == 43
     finally:
         worker.stop()
         await asyncio.wait_for(asyncio.gather(task, return_exceptions=True), 30)
@@ -541,6 +544,7 @@ async def older_core(tmp_path, monkeypatch):
 # versions before house-agent's tip were read from its history, each with the files it last had.
 RECORDED = {
     "access-android": {"0.1.0": "7017dbe7a519eb32e50a1a184462cfd528bef63c1a0f557e866e33d6f8a06ebd"},   # what Rook may do on the phone (AP9)
+    "agent-runs": {"0.1.0": "7bbff6e6bb62f5a24313f3d825b4b3212429554df84e3eaa6828478c461948fe"},   # agent runs (F1 part B)
     "agents": {"0.1.0": "a848c4503bd9e67f25b9bfb9c58de5851dc5ad36e1a3bd49af3b7de3041d72a4",
                "0.2.0": "909084182684abe95242f81f66aa119ea74810d347693557fe2e96a23234e76a",
                "0.3.0": "a21cae8e3453a4b38a9242f235c14df7ea3a1750ac779aee0bf7fd6de374fa68",
@@ -561,7 +565,8 @@ RECORDED = {
                            "0.3.0": "f6ac8c265daa280048d8328e05722ba3c76c53ed9fb0ba5040b99e521e4d26f8",   # endpoint, endpoint_key; the line before the JSON (S1)
                            "0.3.1": "34d52c06d1ebfd1030234e03c31a949828618be1b0e2743c9d629b5463fb1d4b",   # declares its settings: worker_config (AP9 part 3)
                            "0.4.0": "dcf8ad786957a70ffc04d0e0ceb20c7eee7a862f8b396e30a027fa40c516d1c6",   # tools; stream-json, words before bare markup (S2)
-                           "0.5.0": "02dcdb60e09ec5ab759756585c33f0d60e75803a052e57211ba74f1234850291"},  # progress: the turn as it happens (S3)
+                           "0.5.0": "02dcdb60e09ec5ab759756585c33f0d60e75803a052e57211ba74f1234850291",   # progress: the turn as it happens (S3)
+                           "0.6.0": "09a8175dfc849bedcd68b01b35e6898661c1f0ed8dd495cbdad487cd07ca9e1b"},  # run: the agent-run harness (F1 part B)
     "app-android": {"0.1.0": "186e318f162c98e13f358d4f3bd568c0de8923038b93a987967d3e47e16be06c",   # the phone's apps (AP2)
                     "0.2.0": "0a908a78c34f3fcf29e22e7af0b664e1482dd88ca3b53dbe6d22fdc4d1e2b0c0",   # screen: true reads the screen (AP5)
                     "0.2.1": "07e43ed16a9d61ec5370afa8ed7487b7536219f5bfb18fc43f35ab7e66823cfc"},   # every app, and why one cannot open, before the first unlock (AP8)
@@ -778,7 +783,7 @@ async def before_brief_54(tmp_path, monkeypatch):
     host, port = await hub.serve("127.0.0.1", 0)
     alice = hub.auth.create_user("Alice", "a password")["guid"]
     assert {p["name"]: p["version"] for p in hub.plugins.list()} == {
-        "access-android": "0.1.0", "agents": "0.7.1", "agents-claude-code": "0.5.0", "app-android": "0.2.1", "appliance": "0.1.2",
+        "access-android": "0.1.0", "agent-runs": "0.1.0", "agents": "0.7.1", "agents-claude-code": "0.6.0", "app-android": "0.2.1", "appliance": "0.1.2",
         "attention": "0.1.0", "battery": "0.3.0", "browser": "0.4.0", "calendar": "0.1.1", "call": "0.1.1", "clipboard-android": "0.1.0", "clock": "0.1.0", "contact": "0.1.1", "discord": "0.1.0",
         "file": "0.1.0", "firmware": "0.1.0", "hid-android": "0.1.0", "hid-desktop": "0.1.0", "huddle": "0.1.0", "knowledge": "0.1.0", "location": "0.1.0", "media-android": "0.1.0",
         "net": "0.1.0",

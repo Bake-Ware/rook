@@ -284,9 +284,9 @@ def test_the_claude_code_engine_is_on_every_python_worker(tmp_path):
     and the house agent uses it unless the backend setting says otherwise."""
     async def body(rig):
         caps = (await rig.tool("caps", worker=rig.moniker, match="agents-claude-code."))[1]["caps"][0]["caps"]
-        assert [c["name"] for c in caps] == ["agents-claude-code.progress", "agents-claude-code.turn"]
+        assert [c["name"] for c in caps] == ["agents-claude-code.progress", "agents-claude-code.run", "agents-claude-code.turn"]
         assert caps[0]["returns"] == "stream"                                               # S3
-        assert set(caps[1]["schema"]["properties"]) == {"prompt", "session", "cwd", "model", "effort", "system", "door",
+        assert set(caps[2]["schema"]["properties"]) == {"prompt", "session", "cwd", "model", "effort", "system", "door",
                                                         "fork", "schema", "precompact",     # these three: MEM5
                                                         "progress"}                         # S3
     run(tmp_path, body)

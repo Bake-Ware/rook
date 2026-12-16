@@ -175,9 +175,9 @@ async def scenario(tmp_path):
             assert {(w["moniker"], w["device"]) for w in choices["workers"]} >= {
                 ("hub", False), (desk.moniker, False), (added["moniker"], True), (tv["moniker"], True)}
             assert {"shell.exec", "lamp.on", "journal.redact", "note.create"} <= set(choices["caps"])
-            assert choices["jobs"][3:] == [{"title": "door light", "moniker": first["moniker"]},   # after the system's
+            assert choices["jobs"][4:] == [{"title": "door light", "moniker": first["moniker"]},   # after the system's
                                        {"title": "lights out", "moniker": second["moniker"]}]
-            assert [j["title"] for j in choices["jobs"][:3]] == ["Discord bot", "Telegram bot", "Heartbeat roll-up"]
+            assert [j["title"] for j in choices["jobs"][:4]] == ["Agent runs", "Discord bot", "Telegram bot", "Heartbeat roll-up"]
 
             # 5. Redact through the site (L5): a journal.redact call by the user; the value is gone
             #    from the journal and the stream's recording, and is in neither the reply nor the journal.
@@ -204,6 +204,7 @@ async def scenario(tmp_path):
             # 6. Records (K1-K4): types with their plugin, browse by type, search, open, links both ways.
             status, reply = await ask(client, "GET", base + "/api/record-types")
             assert reply["types"] == [{"type": "agent", "plugin": "agents", "count": 1},      # the house agent (HA2)
+                                      {"type": "agent-run", "plugin": "agent-runs", "count": 0},   # agent runs (F1)
                                       {"type": "agent-session", "plugin": "agents", "count": 0},
                                       {"type": "appliance", "plugin": "appliance", "count": 0},   # T1
                                       {"type": "attention.attention", "plugin": "attention", "count": 0},   # attention (cutover G2)
