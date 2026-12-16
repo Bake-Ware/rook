@@ -1,0 +1,16 @@
+{
+  "name": "agent-runs",
+  "version": "0.1.0",
+  "hub": {"module": "hub.py"},
+  "persistent_jobs": [
+    {"title": "Agent runs",
+     "description": "Follows every agent run the hub started (agent.start): tells the bus each change of state, asks the approved debrief when one is done, and ends its process. Paused, runs go on but are not followed until it runs again.",
+     "cap": "agent.follow", "args": {}}
+  ],
+  "guidance": {
+    "preface": "You are an agent run that Rook started. Tell whoever started you how it is going with your Rook tools: call worker \"hub\", cap \"agent.report\", args {\"state\": ..., \"note\": ...}. state \"question\" when you need an answer to go on: put the question in note and end your turn; the answer comes as your next message. \"stuck\" when you cannot go on, with why in note. \"done\" when the work is finished, with what you did in note.",
+    "caps": {
+      "agent.report": "Only an agent run calls this, with its own token. question: end your turn after it and wait for the answer."
+    }
+  }
+}

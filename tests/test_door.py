@@ -110,7 +110,7 @@ async def scenario(tmp_path):
             moniker = approved["approved"]["moniker"]
             await eventually(lambda: first.identity)
             await eventually(lambda: hub.get_worker(moniker)["online"])
-            ALL = ["agents-claude-code.progress", "agents-claude-code.turn", "appliance.discover", "battery.status", "demo.echo", "file.list", "file.read", "file.search", "file.stat", "file.write",
+            ALL = ["agents-claude-code.progress", "agents-claude-code.run", "agents-claude-code.turn", "appliance.discover", "battery.status", "demo.echo", "file.list", "file.read", "file.search", "file.stat", "file.write",
                    "net.http", "net.tcp", "net.udp", "shell.env", "shell.exec", "shell.open", "shell.which", "tv.drive", "worker.ping"]
             # PL7. The browser plugin's caps are announced only where Chrome is installed, so they depend on
             # the machine running this test and are left out here (tests/test_browser_plugin.py has them).
@@ -136,9 +136,12 @@ async def scenario(tmp_path):
                 "event.emit", "secret.create", "secret.set", "secret.delete", "secret.list", "journal.redact",
                 "plugin.install", "plugin.list", "worker.plugins", "device.add", "config.get", "config.set",
                 "backup.run", "backup.list", "backup.verify", "heartbeat.roll-up",
-                "agent.chat.read", "agent.chat.send", "agent.chat.tail", "agent.dream", "agent.list", "agent.look",   # the agents plugin (HA2;
-                "agent.memory.misses", "agent.memory.pin", "agent.memory.search", "agent.memory.show",  # look and setup:
-                "agent.memory.unpin", "agent.setup", "agent.site", "agent.skill",                  # HA3; memory: MEM5)
+                "agent.chat.read", "agent.chat.send", "agent.chat.tail", "agent.dream", "agent.follow",   # the agents plugin (HA2;
+                "agent.list", "agent.look",                                                        # look and setup:
+                "agent.memory.misses", "agent.memory.pin", "agent.memory.search", "agent.memory.show",  # HA3; memory: MEM5);
+                "agent.memory.unpin", "agent.report", "agent.runs", "agent.send", "agent.setup",   # agent runs (brief F1):
+                "agent.site", "agent.skill", "agent.start", "agent.stop",                          # follow, report, runs, send,
+                                                                                                   # start, stop (F2)
                 "appliance.add", "appliance.list", "appliance.remove",                             # the appliance plugin (T1)
                 "attention.archive", "attention.create", "attention.get", "attention.list",        # attention (cutover G2)
                 "attention.search", "attention.update",

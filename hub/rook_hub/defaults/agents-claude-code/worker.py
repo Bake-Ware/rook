@@ -1,4 +1,6 @@
-"""agents-claude-code.turn: one agent turn in the Claude Code CLI, on this worker (brief HA2).
+"""agents-claude-code.turn: one agent turn in the Claude Code CLI, on this worker (brief HA2); and
+agents-claude-code.run: one agent run, a Claude Code process taking messages as it goes (brief F1, part B; at the
+end of this file, and docs/agents.md).
 
 Ported from 0.5 (cbe86a47: rook/plugins/agents-claude-code/scripts/claude.py and plugin.yaml),
 the house agent's engine:
@@ -22,7 +24,7 @@ CF3; `config.set {worker, set: {"agents-claude-code": {...}}}`), each with 0.5's
     claude           the claude program: a name on PATH or a full path (claude)
     model            the model when the agent names none (opus)
     model_three      model "three" (haiku)
-    permission_mode  --permission-mode for agent turns (auto: brief HA2)
+    permission_mode  --permission-mode for agent turns (auto: brief HA2); a run is always auto (F2)
     allowed_tools    --allowedTools, a list (none)
     mcp_config       a further MCP config file for agent turns (none)
     isolate          leave out the signed-in user's own Claude Code settings, hooks and MCP
@@ -87,9 +89,11 @@ import json
 import os
 import re
 import shutil
+import signal
 import sys
 import tempfile
 import time
+import uuid
 from pathlib import Path
 
 from rook_worker import Cap
@@ -160,8 +164,12 @@ def environment(settings, model, base=None):
 
 
 def argv(settings, *, session=None, model=None, system=None, door_config=None, fork=False, schema=None, hook=None,
-         partial=False):
+         partial=False, messages=False, effort=None):
     out = [settings["claude"] or "claude", "-p", "--output-format", "stream-json", "--verbose"]
+    if messages:                     # a run (brief F1): user messages on stdin, one JSON object a line, as it runs
+        out += ["--input-format", "stream-json"]
+    if effort:
+        out += ["--effort", effort]
     if partial:                      # text and thinking as they come, for progress (brief S3)
         out += ["--include-partial-messages", "--thinking-display", "summarized"]
     if session:
@@ -592,6 +600,262 @@ def parse(code, out, err, structured=False):
     return out
 
 
+# ------------------------------------------------------------------ a run (brief F1, part B)
+#
+# agents-claude-code.run is this plugin's side of the harness contract (docs/agents.md): one Claude Code
+# process that lives as long as its stream, taking messages as it runs. Its first message is `prompt`;
+# with `session` it resumes that session. It answers only once Claude Code has said its session id, or
+# fails with Claude Code's own error: never a half start. Then:
+#
+#   out  one JSON object a line: {"run": "started", "session"}, the progress a turn writes (delta, step,
+#        done, usage), {"run": "reply", "text", "error", "queued", "taken", "session"} as each turn ends
+#        (`taken`: how many messages from the stream Claude Code's turns have used by then, from each result's
+#        `user_message_uuids`), and
+#        {"run": "exited", "code", "output"} once the process has ended, before the stream closes with its
+#        exit code. Every line has `n`, its place (0, 1, 2 ...).
+#   in   one JSON object a line: {"text": ...} a message for it, taken at once, even mid-turn (Claude Code
+#        queues it); {"end": true} closes its input, so it ends when its turn does; {"sync": n} sends every
+#        line from n again (lines written while the link was down are lost on the way). A line that is not
+#        JSON is a message as it stands.
+#
+# Closing the stream ends the process (and everything it started) at once, as does this worker stopping or its
+# plugin part being dropped (which closes the stream). Its permission mode is always auto (RUN_MODE), so it never
+# stops to ask; the plugin's `permission_mode` setting is the house agent's.
+
+RUN_ARGS = ("prompt", "session", "cwd", "model", "effort", "door", "title")
+GROUP = {"start_new_session": True} if os.name == "posix" else {}     # its own process group: ended as one
+_going = set()       # the runs going now
+# The Rook mod for Claude Code (a hook in the person's Claude Code settings) reads its rules from the folder this
+# names, else its own. A run's points at its temporary folder, which holds none, so the mod adds nothing to a run
+# (no end-of-turn ask in place of the agent's answer, review 1) and the person's own sessions keep it.
+NO_MOD = "ROOK_CCMOD_DIR"
+# A run always starts in Claude Code's automatic permission mode (brief F1; F2), whatever this plugin's
+# permission_mode setting says: that setting is the house agent's turns' (`agents-claude-code.turn`).
+RUN_MODE = "auto"
+
+
+def message(text, uid=None):
+    """One user message, as Claude Code's stream-json input takes it. With `uid`, its uuid: the result of the turn
+    that uses it names it in `user_message_uuids`."""
+    body = {"type": "user", "message": {"role": "user", "content": [{"type": "text", "text": text}]}}
+    return (json.dumps(dict(body, uuid=uid) if uid else body, ensure_ascii=False) + "\n").encode("utf-8")
+
+
+async def run(args, stream):
+    given = set(args) - set(RUN_ARGS)
+    if given:
+        raise TurnFailed(f"agents-claude-code.run takes {', '.join(RUN_ARGS)}; not {', '.join(sorted(given))}")
+    prompt = args.get("prompt")
+    if not isinstance(prompt, str) or not prompt.strip():
+        raise TurnFailed("prompt is required: the run's first message")
+    for name in ("session", "model", "effort"):
+        value = args.get(name)
+        if value and not (isinstance(value, str) and _WORD.fullmatch(value)):
+            raise TurnFailed(f"{name} is an id or a name, not {str(value)[:40]!r}")
+    cwd = args.get("cwd")
+    work = Path(cwd).expanduser() if cwd else WORKER.data / "work"  # noqa: F821
+    if not cwd:
+        work.mkdir(parents=True, exist_ok=True)
+    elif not work.is_dir():
+        raise TurnFailed(f"no folder {work}")
+    chosen = settings()
+    temp = tempfile.mkdtemp(prefix="rook-run-")
+    door = door_config(temp, chosen["door_url"], args["door"]) if args.get("door") else None
+    cmd = argv(dict(chosen, permission_mode=RUN_MODE), session=args.get("session"), model=args.get("model"),
+               door_config=door, messages=True,
+               effort=args.get("effort"))
+    env = environment(chosen, chosen_model(chosen, args.get("model"))) or dict(os.environ)
+    env[NO_MOD] = temp                   # the Rook mod's hook finds no rules here: none of its end-of-turn asks
+    try:
+        proc = await asyncio.create_subprocess_exec(*cmd, cwd=str(work), stdin=asyncio.subprocess.PIPE,
+                                                    stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE,
+                                                    env=env, **GROUP)
+    except FileNotFoundError:
+        shutil.rmtree(temp, ignore_errors=True)
+        raise TurnFailed(f"{cmd[0]} not found: install Claude Code on this worker, or set its path with "
+                         "config.set {worker, set: {\"agents-claude-code\": {\"claude\": \"/path/to/claude\"}}}") from None
+    going = Going(proc, stream, temp)
+    try:
+        await going.tell(prompt)
+        session = await going.start()
+    except BaseException:                # stopped while it starts (or it failed): no process or door config stays
+        going.abandon()
+        raise
+    return {"title": args.get("title") or "Claude Code agent run",
+            "description": f"A Claude Code agent run on this worker (session {session}). Out: what it does, one JSON "
+                           "object a line; in: {\"text\": ...} a message for it. Closing the stream ends it."}
+
+
+class Going:
+    """One Claude Code process of a run, and its stream."""
+
+    def __init__(self, proc, stream, temp):
+        self.proc, self.stream, self.temp = proc, stream, temp
+        self.lines = []                  # every line written on the stream, by its n, for a sync
+        self.session = None
+        self.started = asyncio.Event()
+        self.err = bytearray()
+        self.said = ""                   # the last text Claude Code wrote: the run's last output
+        self.outbox = []
+        self.turn = Turn(self.outbox.append)
+        self.idle = False                # between turns, with nothing queued
+        self.taken = 0                   # messages from the stream a turn has used, by its result (not the prompt)
+        self.waiting = set()             # the uuids of messages from the stream that no turn has used yet
+        self.erring = asyncio.ensure_future(self._read_err())
+        self.out = asyncio.ensure_future(self._read_out())
+        self.into = None
+        _going.add(self)
+
+    async def start(self):
+        """The session id once Claude Code says it; else its own error, with the process gone."""
+        said = asyncio.ensure_future(self.started.wait())
+        await asyncio.wait({said, self.out}, return_when=asyncio.FIRST_COMPLETED)
+        said.cancel()
+        if self.session is None:
+            self.kill()
+            code = await self.proc.wait()
+            await asyncio.gather(self.out, self.erring, return_exceptions=True)
+            self._gone()
+            why = self.err.decode("utf-8", "replace").strip() or self.said or "no output"
+            raise TurnFailed(f"Claude Code did not start (exit {code}): {why}")
+        self.into = asyncio.ensure_future(self._read_in())
+        return self.session
+
+    async def tell(self, text, counted=False):
+        """A message for Claude Code, at once, mid-turn or not. `counted`: one from the stream, which `taken` counts
+        once a turn's result says it used it (review 2)."""
+        if self.proc.stdin.is_closing():
+            return
+        if self.idle:                    # a new turn starts now: its elapsed time counts from here
+            self.turn, self.idle = Turn(self.outbox.append), False
+        uid = str(uuid.uuid4())
+        if counted:
+            self.waiting.add(uid)
+        try:
+            self.proc.stdin.write(message(text, uid))
+            await self.proc.stdin.drain()
+        except (BrokenPipeError, ConnectionResetError):
+            pass                         # it has ended: its output says why
+
+    async def emit(self, body):
+        line = json.dumps({**body, "n": len(self.lines)}, ensure_ascii=False) + "\n"
+        self.lines.append(line)
+        if self.stream.open:
+            await self.stream.send(line)
+
+    async def _read_err(self):
+        while chunk := await self.proc.stderr.read(65536):
+            self.err += chunk
+
+    async def _read_out(self):
+        held = bytearray()
+        while chunk := await self.proc.stdout.read(65536):
+            held += chunk
+            while (end := held.find(b"\n")) != -1:
+                await self._take(held[:end].decode("utf-8", "replace"))
+                del held[:end + 1]
+        if held:
+            await self._take(held.decode("utf-8", "replace"))
+        if self.session is None:
+            return                       # it never started: start() says why, and no stream opens
+        code = await self.proc.wait()
+        await asyncio.gather(self.erring, return_exceptions=True)
+        await self.emit({"run": "exited", "code": code,
+                         "output": self.err.decode("utf-8", "replace").strip() or self.said})
+        try:
+            await self.stream.close(code)
+        finally:
+            self._gone()
+
+    async def _take(self, text):
+        try:
+            ev = json.loads(text) if text.startswith("{") else None
+        except ValueError:
+            ev = None
+        if not isinstance(ev, dict):
+            if text.strip():
+                self.said = text.strip()
+            return
+        if ev.get("type") == "system" and ev.get("subtype") == "init" and self.session is None \
+                and isinstance(ev.get("session_id"), str):
+            self.session = ev["session_id"]
+            self.started.set()
+            await self.emit({"run": "started", "session": self.session})
+            return
+        if ev.get("type") == "assistant" and not ev.get("parent_tool_use_id"):
+            for block in (ev.get("message") or {}).get("content") or []:
+                if isinstance(block, dict) and block.get("type") == "text" and str(block.get("text") or "").strip():
+                    self.outbox.append({"progress": "delta", "text": block["text"]})
+                    self.said = block["text"]
+        self.turn.line(text)
+        while self.outbox:
+            await self.emit(self.outbox.pop(0))
+        if ev.get("type") == "result":
+            reply = ev.get("result") if isinstance(ev.get("result"), str) else ""
+            self.said = reply or self.said
+            queued = ev.get("queued_turn_count") if isinstance(ev.get("queued_turn_count"), int) else 0
+            used = ev.get("user_message_uuids")
+            used = set(used) & self.waiting if isinstance(used, list) else set(self.waiting)  # no list: an older
+            self.taken += len(used)                                        # Claude Code, which used all it had
+            self.waiting -= used
+            self.turn, self.idle = Turn(self.outbox.append), not queued and not self.waiting   # each turn's own
+            await self.emit({"run": "reply", "text": reply,
+                             "error": bool(ev.get("is_error")) or ev.get("subtype", "success") != "success",
+                             "queued": queued, "taken": self.taken,
+                             "session": ev.get("session_id") or self.session})
+
+    async def _read_in(self):
+        held = b""
+        try:
+            while (data := await self.stream.read()) is not None:
+                held += data
+                *lines, held = held.split(b"\n")
+                for line in lines:
+                    await self._given(line.decode("utf-8", "replace"))
+        finally:
+            self.kill()                  # its stream is closed, or this worker is stopping: the run is stopped
+            shutil.rmtree(self.temp, ignore_errors=True)     # and its door config goes, even if nothing else runs
+
+    async def _given(self, text):
+        try:
+            got = json.loads(text)
+        except ValueError:
+            got = None
+        if isinstance(got, dict) and isinstance(got.get("sync"), int) and not isinstance(got["sync"], bool):
+            for line in self.lines[max(got["sync"], 0):]:
+                if self.stream.open:
+                    await self.stream.send(line)
+        elif isinstance(got, dict) and got.get("end") is True:
+            self.proc.stdin.close()
+        elif isinstance(got, dict) and isinstance(got.get("text"), str):
+            await self.tell(got["text"], counted=True)
+        elif text.strip():
+            await self.tell(text, counted=True)
+
+    def kill(self):
+        if self.proc.returncode is None:
+            try:
+                if GROUP:
+                    os.killpg(self.proc.pid, signal.SIGKILL)
+                else:
+                    self.proc.kill()
+            except (ProcessLookupError, PermissionError):
+                pass
+
+    def abandon(self):
+        """A start that did not finish: the process, its readers and its door config go."""
+        self.kill()
+        for task in (self.out, self.erring):
+            task.cancel()
+        self._gone()
+
+    def _gone(self):
+        shutil.rmtree(self.temp, ignore_errors=True)
+        _going.discard(self)
+        if self.into is not None and self.into is not asyncio.current_task():
+            self.into.cancel()
+
+
 CAPS = {
     "agents-claude-code.turn": Cap(
         "One agent turn in Claude Code on this worker; pass session back to continue the conversation.",
@@ -616,6 +880,18 @@ CAPS = {
         {"type": "object", "required": ["turn"], "properties": {
             "turn": {"type": "string", "description": "A name for the turn, given again as the turn's progress."}}},
         progress, opens_stream=True),
+    "agents-claude-code.run": Cap(
+        "Start (or, with session, resume) a Claude Code agent that runs as long as its stream: it answers once the "
+        "session has started; messages go in, what it does comes out, one JSON object a line. Closing it ends it.",
+        {"type": "object", "required": ["prompt"], "properties": {
+            "prompt": {"type": "string", "description": "The run's first message."},
+            "session": {"type": "string", "description": "A Claude Code session id to resume; blank: a new session."},
+            "cwd": {"type": "string", "description": "The folder it works in; blank: this plugin's work folder."},
+            "model": {"type": "string", "description": "A model, or two/three; blank: the model setting."},
+            "effort": {"type": "string", "description": "Claude Code's --effort: low, medium, high, xhigh or max."},
+            "door": {"type": "string", "description": "The run's door token: its Rook MCP server uses it."},
+            "title": {"type": "string", "description": "The stream's title."}}},
+        run, opens_stream=True),
 }
 
 if ON_ANDROID:

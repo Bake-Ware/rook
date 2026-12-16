@@ -35,6 +35,7 @@ def test_records(tmp_path):
             records.declare_type(hub, "note", "other")
         assert taken.value.message["code"] == "type_taken" and taken.value.message["next"]
         assert records.list_types(hub) == [{"type": "agent", "plugin": "agents"},           # the house agent (HA2)
+                                           {"type": "agent-run", "plugin": "agent-runs"},     # agent runs (F1 part B)
                                            {"type": "agent-session", "plugin": "agents"},
                                            {"type": "appliance", "plugin": "appliance"},      # the appliances (T1)
                                            {"type": "attention.attention", "plugin": "attention"},   # attention (cutover G2)
@@ -137,6 +138,7 @@ def test_records(tmp_path):
         records.link(hub, trip["guid"], again["guid"])
         assert [r["guid"] for r in records.unlinked_blobs(hub)] == [photo["guid"], manual["guid"]]
         assert records.list_types(hub) == [{"type": "agent", "plugin": "agents"},           # the house agent (HA2)
+                                           {"type": "agent-run", "plugin": "agent-runs"},     # agent runs (F1 part B)
                                            {"type": "agent-session", "plugin": "agents"},
                                            {"type": "appliance", "plugin": "appliance"},      # the appliances (T1)
                                            {"type": "attention.attention", "plugin": "attention"},   # attention (cutover G2)
