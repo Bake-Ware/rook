@@ -1,5 +1,6 @@
 #include "ui.h"
 #include <Adafruit_GFX.h>
+#include "tetris.h"
 #include <algorithm>
 #include <cstdio>
 #include <cmath>
@@ -111,7 +112,41 @@ int Ui::rows_of(int t) const {
     return 0;
 }
 
+void Ui::play(uint16_t keys, int times) {
+    if (!playing_) return;
+    for (int i = 0; i < times; i++) {         // pressed, then let go, at the same moment
+        tetris::tick(now_, keys);
+        tetris::tick(now_, 0);
+    }
+    dirty_ = true;
+}
+
+void Ui::stop_game() {
+    if (!playing_) return;
+    playing_ = false;
+    last_score_ = tetris::score();
+    best_ = std::max(best_, last_score_);
+    dirty_ = true;
+}
+
 void Ui::key(Key k) {
+    if (playing_) {
+        switch (k) {
+            case KEY_PREV: play(tetris::LEFT); break;
+            case KEY_NEXT: play(tetris::RIGHT); break;
+            case KEY_UP: play(tetris::ROTATE); break;
+            case KEY_DOWN: play(tetris::DROP); break;
+            case KEY_OK: play(tetris::paused() ? tetris::PAUSE : tetris::over() ? tetris::DROP : tetris::HOLD); break;
+            case KEY_BACK: stop_game(); break;
+        }
+        return;
+    }
+    if (k == KEY_OK && tab_ == 2 && f_.update.empty()) {
+        tetris::start(now_);
+        playing_ = true;
+        dirty_ = true;
+        return;
+    }
     int n = rows_of(tab_);
     switch (k) {
         case KEY_NEXT: tab(tab_ + 1); break;
@@ -126,6 +161,16 @@ void Ui::key(Key k) {
 }
 
 void Ui::tap(int x, int y) {
+    if (playing_) {                           // left of the well, right of it, or on it: turn
+        tetris::Well w = tetris::well();
+        if (tetris::over()) play(tetris::DROP);
+        else if (tetris::paused()) play(tetris::PAUSE);
+        else if (x < w.x) play(tetris::LEFT);
+        else if (x >= w.x + w.w) play(tetris::RIGHT);
+        else play(tetris::ROTATE);
+        (void)y;
+        return;
+    }
     if (y >= strip_y_ && y < strip_y_ + STRIP_H) {
         for (int i = 0; i < TABS; i++)
             if (x >= tab_l_[i] && x < tab_r_[i]) { tab(i); return; }
@@ -201,7 +246,9 @@ std::string Ui::clock() const {
 }
 
 bool Ui::due(uint32_t now) {
+    now_ = now;
     follow(now);
+    if (playing_ && f_.update.empty() && tetris::tick(now, 0)) dirty_ = true;
     bool rookie_on = tab_ == 1 || !f_.update.empty();
     if (rookie_on && rookie.tick(now)) dirty_ = true;
     if (anim_ && now - drawn_at_ >= 40) dirty_ = true;
@@ -448,11 +495,14 @@ void Ui::games(Adafruit_GFX& g, int y0) {
         pic(g, (W - 48) / 2, y, IC_GAME, 6, PANEL);
         y += 58;
     }
-    centred(g, "No games yet", L, w, y, 2, INK);
-    y += 24;
-    for (auto& l : wrap("The remote's games need buttons to play.", w / 6, 3)) {
-        centred(g, l, L, w, y, 1, DIM);
-        y += 10;
+    centred(g, "Tetris", L, w, y, 2, INK);
+    y += 22;
+    centred(g, "ok or tap: play", L, w, y, 1, AMBER);
+    y += 12;
+    if (best_) {
+        char b[40];
+        snprintf(b, sizeof b, "last %lu  best %lu", (unsigned long)last_score_, (unsigned long)best_);
+        centred(g, b, L, w, y, 1, DIM);
     }
 }
 
@@ -557,6 +607,14 @@ void Ui::draw(Adafruit_GFX& g, uint32_t now) {
     list_row_ = 0;
     g.fillScreen(BG);
     g.setTextWrap(false);
+    if (playing_ && f_.update.empty()) {      // the game has the whole screen
+        tetris::draw(g, round_, BG);
+        clock_drawn_ = clock();               // no clock on it: a new minute is not a new picture
+        blink_ = false;
+        dirty_ = false;
+        drawn_at_ = now;
+        return;
+    }
     if (round_) bar_round(g, now);
     else bar(g, now);
     int y0 = strip(g);
@@ -594,8 +652,11 @@ std::string Ui::shown() const {
         s += "Rookie: " + rookie.state() + "\n" + (f_.moniker.empty() ? f_.name : f_.moniker) + "\n" +
              (!f_.wifi ? (f_.wifi_set ? "no Wi-Fi" : "set up Wi-Fi") : f_.link_text) + "\nv" + f_.version +
              (f_.trial ? " trial" : "");
+    } else if (playing_) {
+        s += tetris::text();
     } else if (tab_ == 2) {
-        s += "No games yet\nThe remote's games need buttons to play.";
+        s += "Tetris: ok or tap to play";
+        if (best_) s += "\nlast " + std::to_string(last_score_) + ", best " + std::to_string(best_);
     } else {
         auto all = settings();
         for (size_t i = 0; i < all.size(); i++)

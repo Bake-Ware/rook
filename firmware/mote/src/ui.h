@@ -62,6 +62,13 @@ public:
     // A touch let go where it was put down, at x, y of the picture: a tab in the strip opens it,
     // a row of a list is chosen (or, chosen already, is ok), anywhere else is ok.
     void tap(int x, int y);
+    // Tetris, on the Games tab (ok, or a tap, starts it). While it is played it has the whole
+    // screen and the keys: prev and next move the piece, up turns it, down drops it, ok holds
+    // it (or goes on, paused; or starts again, over), back leaves the game.
+    bool playing() const { return playing_; }
+    // Keys of the game (tetris.h), each pressed and let go, times times; and leaving it.
+    void play(uint16_t keys, int times = 1);
+    void stop_game();
     // A round screen: everything is kept inside the circle the picture's square holds.
     void round(bool r) { round_ = r; dirty_ = true; }
     bool round() const { return round_; }
@@ -113,6 +120,8 @@ private:
     uint32_t mood_until_ = 0, happy_until_ = 0;
     Link link_was_ = LINK_CONNECTING;
     bool round_ = false;
+    bool playing_ = false;
+    uint32_t now_ = 0, best_ = 0, last_score_ = 0;          // now_: the time due() was last given
     int W_ = 0, H_ = 0, bottom_ = 0, strip_y_ = 0;          // the last picture's size and where its parts are
     int tab_l_[TABS] = {}, tab_r_[TABS] = {};               // each tab's place in the strip
     int list_y_ = 0, list_row_ = 0, list_rows_ = 0;         // the open list's rows, for a tap

@@ -39,6 +39,7 @@
 #include "rc_crypto.h"
 #include "rc_mark.h"
 #include "rc_worker.h"
+#include "tetris.h"
 #include "ui.h"
 
 #ifndef ROOK_FW_VERSION
@@ -862,12 +863,17 @@ public:
     // ---- the touch panel: a CST820, read every 20 ms. Let go, a touch is a gesture: a swipe left
     // or right is the next or previous tab, up or down steps down or up the list, a press held
     // 0.7 s is back, and a tap is Ui::tap where the finger went down.
+    // In Tetris: a finger dragged sideways takes the piece with it, a cell for every 12 pixels
+    // (as it goes); a swipe down drops it, a swipe up holds it, a press held 0.7 s pauses (held
+    // again, paused: leaves the game), a tap is Ui::tap (left or right of the well: a step that
+    // way; on it: a turn).
     bool touch_ok = false;
     uint32_t touches = 0, touch_errors = 0;
     std::string touch_last;
     int touch_x = -1, touch_y = -1;
     bool t_down = false;
-    int t_x0 = 0, t_y0 = 0, t_x = 0, t_y = 0, t_misses = 0;
+    int t_x0 = 0, t_y0 = 0, t_x = 0, t_y = 0, t_misses = 0, t_step_x = 0;
+    bool t_dragged = false;
     uint64_t t_since = 0, t_polled = 0;
 
     void touch_begin() {
@@ -901,14 +907,47 @@ public:
             if (board::TOUCH_MIRROR) { gx = board::LCD_W - gx; gy = board::LCD_H - gy; }
             int x, y;
             screen.to_picture(gx, gy, x, y);
-            if (!t_down) { t_down = true; t_since = now; t_x0 = x; t_y0 = y; }
+            if (!t_down) { t_down = true; t_since = now; t_x0 = t_step_x = x; t_y0 = y; t_dragged = false; }
             t_x = x;
             t_y = y;
             t_misses = 0;
+            drag();
         } else if (t_down && ++t_misses >= 2) {   // two reads without the finger: let go
             t_down = false;
             gesture(now - t_since);
         }
+    }
+    // Tetris: a sideways drag moves the piece while the finger is still down.
+    void drag() {
+        const int STEP = 12;
+        Lock l(mu);
+        if (!ui.playing() || showing_text) return;
+        if (std::abs(t_y - t_y0) > std::abs(t_x - t_x0)) return;
+        while (std::abs(t_x - t_step_x) >= STEP) {
+            int dir = t_x > t_step_x ? 1 : -1;
+            ui.play(dir > 0 ? tetris::RIGHT : tetris::LEFT);
+            t_step_x += dir * STEP;
+            t_dragged = true;
+            dirty = true;
+        }
+    }
+    bool game_gesture(int dx, int dy, uint64_t held, int SWIPE) {
+        Lock l(mu);
+        if (!ui.playing() || showing_text) return false;
+        if (t_dragged) touch_last = "drag";
+        else if (dy >= SWIPE && dy > std::abs(dx)) { touch_last = "swipe-down"; ui.play(tetris::DROP); }
+        else if (-dy >= SWIPE && -dy > std::abs(dx)) { touch_last = "swipe-up"; ui.play(tetris::HOLD); }
+        else if (std::abs(dx) >= SWIPE) touch_last = dx < 0 ? "swipe-left" : "swipe-right";   // moved as it went
+        else if (held >= 700) {
+            touch_last = "hold";
+            if (tetris::paused()) ui.stop_game();
+            else ui.play(tetris::PAUSE);
+        } else {
+            touch_last = "tap";
+            ui.tap(t_x0, t_y0);
+        }
+        dirty = true;
+        return true;
     }
     void gesture(uint64_t held) {
         const int SWIPE = 24;                     // picture pixels: about 3.5 mm of glass
@@ -916,6 +955,10 @@ public:
         touches++;
         touch_x = t_x0;
         touch_y = t_y0;
+        if (game_gesture(dx, dy, held, SWIPE)) {
+            say("touch: " + touch_last + " in the game");
+            return;
+        }
         if (std::abs(dx) >= SWIPE && std::abs(dx) >= std::abs(dy)) {
             touch_last = dx < 0 ? "swipe-left" : "swipe-right";
             key(dx < 0 ? ui::KEY_NEXT : ui::KEY_PREV);

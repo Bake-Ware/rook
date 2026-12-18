@@ -175,9 +175,22 @@ the clock is set), a rook for the hub (steady when linked, blinking on its way, 
 there), the Wi-Fi's strength in four bars, a bolt when on power, and the battery filled as far as it is charged. Under
 it the remote's four tabs with its sliding highlight: **Devices** (the board's parts, each on the bus or not: the
 mote controls nothing until it has buttons), **Assistant** (Rookie, the moniker in a frame, the link's state, the
-version), **Games** (none: the remote's need buttons) and **Settings** (name, moniker, link, hub, Wi-Fi, IP, signal,
+version), **Games** (Tetris, below) and **Settings** (name, moniker, link, hub, Wi-Fi, IP, signal,
 battery volts and percent, power, version, kind, slot, screen, Rookie, memory). An update takes the body with a card
 and a bar. It opens on Assistant.
+
+**Tetris** (`src/tetris.cpp`) is on the Games tab: `ok` (or a tap) starts it, and it then has the whole screen.
+The rules are the bridge's (`firmware/bridge/src/tetris.cpp`: a 10 x 20 well, a bag of seven, a held piece, the
+landing place in outline); the drawing is the mote's. On a round screen the well (cells of 10, 100 x 200) stands in
+the circle's middle with the score, level and lines at its left and the next and held pieces at its right; on the
+1.47B the numbers and pieces go above a well of 13-pixel cells. Keys, so it can be played through `screen.key`:
+`prev` and `next` move the piece, `up` turns it, `down` drops it, `ok` holds it (paused: goes on; over: starts
+again), `back` leaves the game; the Games tab then shows the last and best score (since the mote started).
+With a touch panel, one-handed: drag a finger sideways and the piece goes with it (a cell every 12 pixels of the
+picture, as the finger moves); tap left of the well or right of it for one step that way (a dim arrow marks each
+side), tap on the well to turn; swipe down to drop, swipe up to hold; press and hold 0.7 s to pause, and once paused
+tap to go on or hold again to leave. `screen.key`'s `showing` gives the well as text (`#` settled, `@` the piece,
+`+` where it will land).
 
 **Rookie** is not core's: he lives in the Rookie repo, https://github.com/Bake-Ware/rookie. In his pixel style, `node scripts/gen_rookie.js <Rookie checkout>` runs
 that checkout's `plugins/agents/shell/rookie.js` under node and writes every frame of every state (175 frames of 32 x 25
@@ -228,6 +241,14 @@ and `firmware.list` say up to date. **Not verified:** the glass itself (nobody l
 panel was sent, and the colours and the 6-column offset are Waveshare's), touch by a finger (the panel answers
 and reads without errors, but nobody touched it, so the gesture directions and the mirroring are Waveshare's
 mapping, untested), BOOT and PWR, power off on battery, and a restart without USB power.
+
+**Proof of Tetris (18 December 2026).** 0.2.2 and then 0.2.3 (the game no longer redrew every loop once the minute
+changed) went to the round mote through the feed, and it kept each. Through the hub, `screen.key` started a game,
+moved pieces left and right, turned one, held one and dropped several; `showing` followed every move and the score
+counted the drops; `back` left it and the Games tab gave last and best. `screen.shot` of a game in progress was
+looked at (the well inside the circle, the numbers and pieces either side). During play the mote drew about two
+pictures a second. **Not verified:** the touch controls by a finger (drag, taps either side, swipes, the hold to
+pause) and the game on the 1.47B (built, not flashed).
 
 ## The firmware feed (built-in plugin `firmware`)
 
