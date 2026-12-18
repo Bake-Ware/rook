@@ -83,7 +83,7 @@ SCHEMAS = {
                  limit={"type": "integer", "minimum": 1, "description": "At most this many; none: every one."},
                  offset={"type": "integer", "minimum": 0},
                  order=_s(f"Field to sort by ({', '.join(ORDERS)}); prefix - for descending (default name).")),
-    "search": _obj(["query"], query=_s("Words to find in name, tags, location and note (all must match)."),
+    "search": _obj(["query"], query=_s("Words to find in name, tags, location, note, expires and in_use_by (all must match)."),
                    limit={"type": "integer", "minimum": 1, "description": "At most this many; none: every match."}),
     "history": _obj(["id"], id=ID),
     "archive": _obj(["id", "revision"], id=ID, revision=REVISION,
