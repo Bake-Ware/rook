@@ -107,7 +107,7 @@ KINDS = {k.type: k for k in (TASK, COMMENT, SIGNOFF, PROJECT, CONCEPT)}
 # ------------------------------------------------------------------ who
 
 def actor(call):
-    """Who is calling, as a string, as Core's house agent names a speaker (brief MEM5): `job:<job>` for a
+    """Who is calling, as a string, as 0.5's agents named a speaker (brief MEM5): `job:<job>` for a
     job's run, `person:<name>` for a person (directly or from their site session), else `agent:<token>`."""
     how = call.acting()
     if how["job"]:

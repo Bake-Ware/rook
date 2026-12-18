@@ -1,4 +1,4 @@
-"""browser (cutover briefs B1, B3): its hub part is its skill, so the house agent and other agents can read
+"""browser (cutover briefs B1, B3): its hub part is its skill, so agents can read
 how to drive a worker's browser with `agent.skill {name: browser}`, and `browser.watch.keep`, what a
 standing watch is. Every other cap is the worker part's (worker.py): the browser runs on the worker whose
 screen it shows.

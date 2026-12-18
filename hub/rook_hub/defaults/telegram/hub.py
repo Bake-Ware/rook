@@ -23,10 +23,12 @@ next one (0.5's apply: reload). A newer telegram.run (job.run, or a person calli
 older one end, so the hub never polls one token twice: two pollers would take each other's updates.
 
 **Inbound messages** become `telegram.message` events with 0.5's payload. A `/link CODE` message is
-handled here and is no event. A linked person's direct message also goes to the house agent (the
-setting `chat_agent`, blank: none), as that person, in their conversation with it, and its reply comes
-back to them from the bot: 0.5 did this in its agents plugin (agents.inbound); on core the bot does
-it, one message after another per person (Call.later).
+handled here and is no event. When the setting `chat_agent` names an agent (one a plugin answers
+through agent.chat.send; blank, the default: none), a linked person's direct message also goes to it,
+as that person, in their conversation with it, and its reply comes back to them from the bot: 0.5 did
+this in its agents plugin (agents.inbound); on core the bot does it, one message after another per
+person (Call.later). With no plugin serving agent.chat.send, the bot answers that the agent couldn't
+answer, and why.
 
 **Links** are this plugin's `telegram-link` records (0.5's `link` records): body {person (the user's
 GUID), user (Telegram user id), chat, name}, owned by the person. One per person and per account.
@@ -74,7 +76,7 @@ def setup(plugin):
     plugin.setting("api", "The Bot API base URL.", default="https://api.telegram.org")
     plugin.setting("poll", "Seconds one getUpdates long poll waits (Telegram takes 1 to 50).", default=25)
     plugin.setting("chat_agent", "The agent that answers people's direct messages to the bot (once they linked "
-                                 "their account); blank: none does.", default="house")
+                                 "their account; an agent a plugin answers through agent.chat.send); blank: none does.")
     plugin.skill("telegram", "skills/telegram.md")
     for name, (handler, description, schema) in CAPS.items():
         plugin.cap(name, description, schema)(handler)
