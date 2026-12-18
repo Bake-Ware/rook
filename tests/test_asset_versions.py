@@ -1,4 +1,4 @@
-"""Site files carry a version in their address (house agent brief HA5), over real HTTP on localhost.
+"""Site files carry a version in their address (brief HA5), over real HTTP on localhost.
 
 Cloudflare in front of a hub keeps scripts and stylesheets for hours whatever the hub says, so a
 browser could run an old shell.js against a new hub. Every file the pages load is now named with a
@@ -7,7 +7,8 @@ files that way and carries an import map from each plain address to its versione
 module's `import ... from '/site/shell.js'` reaches the address the page loaded; /api/session gives
 plugins' files versioned. A file asked for at its current version may be kept for good; the same
 file without a version (or at an old one) is no-cache, as before. The last test walks every address
-the shell, core's pages, the dock and a plugin's page load in headless Chrome."""
+the shell, core's pages, a plugin's shell part and a plugin's page load in headless Chrome.
+Rookie's dock and first-run files are checked the same way in the Rookie repo's tests/test_assistant_site.py."""
 
 import asyncio
 import hashlib
@@ -23,7 +24,7 @@ from rook_hub.site import FILES
 from test_site import browser, login
 
 SHELF = pathlib.Path(__file__).parent / "plugins" / "shelf"
-AGENTS = pathlib.Path(__file__).parents[1] / "hub" / "rook_hub" / "defaults" / "agents"
+SHELL_FILES = {"shell/a.css": "#x { color: red; }", "shell/b.js": "window.b = 1;"}     # a plugin's shell part (HA1)
 FOR_GOOD = "public, max-age=31536000, immutable"
 
 
@@ -46,7 +47,10 @@ def test_versions_over_http(tmp_path):
 
 
 async def over_http(tmp_path):
+    from test_site_shell import shelf_with_shell
     hub = Hub(tmp_path / "hub")
+    lamp = shelf_with_shell(tmp_path, "lamp-dock", SHELL_FILES)
+    hub.plugins.install(lamp, None)
     host, port = await hub.serve("127.0.0.1", 0)
     base = f"http://{host}:{port}"
     hub.auth.create_user("Alice", "correct horse")
@@ -75,18 +79,18 @@ async def over_http(tmp_path):
 
             assert (await login(client, base, "Alice", "correct horse"))[0] == 200
             signed = import_map(await text(client, base + "/workers"))
-            for file in ("dock.css", "rookie.js", "rookie-map.js", "chat-widgets.js", "dock.js"):
-                plain = f"/plugin-files/agents/shell/{file}"
-                assert signed[plain] == f"{plain}?v={version(AGENTS / 'shell' / file)}", plain
+            for file in SHELL_FILES:
+                plain = f"/plugin-files/lamp-dock/{file}"
+                assert signed[plain] == f"{plain}?v={version(lamp / file)}", plain
 
-            # 3. /api/session gives the dock's shell files, and a plugin's page, settings section
+            # 3. /api/session gives a plugin's shell files, and a plugin's page, settings section
             #    and component, at their versions.
             async with client.post(base + "/api/plugins", json={"path": str(copy(SHELF, tmp_path / "shelf"))}) as r:
                 assert r.status == 200, await r.text()
             session = json.loads(await text(client, base + "/api/session"))
             shell = {part["url"].split("?")[0]: part["url"] for part in session["shell"]}
-            assert shell["/plugin-files/agents/shell/dock.js"] == \
-                f"/plugin-files/agents/shell/dock.js?v={version(AGENTS / 'shell' / 'dock.js')}"
+            assert shell["/plugin-files/lamp-dock/shell/b.js"] == \
+                f"/plugin-files/lamp-dock/shell/b.js?v={version(lamp / 'shell' / 'b.js')}"
             assert all(re.search(r"\?v=[0-9a-f]{12}\Z", url) for url in shell.values()), shell
             page = [p for s in session["nav"] for p in s["pages"] if p["id"] == "shelf/shelf"][0]
             assert page["script"] == f"/plugin-files/shelf/site/shelf.js?v={version(SHELF / 'site' / 'shelf.js')}"
@@ -101,13 +105,13 @@ async def over_http(tmp_path):
             for url, who, cache in [(shell_js, stranger, FOR_GOOD), ("/site/shell.js", stranger, "no-cache"),
                                     ("/site/shell.js?v=000000000000", stranger, "no-cache"),
                                     (imports["/site/assets/rook-logo.png"], stranger, FOR_GOOD),
-                                    (shell["/plugin-files/agents/shell/dock.js"], client, FOR_GOOD),
-                                    ("/plugin-files/agents/shell/dock.js", client, "no-cache"),
+                                    (shell["/plugin-files/lamp-dock/shell/b.js"], client, FOR_GOOD),
+                                    ("/plugin-files/lamp-dock/shell/b.js", client, "no-cache"),
                                     (page["script"], client, FOR_GOOD)]:
                 async with who.get(base + url) as response:
                     assert response.status == 200, url
                     assert response.headers["Cache-Control"] == cache, url
-            async with stranger.get(base + shell["/plugin-files/agents/shell/dock.js"]) as response:
+            async with stranger.get(base + shell["/plugin-files/lamp-dock/shell/b.js"]) as response:
                 assert response.status == 401 and response.headers["Cache-Control"] == "no-cache"
             async with stranger.get(base + "/?v=" + version(FILES / "index.html")) as response:
                 assert response.headers["Cache-Control"] == "no-cache"              # the page itself never
@@ -138,7 +142,7 @@ def copy(folder, to):
 
 
 def test_every_address_a_browser_loads_carries_a_version(tmp_path):
-    from test_site_dock import CHROME
+    from chrome import CHROME
     import pytest
     if CHROME is None:
         pytest.skip("no Chrome to load the site with")
@@ -180,18 +184,13 @@ def watching(Chrome):
 
 
 async def in_chrome(tmp_path):
-    from test_site_dock import Chrome, StandIn
+    from chrome import Chrome
+    from test_site_shell import shelf_with_shell
     hub = Hub(tmp_path / "hub")
     host, port = await hub.serve("127.0.0.1", 0)
     base = f"http://{host}:{port}"
     hub.auth.create_user("Alice", "correct horse", first=True)
-    agent, real = StandIn(hub), hub.call_or_follow
-
-    async def call_or_follow(worker, cap, args, why, **actor):     # the house agent, as the dock test has it
-        if worker == "hub" and cap in ("agent.site", "agent.chat.send", "agent.chat.read"):
-            return {"type": "result", "id": "-", "result": await agent.answer(cap, args)}
-        return await real(worker, cap, args, why, **actor)
-    hub.call_or_follow = call_or_follow
+    hub.plugins.install(shelf_with_shell(tmp_path, "lamp-dock", SHELL_FILES), None)
     try:
         async with browser() as client:
             assert (await login(client, base, "Alice", "correct horse"))[0] == 200
@@ -201,18 +200,16 @@ async def in_chrome(tmp_path):
         async with watching(Chrome)() as page:
             page.responses = []
             await page.cmd("Network.setCookie", name="rook_session", value=cookie, url=base)
-            # The shell and the dock on core's pages, the Settings page with a plugin's section, and a
-            # plugin's page with its component. Every module the shell imports is a request of its own.
+            # The shell and a plugin's shell part on core's pages, the Settings page with a plugin's
+            # section, and a plugin's page with its component. Every module the shell imports is a
+            # request of its own.
             for path in ("/workers", "/jobs", "/data", "/settings", "/settings?section=plugins",
                          "/settings?section=shelf/shelf", "/plugins/shelf/shelf"):
                 await page.cmd("Page.navigate", url=base + path)
-                await page.until("document.body.classList.contains('dock-open') && !document.querySelector('#dock').hidden")
-                await page.until("!!document.querySelector('main.main h1')")
+                await page.until("!!document.querySelector('main.main h1') && window.b === 1")
                 await asyncio.sleep(1)
             # A terminal's xterm (its modules and its stylesheet), loaded as a terminal loads it, and
-            # waited for as the three responses themselves. The pages left above sit in the back-forward
-            # cache holding no connection (their dock's read is let go of on pagehide, brief HA7), so
-            # nothing stands in front of these requests; tests/test_dock_pagehide.py shows that.
+            # waited for as the three responses themselves.
             await page.js("import('/site/terminal.js').then(m => Vue.createApp(m.default, {stream: {moniker: 'none', "
                           "open: false, title: 'none'}}).mount(document.body.appendChild(document.createElement('div')))); true")
             await page.responded("xterm.css", "xterm.mjs", "addon-fit.mjs")
@@ -229,17 +226,16 @@ async def in_chrome(tmp_path):
                       "/site/pages/parts.js", "/site/pages/jobs.js", "/site/pages/data.js", "/site/terminal.js",
                       "/site/vendor/rook-scene.js", "/site/pages/settings.js", "/site/sections/hub.js", "/site/sections/plugins.js",
                       "/site/vendor/xterm/xterm.mjs", "/site/vendor/xterm/addon-fit.mjs", "/site/vendor/xterm/xterm.css",
-                      "/plugin-files/agents/shell/dock.js", "/plugin-files/agents/shell/dock.css",
-                      "/plugin-files/agents/shell/rookie.js", "/plugin-files/agents/shell/rookie-map.js",
-                      "/plugin-files/agents/shell/chat-widgets.js", "/plugin-files/shelf/site/shelf.js",
+                      "/plugin-files/lamp-dock/shell/a.css", "/plugin-files/lamp-dock/shell/b.js",
+                      "/plugin-files/shelf/site/shelf.js",
                       "/plugin-files/shelf/site/book-card.js", "/plugin-files/shelf/site/settings.js"):
             assert plain in seen, (plain, sorted(seen))
     finally:
         await hub.stop_serving()
 
 
-def test_a_new_hubs_first_run_loads_every_file_at_its_version(tmp_path):
-    from test_site_dock import CHROME
+def test_a_new_hubs_setup_page_loads_every_file_at_its_version(tmp_path):
+    from chrome import CHROME
     import pytest
     if CHROME is None:
         pytest.skip("no Chrome to load the site with")
@@ -247,26 +243,18 @@ def test_a_new_hubs_first_run_loads_every_file_at_its_version(tmp_path):
 
 
 async def first_run(tmp_path):
-    """A new hub started as the installer starts it (`--no-password`, open until claimed), and a fresh
-    browser on `/`: the wizard's files and all they load come at their versions, as everything else."""
+    """A new hub started as the installer starts it, and a fresh browser on `/`: the setup page (core's
+    first-user page) and all it loads come at their versions, as everything else. Rookie's
+    first-run wizard is checked so in the Rookie repo's tests/test_assistant_site.py."""
     from test_first_run import Started
-    from test_site_dock import Chrome
+    from chrome import Chrome
     data, key = tmp_path / "data", tmp_path / "keys" / "vault.key"
-    async with Started(data, key, extra=["--no-password"]) as hub, browser() as stranger:
+    async with Started(data, key) as hub:
         base = hub.base
-        # Open until claimed, the site signs every visitor in: the page's map has the plugins' files.
-        imports = import_map(await text(stranger, base + "/"))
-        for file in ("setup.js", "settings-account.js", "dock.js"):
-            plain = f"/plugin-files/agents/shell/{file}"
-            assert imports[plain] == f"{plain}?v={version(AGENTS / 'shell' / file)}", plain
         async with watching(Chrome)() as page:
             page.responses = []
             await page.cmd("Page.navigate", url=base + "/")
-            await page.until("performance.getEntriesByType('resource').some(e => e.name.includes('/plugin-files/agents/shell/setup.js'))")
-            await page.until("document.body.classList.contains('setup')")
-            await asyncio.sleep(1)
-            await page.cmd("Page.navigate", url=base + "/settings?section=agents/your-account")
-            await page.until("performance.getEntriesByType('resource').some(e => e.name.includes('settings-account.js'))")
+            await page.until("!!document.querySelector('form.login-box.setup')")
             await asyncio.sleep(1)
             await page.js("true")       # the page's events are read while a command waits: the last ones too
             assert not page.errors, page.errors
@@ -275,7 +263,5 @@ async def first_run(tmp_path):
     assert not unversioned, unversioned
     assert all(cache == FOR_GOOD for _, status, cache in files if status == 200), files
     seen = {u.split(base)[1].split("?")[0] for u, _, _ in files}
-    for plain in ("/site/shell.js", "/site/style.css", "/site/vendor/vue.global.prod.js", "/site/pages/settings.js",
-                  "/plugin-files/agents/shell/setup.js", "/plugin-files/agents/shell/dock.js",
-                  "/plugin-files/agents/shell/dock.css", "/plugin-files/agents/shell/settings-account.js"):
+    for plain in ("/site/shell.js", "/site/style.css", "/site/vendor/vue.global.prod.js", "/site/assets/rook-logo.png"):
         assert plain in seen, (plain, sorted(seen))

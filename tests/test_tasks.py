@@ -322,7 +322,7 @@ def test_pages_are_served(rig):
 # ------------------------------------------------------------------ the pages, in headless Chrome
 
 def test_the_tasks_and_projects_pages(tmp_path):
-    from test_site_dock import CHROME
+    from chrome import CHROME
     if CHROME is None:
         pytest.skip("no Chrome to drive the page with")
     asyncio.run(_pages(tmp_path))
@@ -331,7 +331,7 @@ def test_the_tasks_and_projects_pages(tmp_path):
 async def _pages(tmp_path):
     import yarl
     from test_site import browser, login
-    from test_site_dock import Chrome
+    from chrome import Chrome
     hub = Hub(tmp_path / "hub")
     host, port = await hub.serve("127.0.0.1", 0)
     base = f"http://{host}:{port}"

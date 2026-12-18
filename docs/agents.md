@@ -4,8 +4,9 @@ One standard way to start, track and talk to a running agent, on any harness. Pa
 plugins' guidance (docs/plugins.md, "Guidance"); this page is part B: the built-in plugin `agent-runs`, the
 harness contract, and the first harness, `agents-claude-code`.
 
-The house agent (`agents`, `agent.chat.*`, `agent.list`) and `agents-claude-code.turn` are unchanged. A run is
-not the house agent: it is one agent doing one task on one worker, for whoever started it.
+A run is one agent doing one task on one worker, for whoever started it. Core has no house agent (PLAN.md P5):
+the house agent (`agents`, `agent.chat.*`, `agent.list`) lives in the Rookie repo (https://github.com/Bake-Ware/rookie), installed onto a hub with
+`plugin.install {path: "<Rookie checkout>/plugins/agents"}`, and uses `agents-claude-code.turn` for its turns.
 
 ## The caps (hub)
 
@@ -17,6 +18,7 @@ not the house agent: it is one agent doing one task on one worker, for whoever s
 | `agent.report {state, note}` | For the agent itself, with its own token (that is how the hub knows which run): `working`, `question`, `stuck` or `done`, with a note. Anyone else gets `not_a_run`. |
 | `agent.stop {run, why}` | Stops a run now, mid-turn or not, with no debrief (stopping is not finishing; brief F2): its stream is closed, as below, so its process and everything it started end at once. It answers once that is done: `{run, stopped: true, live_children}`, `run` in full as `agent.runs` gives it, `ended`, its token revoked, and one `agent.run.ended` event whose note is "stopped by <who>" and `: <why>` when given; a parent run is told as for any end. A run still starting does not slip through: its start is undone (its stream closed, its token revoked) and `agent.start` (or the resume) answers `run_stopped`; the run is kept, `ended`. A run that has already ended: `{run, stopped: false, note}`, not an error. It stops that run only: `live_children` names the runs it started that are still live, for the caller to decide. `agent.send` resumes a stopped run as any ended one. No gate: anyone who may call `agent.send` may call it. |
 | Closing its stream | Still works, as for any stream (the door's stream tool, or the site): the run is `ended`, "stopped by" whoever closed it. |
+| `agent.skill {name}` | A skill's playbook (markdown) by name, to read before following it: one a loaded plugin declares (`plugin.skill`, docs/plugins.md), else a knowledge page of kind skill by that slug. An unknown name says which skills there are. It was the house agent's; it is here so it holds on a hub without one. A hub that still has the old `agents` plugin (0.7.1 or before, which served it) keeps `agent-runs` 0.1.0 until a newer `agents` from the Rookie repo replaces it and the hub restarts (`tests/test_agents_upgrade.py`). |
 | `agent.follow` | The persistent job "Agent runs" (below). Not for calling by hand. |
 
 The run's record is of type `agent-run` (records: `records.search`, the site's records), owned by whoever
@@ -50,7 +52,7 @@ started it.
 
 Each change of state is an event on the hub's bus, journaled like any other: `agent.run.started` (with
 `resumed: true` on a resume), `agent.run.question`, `agent.run.stuck`, `agent.run.done`, `agent.run.ended`, each
-with `run`, `title`, `worker`, `note`, `parent`, `by` and `state`. Jobs, the house agent and the notify channels
+with `run`, `title`, `worker`, `note`, `parent`, `by` and `state`. Jobs and the notify channels
 act on them with what exists.
 
 When a run was started by another run (`agent.start` called with a run's token), the child's question, stuck,
@@ -114,9 +116,9 @@ Closing the stream ends the process and everything it started, at once. So does 
 
 One `claude -p --output-format stream-json --verbose --input-format stream-json [--effort E] [--resume ID]
 [--model M] --permission-mode auto ...` process per run, in the plugin's work folder or `cwd`, with the plugin's
-worker settings (the same `config.set {worker, set: {"agents-claude-code": {...}}}` section the house agent's
-turns use). A run shares that section with the house agent, except `permission_mode`: a run is always `auto`,
-whatever the setting says (brief F2; the setting is the house agent's turns'). Shared as they are: `claude`, `model`
+worker settings (the same `config.set {worker, set: {"agents-claude-code": {...}}}` section that
+`agents-claude-code.turn` uses). A run shares that section with those turns, except `permission_mode`: a run is
+always `auto`, whatever the setting says (brief F2; the setting is for `agents-claude-code.turn`). Shared as they are: `claude`, `model`
 (when `agent.start` names none) and `model_three`, `allowed_tools`, `tools`, `mcp_config`, `isolate`, `door_url`,
 `endpoint` and `endpoint_key`. Its MCP server is the hub's door with the run's token, from a 0600
 file. The Rook mod for Claude Code (a hook in the person's own Claude Code settings) reads its rules from
@@ -157,7 +159,7 @@ process's end, and honours `text`, `end` and `sync`.
 - **Stuck from silence.** The hub does not guess; only the agent's own report says stuck.
 - **A worker that never comes back.** A dropped link never ends a run, so a run on a worker gone for good stays
   as it was, with its token live, until that worker links again and its heartbeat closes the stream.
-- **The house agent's tool limits in a run.** `tools` and `allowed_tools` apply to a run too. A section that limits
-  the house agent's own tools (`tools: []`, only the door's, brief S2) would leave a run without Claude Code's
+- **Turn tool limits in a run.** `tools` and `allowed_tools` apply to a run too. A section that limits
+  the tools of `agents-claude-code.turn` (as Rookie's house agent does) (`tools: []`, only the door's, brief S2) would leave a run without Claude Code's
   file and shell tools. Whether a run should take them or always get Claude Code's own is for Bake.
 - **Runs page.** None, as the brief says; `agent.runs`, records and streams on the site show them.

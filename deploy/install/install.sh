@@ -7,7 +7,7 @@
 # It asks what you use for AI now and sets that up and tests it (Claude Code on
 # this machine; the others are coming soon), installs the hub site and a worker
 # for this machine as systemd user units, joins the worker to the hub, and opens
-# the site. The house agent takes it from there.
+# the site, where you choose your name and password and so become the hub's owner.
 #
 # Options (all optional; to run beside other installs give a new --dir,
 # --name and port):
@@ -149,7 +149,7 @@ case $AI in
     claude) ;;
     none|codex|gemini|api|local)
         say "Setting Rook up with that is coming soon. For now Rook installs without an AI;"
-        say "your house agent starts once Claude Code is set up on this computer."
+        say "agent runs (agent.start) can use this computer once Claude Code is set up on it."
         AI=none ;;
     *) die "--ai is one of claude, codex, gemini, api, local, none" ;;
 esac
@@ -228,28 +228,25 @@ uv pip install -q --python "$PY" -r "$SRC/requirements.txt" >>"$LOG" 2>&1 || die
 HUB_PATH=$SRC/protocol/python:$SRC/hub WORKER_PATH=$SRC/protocol/python:$SRC/core/python
 
 # -- the hub: its data, its vault key, and a join token for this machine -----------
-# It listens on every interface (0.0.0.0), as 0.5's install did. Open until claimed
-# when the hub can start that way (--no-password, brief HA3); before that, its site
-# asks the first visitor for a name and password.
-NO_PASSWORD=""
-if PYTHONPATH=$HUB_PATH "$PY" -m rook_hub --help 2>/dev/null | grep -q -- '--no-password'; then NO_PASSWORD=--no-password; fi
+# It listens on every interface (0.0.0.0), as 0.5's install did. Its site asks the first
+# visitor for a name and password (the setup page), which makes them the owner.
 CODE=$(PYTHONPATH=$HUB_PATH "$PY" -m rook_hub join-token --data "$HUB_DATA" --vault-key "$VAULT_KEY" 2>>"$LOG" </dev/null) ||
     die "the hub didn't set up (see $LOG)"
 [ -n "$CODE" ] || die "the hub set up without a join token for this machine"
 say "Hub set up in $HUB_DATA."
 WORKER_NAME=$(hostname -s 2>/dev/null || hostname)
 
-# The install facts, 0.5's setup.json "install" object for core: in the hub's data, where agent.setup
-# hands them to the house agent (brief HA3), and for --open and --uninstall.
+# The install facts, 0.5's setup.json "install" object for core: in the hub's data, where a plugin
+# reads them (Call.install_facts), and for --open and --uninstall.
 "$PY" - "$FACTS" "$sha" "$ROOT" "$NAME" "$HTTP_PORT" "$WORKER_NAME" "$AI" "$CLAUDE" \
-    "$CLAUDE_INSTALLED" "$UV_INSTALLED" "${NO_PASSWORD:-}" <<'EOF'
+    "$CLAUDE_INSTALLED" "$UV_INSTALLED" <<'EOF'
 import json, sys, time
-path, sha, root, name, http, worker, ai, claude, claude_installed, uv_installed, no_password = sys.argv[1:]
+path, sha, root, name, http, worker, ai, claude, claude_installed, uv_installed = sys.argv[1:]
 facts = {
     "by": "deploy/install/install.sh", "when": time.strftime("%Y-%m-%d %H:%M %Z"), "version": sha,
     "folder": root, "hub_data": f"{root}/hub", "vault_key": f"{root}/vault.key", "worker_state": f"{root}/worker",
     "machine": worker, "units": [f"{name}-hub", f"{name}-worker"], "site": f"http://127.0.0.1:{http}",
-    "host": "0.0.0.0", "http": f"0.0.0.0:{http} (every interface)", "open_until_claimed": bool(no_password),
+    "host": "0.0.0.0", "http": f"0.0.0.0:{http} (every interface)",
     "ai": ({"choice": "claude", "engine": "claude-code", "claude": claude, "permission_mode": "auto",
             "note": "Claude Code on this machine, under the Claude subscription it is signed in with."}
            if ai == "claude" else {"choice": "none", "note": "No AI yet: the others are coming soon."}),
@@ -269,7 +266,7 @@ Description=Rook: hub (site $URL)
 [Service]
 WorkingDirectory=$ROOT
 Environment=PYTHONPATH=$HUB_PATH
-ExecStart=$PY -m rook_hub --data $HUB_DATA --vault-key $VAULT_KEY --host 0.0.0.0 --port $HTTP_PORT${NO_PASSWORD:+ $NO_PASSWORD}
+ExecStart=$PY -m rook_hub --data $HUB_DATA --vault-key $VAULT_KEY --host 0.0.0.0 --port $HTTP_PORT
 Restart=on-failure
 RestartSec=5
 
@@ -327,24 +324,20 @@ if [ $BOOT = 1 ]; then
     systemctl --user enable "$NAME-hub" "$NAME-worker" >>"$LOG" 2>&1 || true
     say "Rook starts when you log in."
 fi
-# The worker that carries the house agent's engine: wait until it is linked to the hub.
+# This machine's worker (with Claude Code, the harness agent runs use): wait until it is linked to the hub.
 until journalctl --user -u "$NAME-worker" --since "@$since" -o cat --no-pager 2>/dev/null | grep -q '^Linked to '; do
     systemctl --user is-failed --quiet "$NAME-worker" && die "this machine's worker stopped (journalctl --user -u $NAME-worker)"
     sleep 1
 done
 if [ "$AI" = claude ]; then
-    say "This machine is on the hub, and your house agent's engine (Claude Code) runs on it."
+    say "This machine is on the hub, and agent runs can use Claude Code on it."
 else
     say "This machine is on the hub."
 fi
 
 step "Done"
 open_site
-if [ -n "$NO_PASSWORD" ]; then
-    say "Your house agent will walk you through the rest."
-else
-    say "Choose your name and password there; that makes you this hub's owner."
-fi
+say "Choose your name and password there; that makes you this hub's owner."
 }
 
 main "$@"

@@ -1,12 +1,12 @@
 """The hub's site at phone width (brief AP10): at 760 CSS px and under the sidebar is out of the way,
 reached by one control (#nav-open) in a top bar that names the page, and it slides over the page when
 open; choosing a page closes it. Every core page fits in one column: nothing is wider than the screen
-and the page area never scrolls sideways (a table that cannot fit scrolls inside its own box). The
-dock's control (#dock-phone) still works and nothing covers it. A wide screen is as it was: the
-sidebar a column, no top bar.
+and the page area never scrolls sideways (a table that cannot fit scrolls inside its own box). A wide
+screen is as it was: the sidebar a column, no top bar. (Rookie's dock at this width, its
+control clear of the top bar's: the Rookie repo's tests/test_dock_narrow.py.)
 
-In headless Chrome with the dock's stand-in agent (test_site_dock); skipped where Chrome is not
-installed. With ROOK_DOCK_SHOTS set to a folder, the test leaves screenshots there."""
+In headless Chrome (tests/chrome.py); skipped where Chrome is not installed. With ROOK_DOCK_SHOTS set
+to a folder, the test leaves screenshots there."""
 
 import asyncio
 import json
@@ -17,9 +17,8 @@ from nacl.signing import SigningKey
 
 from helpers import link_fields
 from rook_hub import Hub, records
-from test_phone_layout import screen
 from test_site import browser, login
-from test_site_dock import Chrome, StandIn, pytestmark  # noqa: F401  (skipped without Chrome)
+from chrome import Chrome, pytestmark, screen  # noqa: F401  (skipped without Chrome)
 from test_site_pages import Box, job
 from test_site_plugins import SHELF
 
@@ -88,14 +87,6 @@ def test_every_core_page_fits_a_phone_and_a_wide_screen_is_as_it_was(tmp_path):
 
 async def narrow(tmp_path):
     hub, base, box = await seeded(tmp_path)
-    agent = StandIn(hub)
-    real = hub.call_or_follow
-
-    async def call_or_follow(worker, cap, args, why, **actor):
-        if worker == "hub" and cap in ("agent.site", "agent.chat.send", "agent.chat.read"):
-            return {"type": "result", "id": "-", "result": await agent.answer(cap, args)}
-        return await real(worker, cap, args, why, **actor)
-    hub.call_or_follow = call_or_follow
     wider = {}
     try:
         async with browser() as client:
@@ -115,9 +106,7 @@ async def narrow(tmp_path):
 
             async def loaded(path):
                 at = "location.pathname + location.search" if "?" in path else "location.pathname"   # Settings adds its section
-                await page.until(f"{at} === {json.dumps(path)} && "
-                                 "!!document.querySelector('main.main h1') && !!document.querySelector('#dock-phone') && "
-                                 "!document.querySelector('#dock').hidden")
+                await page.until(f"{at} === {json.dumps(path)} && !!document.querySelector('main.main h1')")
                 await asyncio.sleep(0.4)                 # the page's own reads come in
 
             async def fits(name):
@@ -126,21 +115,17 @@ async def narrow(tmp_path):
                 if found:
                     wider[name] = found
 
-            # The phone opens on the chat; "Pages" goes to the pages, and stays so from page to page.
             await page.cmd("Page.navigate", url=base + "/workers")
             await loaded("/workers")
-            await page.until("document.body.classList.contains('dock-open')")
-            await page.js("document.querySelector('#dock-phone').click(); true")
-            await page.until("!document.body.classList.contains('dock-open')")
 
             # 1. For each page: the one control opens the navigation over the page, a page is chosen
-            #    there, the navigation closes, the page's title shows, the page fits, and the dock's
-            #    control is clear of the navigation's and not covered.
+            #    there, the navigation closes, the page's title shows, the page fits, and the control
+            #    is not covered.
             for here, there in zip(pages, pages[1:] + pages[:1]):
                 assert await page.js(f"{SHOWN}('#nav-open') && {SHOWN}('.phone-bar')"), here
                 assert await page.js(f"{BOX}('.sidebar').right") <= 0, here           # out of the way
                 assert await page.js("document.querySelector('.phone-bar .phone-title').textContent") == here["label"]
-                assert await page.js(f"{UNCOVERED}('#nav-open') && {UNCOVERED}('#dock-phone') && {APART}('#nav-open', '#dock-phone')"), here
+                assert await page.js(f"{UNCOVERED}('#nav-open')"), here
                 await fits(here["id"])
                 await page.js("document.querySelector('#nav-open').click(); true")
                 await page.until(f"document.body.classList.contains('nav-open') && {BOX}('.sidebar').left === 0")
@@ -152,7 +137,7 @@ async def narrow(tmp_path):
                 await page.shot(f"narrow-{here['id'].replace('/', '-')}-nav.png")
                 await page.js(f"document.querySelector({json.dumps(link)}).click(); true")
                 await loaded(there["path"])
-                assert not await page.js("document.body.classList.contains('nav-open') || document.body.classList.contains('dock-open')")
+                assert not await page.js("document.body.classList.contains('nav-open')")
 
             # The navigation closes without choosing a page too: its scrim, and Escape.
             await page.js("document.querySelector('#nav-open').click(); true")
@@ -194,14 +179,7 @@ async def narrow(tmp_path):
                     drawer = await page.js(f"{BOX}('.drawer')")
                     assert drawer and drawer["left"] >= 0 and drawer["right"] <= PHONE["width"], drawer
 
-            # 3. The chat is as it was: the dock's control over it says Pages, and the top bar is under it.
-            await page.js("document.querySelector('#dock-phone').click(); true")
-            await page.until("document.body.classList.contains('dock-open')")
-            assert await page.js("document.querySelector('#dock-phone').textContent") == "Pages"
-            assert await page.js(f"{UNCOVERED}('#dock-phone') && !{UNCOVERED}('#nav-open')")
-            await page.shot("narrow-chat.png")
-
-            # 4. A wide screen: the sidebar is a column beside the page, as before, and no top bar.
+            # 3. A wide screen: the sidebar is a column beside the page, as before, and no top bar.
             await screen(page, WIDE)
             for p in pages:
                 await page.cmd("Page.navigate", url=base + p["path"])
@@ -229,14 +207,6 @@ async def in_the_app(tmp_path):
     app (AP9's stand-in for the app's rookApp) at 390 wide: inside the frame, nothing wider than the screen."""
     from test_phone_settings import stand_in_app, started
     hub, phone = await started(tmp_path)
-    agent = StandIn(hub)                     # the dock's stand-in agent: setup done, so the pages show
-    real = hub.call_or_follow
-
-    async def call_or_follow(worker, cap, args, why, **actor):
-        if worker == "hub" and cap in ("agent.site", "agent.chat.send", "agent.chat.read"):
-            return {"type": "result", "id": "-", "result": await agent.answer(cap, args)}
-        return await real(worker, cap, args, why, **actor)
-    hub.call_or_follow = call_or_follow
     try:
         async with browser() as client:
             assert (await login(client, hub.base, "Alice", "correct horse"))[0] == 200
@@ -246,9 +216,6 @@ async def in_the_app(tmp_path):
             await screen(page, PHONE)
             await page.cmd("Page.addScriptToEvaluateOnNewDocument", source=stand_in_app(phone.guid, phone.moniker))
             await page.cmd("Page.navigate", url=hub.base + "/settings")
-            await page.until("document.body.classList.contains('dock-open') && !document.querySelector('#dock').hidden")
-            await page.js("document.querySelector('#dock-phone').click(); true")      # the app opens on the chat: to the pages
-            await page.until("!document.body.classList.contains('dock-open')")
             await page.until("!!document.querySelector('.phone-set .ps-row[data-access=texts]')")
             assert not await page.js("document.body.classList.contains('setup')")
             assert await page.js("document.querySelector('.tabs .on').textContent") == "This phone"

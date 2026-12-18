@@ -152,8 +152,8 @@ version), **Games** (none: the remote's need buttons) and **Settings** (name, mo
 battery volts and percent, power, version, kind, slot, screen, Rookie, memory). An update takes the body with a card
 and a bar. It opens on Assistant.
 
-**Rookie** is the hub site's own, in its pixel style: `scripts/gen_rookie.js` runs
-`hub/rook_hub/defaults/agents/shell/rookie.js` under node and writes every frame of every state (175 frames of 32 x 25
+**Rookie** is not core's: he lives in the Rookie repo, https://github.com/Bake-Ware/rookie. In his pixel style, `node scripts/gen_rookie.js <Rookie checkout>` runs
+that checkout's `plugins/agents/shell/rookie.js` under node and writes every frame of every state (175 frames of 32 x 25
 cells, 140 KB) and the eight themes' colours to `src/rookie_frames.h`, which is checked in; run it again when
 rookie.js changes. He ticks every 110 ms and lives as on the site (bobs, blinks, looks about, turns, stretches, plays
 with his yo-yo). Left on `auto` he shows the mote's state: asleep with no Wi-Fi, loading while it reaches its hub,

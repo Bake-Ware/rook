@@ -148,11 +148,11 @@ job.create {title: "Team chat watch", match: {event: "persistent"},
   call: {worker: "hub", cap: "browser.watch.keep",
          args: {worker: "desk", session: "team", label: "team-chat", page: "chat.example.com",
                 on: "element", target: "[data-message-id]", state: "appear"}}}
-job.create {title: "Tell the house agent about team chat",
+job.create {title: "Start an agent on new team chat",
   match: {event: "browser.watch.fired", payload: {label: "team-chat"}},
-  call: {worker: "hub", cap: "agent.chat.send",
-         args: {agent: "house", wait: false,
-                text: "A new message came in on the team chat (browser watch team-chat on desk). Read it with browser.read on session team if it needs an answer."}}}
+  call: {worker: "hub", cap: "agent.start",
+         args: {title: "New team chat message",
+                task: "A new message came in on the team chat (browser watch team-chat on desk). Read it with browser.read on session team; if it needs an answer, tell Bake with notify.send."}}}
 ```
 No message text rides on the event; the agent reads the page only when it decides to. The messages
 already there when the watch loads the page are not "new": loading it is not an event. With a chat whose

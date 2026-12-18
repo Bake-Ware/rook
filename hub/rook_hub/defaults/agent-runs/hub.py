@@ -15,6 +15,9 @@ started it, and lives on a stream of that cap: its output, one JSON object a lin
 - `agent.report {state, note}`: the agent's own word, with its own token (that is how the hub knows the run):
   working, question, stuck or done.
 - `agent.stop {run, why}` (F2): stop it now, with no debrief, as closing its stream does (which still works).
+- `agent.skill {name}`: a skill's playbook by name, as runs and any other agent read it before following it:
+  one a loaded plugin declares (Plugin.skill), else a knowledge page of kind skill by that slug. It came
+  here from the house agent's plugin when that moved out of core (to the Rookie repo, github.com/Bake-Ware/rookie).
 
 The persistent job "Agent runs" (`agent.follow`, shipped in plugin.json: what runs as long as the hub runs is a
 job people can see, Bake 10 Dec) follows every live run's stream. Each change of state is an event on the bus,
@@ -32,6 +35,7 @@ import asyncio
 import base64
 import json
 import logging
+import pathlib
 import time
 
 from rook_hub.library import Error
@@ -572,6 +576,42 @@ class Follower:
             await _after_end(self.call, self.guid, b.get("token"))
 
 
+# ------------------------------------------------------------------ skills
+
+def skill_text(path):
+    """(front matter, body) of a skill file: `description:` and `when:` lines between --- lines."""
+    text = pathlib.Path(path).read_text(encoding="utf-8")
+    front = {}
+    if text.startswith("---\n"):
+        head, sep, body = text[4:].partition("\n---\n")
+        if sep:
+            for line in head.splitlines():
+                key, colon, value = line.partition(":")
+                if colon and key.strip():
+                    front[key.strip()] = value.strip()
+            return front, body
+    return front, text
+
+
+async def skill(call, args):
+    """A skill a plugin declares, else the knowledge page of kind skill by that slug (0.5's agents:
+    the skill library lives in the knowledge store as its own kind; cutover brief P2)."""
+    name = args.get("name")
+    have = call.skills()
+    if name in have:
+        front, body = skill_text(have[name][1])
+        return {"name": name, **front, "text": body.strip()}
+    try:
+        page = await call.call("hub", "knowledge.get", {"id": name}, f"Read skill {name}, kept as a knowledge page.")
+    except Exception:           # noqa: BLE001 - no knowledge plugin, or no such page
+        page = None
+    if not isinstance(page, dict) or page.get("kind") != "skill":
+        raise Error("unknown_skill", f"No skill {name}.",
+                    f"The skills are {', '.join(sorted(have)) or 'none yet'}, and knowledge pages of kind skill.")
+    return {"name": name, "description": page.get("title", ""), "text": (page.get("body") or "").strip(),
+            "page": page.get("slug") or page.get("id")}
+
+
 # ------------------------------------------------------------------ caps
 
 _TEXT = {"type": "string"}
@@ -611,4 +651,7 @@ CAPS = {
             "note": {"type": "string", "description": "The question, why it is stuck, or what was done."}}}),
     "agent.follow": (follow, "The persistent job Agent runs: follows every live agent run. Not for calling by hand.", {
         "type": "object", "additionalProperties": False, "properties": {}}),
+    "agent.skill": (skill, "A skill's playbook (markdown) by name, to read before following it.", {
+        "type": "object", "required": ["name"], "additionalProperties": False, "properties": {
+            "name": {"type": "string", "description": "The skill, as an agent's prompt lists it."}}}),
 }

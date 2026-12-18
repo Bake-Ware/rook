@@ -136,6 +136,48 @@ async def public(tmp_path):
         hub.close()
 
 
+def test_the_public_page_and_settings_draw_the_qr_code(tmp_path):
+    """In headless Chrome (tests/chrome.py): the public /app page with an APK on the hub draws the QR code and
+    the button with no login, and Settings > Phone app shows the same, signed in (brief AP1)."""
+    from chrome import CHROME
+    import pytest
+    if CHROME is None:
+        pytest.skip("no Chrome to draw the page in")
+    asyncio.run(drawn(tmp_path))
+
+
+async def drawn(tmp_path):
+    import yarl
+    from chrome import Chrome
+    hub = Hub(tmp_path / "hub")
+    host, port = await hub.serve("127.0.0.1", 0)
+    base = f"http://{host}:{port}"
+    hub.auth.create_user("Alice", "correct horse", first=True)
+    try:
+        async with browser() as client:
+            assert (await login(client, base, "Alice", "correct horse"))[0] == 200
+            cookie = client.cookie_jar.filter_cookies(yarl.URL(base))["rook_session"].value
+        async with Chrome() as page:
+            # 1. The phone app's public page, with an APK on the hub: the QR code and the button, no login needed.
+            (tmp_path / "hub" / "app").mkdir()
+            (tmp_path / "hub" / "app" / "rook.apk").write_bytes(fake_apk())
+            await page.cmd("Network.clearBrowserCookies")
+            await page.cmd("Page.navigate", url=base + "/app")
+            await page.until("!!document.querySelector('.phone-app-qr svg path')")
+            assert await page.js("document.querySelector('.phone-app-get').getAttribute('href')") == "/app/rook.apk"
+            assert await page.js("document.querySelector('.phone-app-link').textContent") == base + "/app/rook.apk"
+            await page.shot("phone-app-page.png")
+
+            # 2. Settings > Phone app shows the same, signed in.
+            await page.cmd("Network.setCookie", name="rook_session", value=cookie, url=base)
+            await page.cmd("Page.navigate", url=base + "/settings?section=phone")
+            await page.until("!!document.querySelector('main.main .phone-app-qr svg path')")
+            assert [e for e in page.errors if "WebGL" not in e] == []
+    finally:
+        await hub.stop_serving()
+        hub.close()
+
+
 def test_the_public_page_draws_in_an_old_browser():
     """/app is opened in whatever browser the device has, an older head unit's too: Chrome 74 (the stock
     Android 10 browser and WebView) threw on replaceChildren (Chrome 86) and drew no QR code or button

@@ -14,4 +14,4 @@ when: on your regular sweep, or when someone asks how the work is going.
    tracked and moving together.
 6. **Report** the way the person wants it (ask once, then remember): the
    answer first ("on track", "slipping because..."), then only what needs
-   their attention. Send it through the house agent.
+   their attention. Send it with notify.send.

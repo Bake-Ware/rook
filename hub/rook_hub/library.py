@@ -51,9 +51,9 @@ Error = HubError
 
 
 class Plugin:
-    """What a plugin declares when it loads: its caps and its record types, and (house agent,
-    brief HA2) its settings, its skills, the skills it carries on an agent's turn while a
-    condition holds, and what runs once it is loaded."""
+    """What a plugin declares when it loads: its caps and its record types, and (brief HA2) its
+    settings, its skills, the skills it carries on an agent's turn while a condition holds, and
+    what runs once it is loaded."""
 
     def __init__(self, name, folder=None, data=None):
         self.name = name
@@ -223,9 +223,9 @@ class Call:
         return [r for r in found if r["type"] in owned]
 
     def has_users(self):
-        """Whether any person is a user of this hub yet (not the system owner). Brief HA3: the agents
-        plugin's first load on a data directory tells a new hub (none: it starts in setup) from one made
-        before setup existed (it has people: setup counts as done)."""
+        """Whether any person is a user of this hub yet (not the system owner). Brief HA3: a plugin's
+        first load on a data directory can tell a new hub (none) from one made before it (it has people);
+        Rookie's first-run setup does."""
         with self._hub._lock:
             return self._hub.auth.has_users()
 
@@ -256,7 +256,8 @@ class Call:
     def install_facts(self):
         """What the installer wrote about this hub in `<data>/install.json` (brief HA4: its folder, units,
         port, AI engine), as a dict; None for a hub no installer made, or a file that is not a JSON
-        object. Brief HA3: agent.setup gives it to the house agent as `install`, as 0.5's setup.json did."""
+        object. Brief HA3: a plugin can hand it to an agent (Rookie's agent.setup does, as 0.5's
+        setup.json did)."""
         try:
             facts = json.loads((self._hub.state_dir / "install.json").read_text(encoding="utf-8"))
         except (OSError, ValueError):
@@ -309,7 +310,7 @@ class Call:
         """Put an event on the bus (PL1, J2), as the caller."""
         self._hub.events.emit(name, payload or {}, user=self.user, token=self.token)
 
-    # ----------------------------------------------- house agent (brief HA2)
+    # ------------------------------ settings, skills and carried skills (brief HA2)
 
     @property
     def settings(self):

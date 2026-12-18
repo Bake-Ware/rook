@@ -1,26 +1,23 @@
 """A plugin's shell part (house agent brief HA1; 0.5's manifest `shell:`): stylesheets and classic
 scripts the site loads on every page once a person is signed in, in the manifest's order, driven
-through real HTTP on localhost. The built-in `agents` plugin ships the chat dock this way."""
+through real HTTP on localhost. Rookie's `agents` plugin ships its chat dock this way
+(the Rookie repo's tests/test_assistant_site.py); core ships none."""
 
 import asyncio
 import json
 import pathlib
 import shutil
 
-from rook_hub import Hub, plugins, site
+from rook_hub import Hub, site
 from test_asset_versions import version
 from test_site import ask, browser, login
 
 SHELF = pathlib.Path(__file__).parent / "plugins" / "shelf"
-AGENTS = pathlib.Path(plugins.__file__).parent / "defaults" / "agents"
-SPEECH = pathlib.Path(plugins.__file__).parent / "defaults" / "speech"
-VOICE_FILES = ["shell/voice.css", "shell/voice.js"]             # the speech plugin's mic, after the dock (V1)
-DOCK_FILES = ["shell/dock.css", "shell/rookie.js", "shell/rookie-map.js", "shell/chat-widgets.js", "shell/dock.js",
-              "shell/setup.js"]                                  # setup's views and look steps (HA3), after the dock
 
 
 def shelf_with_shell(tmp_path, name, files):
-    """The sample plugin shelf, copied as `name`, with a shell part naming `files` (each written)."""
+    """The sample plugin shelf, copied as `name`, with a shell part naming `files` (each written), and no
+    caps of its own, so it installs beside shelf itself."""
     folder = tmp_path / name
     shutil.copytree(SHELF, folder)
     for file, text in files.items():
@@ -29,6 +26,7 @@ def shelf_with_shell(tmp_path, name, files):
     manifest = json.loads((folder / "plugin.json").read_text())
     manifest["name"] = name
     manifest["site"] = {"shell": [{"file": f} for f in files]}
+    del manifest["hub"]
     (folder / "plugin.json").write_text(json.dumps(manifest))
     return folder
 
@@ -46,22 +44,17 @@ async def shell_files(tmp_path):
         async with browser() as client, browser() as stranger:
             assert (await login(client, base, "Alice", "correct horse"))[0] == 200
 
-            # Every hub has the agents plugin's six, in the order its manifest lists them, then the
-            # speech plugin's two (V1).
+            # Core's own plugins have no shell part.
             status, reply = await ask(client, "GET", base + "/api/session")
-            assert reply["shell"] == [
-                {"plugin": "agents", "kind": "style" if f.endswith(".css") else "script",
-                 "url": f"/plugin-files/agents/{f}?v={version(AGENTS / f)}"} for f in DOCK_FILES] + [   # at its version (HA5)
-                {"plugin": "speech", "kind": "style" if f.endswith(".css") else "script",
-                 "url": f"/plugin-files/speech/{f}?v={version(SPEECH / f)}"} for f in VOICE_FILES]
+            assert reply["shell"] == []
 
-            # A plugin installed later comes after it, its own files in its order.
+            # A plugin's shell files are listed in its manifest's order, each at its version (HA5).
             folder = shelf_with_shell(tmp_path, "lamp-dock", {
                 "shell/b.js": "window.b = 1;", "shell/a.css": "#x { color: red; }", "shell/c.js": "window.c = 2;"})
             status, reply = await ask(client, "POST", base + "/api/plugins", {"path": str(folder)})
             assert status == 200, reply
             status, reply = await ask(client, "GET", base + "/api/session")
-            assert [(p["plugin"], p["kind"], p["url"]) for p in reply["shell"][len(DOCK_FILES) + len(VOICE_FILES):]] == [
+            assert [(p["plugin"], p["kind"], p["url"]) for p in reply["shell"]] == [
                 ("lamp-dock", "script", f"/plugin-files/lamp-dock/shell/b.js?v={version(folder / 'shell/b.js')}"),
                 ("lamp-dock", "style", f"/plugin-files/lamp-dock/shell/a.css?v={version(folder / 'shell/a.css')}"),
                 ("lamp-dock", "script", f"/plugin-files/lamp-dock/shell/c.js?v={version(folder / 'shell/c.js')}")]
@@ -73,9 +66,6 @@ async def shell_files(tmp_path):
                     assert await response.read() == (folder / file).read_bytes()
                 async with stranger.get(f"{base}/plugin-files/lamp-dock/{file}") as response:
                     assert response.status == 401
-            for file in DOCK_FILES:
-                async with client.get(f"{base}/plugin-files/agents/{file}") as response:
-                    assert response.status == 200 and await response.read() == (AGENTS / file).read_bytes()
 
             # The shell loads them: shell.js reads `shell` from the session and has the two places.
             text = (pathlib.Path(site.__file__).parent / "site" / "shell.js").read_text()

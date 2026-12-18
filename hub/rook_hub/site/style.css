@@ -571,7 +571,7 @@ pre.json .k{color:var(--accent)}pre.json .s{color:var(--good-fg)}pre.json .n{col
 .phone-app-link{margin:0;color:var(--dim2);font-size:11px;overflow-wrap:anywhere}
 .phone-app-missing{margin:0}
 
-/* ---------- Phone width (brief AP10): 760 CSS px and under, the dock's breakpoint ----------
+/* ---------- Phone width (brief AP10): 760 CSS px and under (a plugin's dock breaks there too) ----------
    The sidebar is not a column: it slides over the page from the top bar's one control (#nav-open)
    and goes again once a page is chosen. Every page is one column with nothing wider than the screen;
    a table too wide for it scrolls inside its own box. Above 760 px none of this applies. */
@@ -580,7 +580,7 @@ pre.json .k{color:var(--accent)}pre.json .s{color:var(--good-fg)}pre.json .n{col
   :root{--side-w:0px}
   .layout{grid-template-columns:minmax(0,1fr);grid-template-rows:auto minmax(0,1fr)}
   .phone-bar{display:flex;align-items:center;gap:8px;min-width:0;height:52px;padding:0 14px 0 4px;background:var(--sidebar);border-bottom:1px solid var(--line)}
-  body.setup .phone-bar,body.setup .nav-scrim{display:none}  /* the setup wizard has no page list: its split is as it was */
+  body.setup .phone-bar,body.setup .nav-scrim{display:none}  /* a plugin's setup wizard (body.setup) has no page list */
   #nav-open{flex:none;width:44px;height:44px;display:grid;place-items:center;padding:0;background:none;border:1px solid transparent;color:var(--fg-soft);cursor:pointer}
   #nav-open:hover,#nav-open[aria-expanded=true]{color:var(--accent);border-color:var(--line2)}
   #nav-open svg{width:22px;height:22px;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round}
@@ -593,7 +593,7 @@ pre.json .k{color:var(--accent)}pre.json .s{color:var(--good-fg)}pre.json .n{col
   .nav a{padding:11px 10px;font-size:14px}
   .pin a{padding:9px 2px}.pin-x{opacity:1;padding:0 12px}
 
-  /* the page frame: less padding, room under the last row for the dock's control and Rookie */
+  /* the page frame: less padding, room under the last row for a plugin's dock control */
   main.main{overflow-wrap:break-word}
   .topbar{padding:14px 16px 12px;gap:10px}
   .topbar h1{font-size:22px}

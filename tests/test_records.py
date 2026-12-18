@@ -34,11 +34,8 @@ def test_records(tmp_path):
         with pytest.raises(HubError) as taken:
             records.declare_type(hub, "note", "other")
         assert taken.value.message["code"] == "type_taken" and taken.value.message["next"]
-        assert records.list_types(hub) == [{"type": "agent", "plugin": "agents"},           # the house agent (HA2)
-                                           {"type": "agent-run", "plugin": "agent-runs"},     # agent runs (F1 part B)
-                                           {"type": "agent-session", "plugin": "agents"},
+        assert records.list_types(hub) == [{"type": "agent-run", "plugin": "agent-runs"},     # agent runs (F1 part B)
                                            {"type": "appliance", "plugin": "appliance"},      # the appliances (T1)
-                                           {"type": "attention.attention", "plugin": "attention"},   # attention (cutover G2)
                                            {"type": "blob", "plugin": "core"},
                                            {"type": "concept.concept", "plugin": "tasks"},    # tasks, projects and
                                            {"type": "concept.concept.history", "plugin": "tasks"},   # concepts (P1)
@@ -137,11 +134,8 @@ def test_records(tmp_path):
         assert [r["guid"] for r in records.search(hub, text="coast")] == [trip["guid"]]
         records.link(hub, trip["guid"], again["guid"])
         assert [r["guid"] for r in records.unlinked_blobs(hub)] == [photo["guid"], manual["guid"]]
-        assert records.list_types(hub) == [{"type": "agent", "plugin": "agents"},           # the house agent (HA2)
-                                           {"type": "agent-run", "plugin": "agent-runs"},     # agent runs (F1 part B)
-                                           {"type": "agent-session", "plugin": "agents"},
+        assert records.list_types(hub) == [{"type": "agent-run", "plugin": "agent-runs"},     # agent runs (F1 part B)
                                            {"type": "appliance", "plugin": "appliance"},      # the appliances (T1)
-                                           {"type": "attention.attention", "plugin": "attention"},   # attention (cutover G2)
                                            {"type": "blob", "plugin": "core"},
                                            {"type": "concept.concept", "plugin": "tasks"},    # tasks, projects and
                                            {"type": "concept.concept.history", "plugin": "tasks"},   # concepts (P1)

@@ -14,7 +14,7 @@ Approving a worker goes through the `worker.approve` hub cap, revoking its key
 through `worker.revoke` (R5), and a redact through `journal.redact`, so each is
 a call in the journal (L1).
 
-Every file the pages load carries a version in its address (house agent brief HA5): a short hash
+Every file the pages load carries a version in its address (brief HA5): a short hash
 of its bytes, `/site/shell.js?v=3fa9c1d2e5b7`, which changes when the file does. A proxy in front
 of the hub (Cloudflare keeps scripts and stylesheets for hours whatever the hub says) then never
 hands out an old copy for a new one. The page shell names its own files at their versioned
@@ -41,7 +41,7 @@ from .journal import iso
 FILES = pathlib.Path(__file__).parent / "site"
 COOKIE = "rook_session"
 
-# ------------------------------------------------- versioned addresses (house agent HA5)
+# ------------------------------------------------- versioned addresses (brief HA5)
 
 SERVED = web.RequestKey("served", pathlib.Path)   # the plugin file a request is answered with
 
@@ -993,7 +993,7 @@ def plugin_components(hub):
 
 
 def plugin_shell(hub):
-    """Plugins' shell files (house agent brief HA1; 0.5's manifest `shell:`): each plugin's in its
+    """Plugins' shell files (brief HA1; 0.5's manifest `shell:`): each plugin's in its
     manifest's order, plugins in install order. The shell loads them on every page once a person
     is signed in: a stylesheet as a <link>, a script as a classic <script>, each after the last."""
     return [{"plugin": plugin, "kind": plugins.SHELL_KINDS[pathlib.PurePosixPath(entry["file"]).suffix],

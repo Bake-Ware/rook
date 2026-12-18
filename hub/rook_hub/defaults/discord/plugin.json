@@ -1,6 +1,6 @@
 {
   "name": "discord",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "hub": {
     "module": "hub.py"
   },
@@ -11,7 +11,7 @@
   "persistent_jobs": [
     {
       "title": "Discord bot",
-      "description": "The Discord bot's Gateway connection (discord.run): messages in and the house agent's answers, while the hub runs. Pause it to stop the bot.",
+      "description": "The Discord bot's Gateway connection (discord.run): messages in, and the answers of the agent in chat_agent if one is set, while the hub runs. Pause it to stop the bot.",
       "cap": "discord.run"
     }
   ]

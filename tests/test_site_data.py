@@ -203,11 +203,8 @@ async def scenario(tmp_path):
 
             # 6. Records (K1-K4): types with their plugin, browse by type, search, open, links both ways.
             status, reply = await ask(client, "GET", base + "/api/record-types")
-            assert reply["types"] == [{"type": "agent", "plugin": "agents", "count": 1},      # the house agent (HA2)
-                                      {"type": "agent-run", "plugin": "agent-runs", "count": 0},   # agent runs (F1)
-                                      {"type": "agent-session", "plugin": "agents", "count": 0},
+            assert reply["types"] == [{"type": "agent-run", "plugin": "agent-runs", "count": 0},   # agent runs (F1)
                                       {"type": "appliance", "plugin": "appliance", "count": 0},   # T1
-                                      {"type": "attention.attention", "plugin": "attention", "count": 0},   # attention (cutover G2)
                                       {"type": "blob", "plugin": "core", "count": 2},
                                       {"type": "concept.concept", "plugin": "tasks", "count": 0},   # P1
                                       {"type": "concept.concept.history", "plugin": "tasks", "count": 0},
@@ -262,7 +259,7 @@ async def scenario(tmp_path):
             status, reply = await ask(client, "GET", f"{base}/api/records/no-such-record")
             assert status == 400 and reply["code"] == "unknown_record" and reply["next"]
             # 6: the two notes, the two blobs and the config records of desk and nas (CF1)
-            assert records.search(hub, type="note") and len(records.search(hub)) == 7    # nothing changed (K2); 7 with the house agent (HA2)
+            assert records.search(hub, type="note") and len(records.search(hub)) == 6    # nothing changed (K2)
 
             # 7. Devices on the Workers page, in their band, with route, reachability and status (P4, P7, D1, D4, D6).
             status, view = await ask(client, "GET", base + "/api/workers")

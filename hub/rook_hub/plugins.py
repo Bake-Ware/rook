@@ -493,7 +493,7 @@ class Plugins:
                            f"Check the arguments against {cap}'s schema (caps tool); if they are right, "
                            f"plugin {name} needs fixing and installing again.") from None
 
-    # ------------------------------------------------ house agent (brief HA2)
+    # ------------------------------- settings, skills and carried skills (brief HA2)
 
     def declared_settings(self, plugin):
         """Plugin `plugin`'s settings as it declared them (Plugin.setting): name -> declaration."""
@@ -732,7 +732,7 @@ CAPS = {
 # "site": {"pages": [{"segment", "title", "file"}], "settings": [{"title", "file"}],
 #          "components": [{"name", "file"}], "shell": [{"file"}]}   (docs/plugins.md; Bake 13 Nov)
 # Each page, settings or component file is an ES module in the plugin's folder whose default
-# export is a Vue component. A shell file (house agent brief HA1, as 0.5's manifest `shell:`)
+# export is a Vue component. A shell file (brief HA1, as 0.5's manifest `shell:`)
 # is a stylesheet (.css) or a classic script (.js) the shell loads on every page, in order.
 # A page's name is its title in lowercase, words joined by hyphens: the plugin's page `notes`
 # is at /plugins/<plugin>/notes, so a pin names the plugin and the page (Bake 13 Nov).

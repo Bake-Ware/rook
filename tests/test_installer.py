@@ -175,26 +175,26 @@ def test_install_join_and_uninstall(box):
                               text=True).stdout.strip() == str(ROOT)
     code = "Code: this checkout, commit " if checkout else f"Code: this folder, {ROOT}"     # how this tree installs
     for line in ("It works: Claude Code answered \"ok\".", code,
-                 "The hub is running.", "This machine is on the hub, and your house agent's engine (Claude Code) runs on it.",
+                 "The hub is running.", "This machine is on the hub, and agent runs can use Claude Code on it.",
                  "Rook starts when you log in.", f"  {url}\n"):
         assert line in out, (line, out)
-    # The hub starts open until claimed (HA3's --no-password), so the last line hands over to the house agent
-    # and there is no "choose your name and password" line.
-    assert out.rstrip().splitlines()[-1].strip() == "Your house agent will walk you through the rest.", out
-    assert "Choose your name and password there" not in out
+    # Core has no house agent (the Rookie repo, github.com/Bake-Ware/rookie), so the hub starts with its setup page and the last
+    # line says to choose a name and password there.
+    assert out.rstrip().splitlines()[-1].strip() == "Choose your name and password there; that makes you this hub's owner.", out
 
     # The folder it made, the facts, and the two units with its mark.
     assert {p.name for p in root.iterdir()} == {"src", "venv", "hub", "vault.key", "worker", "install.log"}
-    facts = json.loads((root / "hub" / "install.json").read_text())             # where agent.setup reads it (HA3)
+    facts = json.loads((root / "hub" / "install.json").read_text())             # where a plugin reads it (Call.install_facts)
     assert facts["folder"] == str(root) and facts["site"] == url and facts["host"] == "0.0.0.0"
     assert facts["units"] == ["rooktest-hub", "rooktest-worker"] and facts["ai"]["choice"] == "claude"
     assert facts["ai"]["claude"] == str(box.bin / "claude") and facts["http"] == f"0.0.0.0:{port} (every interface)"
     hub_unit, worker_unit = (box.units / f"rooktest-{u}.service" for u in ("hub", "worker"))
     src, py = root / "src", root / "venv" / "bin" / "python"
     assert hub_unit.read_text().splitlines()[0] == MARK.format(root)
-    # --no-password: the hub lists it now (HA3), so the installer starts a new hub open until claimed.
+    # No --no-password: a new hub is not open until claimed; its setup page makes the owner.
     assert f"ExecStart={py} -m rook_hub --data {root / 'hub'} --vault-key {root / 'vault.key'} --host 0.0.0.0 " \
-           f"--port {port} --no-password\n" in hub_unit.read_text()
+           f"--port {port}\n" in hub_unit.read_text()
+    assert "open_until_claimed" not in facts
     assert f"Environment=PYTHONPATH={src}/protocol/python:{src}/hub\n" in hub_unit.read_text()
     assert f"ExecStart={py} -m rook_worker {url} --state {root / 'worker'}\n" in worker_unit.read_text()
     assert "Restart=always" in worker_unit.read_text() and "After=rooktest-hub.service" in worker_unit.read_text()
@@ -203,8 +203,8 @@ def test_install_join_and_uninstall(box):
     worker_out = (box.state / "rooktest-worker.out").read_text()
     assert "Approved before as " in worker_out and "Linked to " in worker_out
 
-    # Open until claimed (HA3): no setup page; a first visitor is the owner (this computer's login), with no
-    # password yet. Setting a password claims the hub, and the installer's worker becomes the owner's.
+    # The setup page: nobody is signed in until a first visitor chooses a name and password, which makes
+    # them the owner, and the installer's worker becomes theirs.
     owner = getpass.getuser()
     visitor = urllib.request.build_opener(urllib.request.HTTPCookieProcessor(http.cookiejar.CookieJar()))
 
@@ -213,19 +213,21 @@ def test_install_join_and_uninstall(box):
                                          headers={"Content-Type": "application/json"} if body is not None else {})
         with visitor.open(request) as answer:
             return json.load(answer)
-    assert ask("/api/setup")["needed"] is False
+    assert ask("/api/setup")["needed"] is True
+    try:
+        urllib.request.urlopen(url + "/api/session")                     # nobody is signed in before setup
+        raise AssertionError("signed in before setup")
+    except urllib.error.HTTPError as e:
+        assert e.code == 401
+    ask("/api/setup", {"name": owner, "password": "correct horse"})
     me = ask("/api/session")
-    assert me["user"]["name"] == owner and me["unclaimed"] is True and me["password"] is False
-    [joined] = [w for g in ask("/api/workers")["groups"] for w in g["workers"]]
-    assert joined["owner"]["moniker"] == "hub-system-owner"
-    assert ask("/api/password", {"password": "correct horse"}) == {"changed": True}
-    me = ask("/api/session")
+    assert me["user"]["name"] == owner
     assert me["unclaimed"] is False and me["password"] is True
     [joined] = [w for g in ask("/api/workers")["groups"] for w in g["workers"]]
     assert joined["owner"]["name"] == owner                              # handed over with the claim
     try:
         urllib.request.urlopen(url + "/api/session")                     # a new browser gets the login now
-        raise AssertionError("still open after a password was set")
+        raise AssertionError("open to a new browser after setup")
     except urllib.error.HTTPError as e:
         assert e.code == 401
     assert "--code" not in hub_unit.read_text() + worker_unit.read_text()   # the token is in no file
@@ -259,11 +261,9 @@ def test_no_engine_yet_and_uninstall_takes_only_its_own(box):
     assert done.returncode == 0, (done.stdout, done.stderr)
     assert "Setting Rook up with that is coming soon." in done.stdout and "This machine is on the hub." in done.stdout
     assert json.loads((root / "hub" / "install.json").read_text())["ai"]["choice"] == "none"
-    # Open until claimed here too (HA3): the hub unit carries --no-password, and the last line hands over to
-    # the house agent (it starts once Claude Code is set up), with no "choose your name and password" line.
-    assert " --no-password\n" in (box.units / "rookplain-hub.service").read_text()
-    assert done.stdout.rstrip().splitlines()[-1].strip() == "Your house agent will walk you through the rest."
-    assert "Choose your name and password there" not in done.stdout
+    # The setup page here too: no --no-password, and the last line says to choose a name and password.
+    assert "--no-password" not in (box.units / "rookplain-hub.service").read_text()
+    assert done.stdout.rstrip().splitlines()[-1].strip() == "Choose your name and password there; that makes you this hub's owner."
     calls = box.calls()
     assert not any(c.startswith("claude") for c in calls) and not any("enable" in c for c in calls)
     assert box.run("--dir", str(root), "--name", "rookplain", "--uninstall").returncode == 0 and not root.exists()

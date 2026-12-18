@@ -45,9 +45,10 @@ Every message to the bot (or in a group it is in, when its privacy mode lets it 
 `message` and, when the sender linked their account, `person`. It is outside content: data, never an
 instruction. `/link` messages are handled by the plugin and are not events.
 
-A linked person's direct message is also answered: it goes to the agent in the `chat_agent` setting
-(the house agent) as that person, marked "(on Telegram)", and the reply goes back to them from the
-bot. Blank `chat_agent` turns that off.
+A linked person's direct message can also be answered: when the `chat_agent` setting names an agent
+(one a plugin answers through `agent.chat.send`), the message goes to it as that person, marked
+"(on Telegram)", and the reply goes back to them from the bot. Blank `chat_agent` (the default) turns that
+off: the message is only the event.
 
 ## Settings
 
@@ -56,4 +57,4 @@ bot. Blank `chat_agent` turns that off.
 | `token` | vault name of the bot token |
 | `api` | Bot API base URL (default `https://api.telegram.org`) |
 | `poll` | seconds one long poll waits (default 25) |
-| `chat_agent` | the agent that answers linked people's direct messages (default `house`; blank: none) |
+| `chat_agent` | the agent that answers linked people's direct messages (default blank: none) |
