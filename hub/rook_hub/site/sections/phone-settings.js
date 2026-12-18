@@ -1,7 +1,7 @@
 /* A phone's settings (brief AP9): one implementation, taking a worker. In the app it is Settings >
    This phone (the default export, for this phone); from any browser it is on a phone's card on the
-   Workers page (PhoneSettings, for that phone), and the house agent opens it in the work pane
-   ([[open: phone]]). Three parts:
+   Workers page (PhoneSettings, for that phone), and an agent plugin's dock can open it in the work
+   pane (the Rook Assistant's [[open: phone]]). Three parts:
 
    - The worker: linked or not and why not, its moniker, the hub it is on, the app's version.
    - The unlock PIN: whether one is set, never what it is. Save puts the digits in the hub's vault as

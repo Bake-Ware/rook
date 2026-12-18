@@ -7,7 +7,7 @@
    (GET /api/session). */
 const { createApp, reactive, markRaw } = Vue;
 
-/* A site file's address with its version (house agent HA5), from the page's import map: for what
+/* A site file's address with its version (brief HA5), from the page's import map: for what
    is loaded other than by import (an image, a stylesheet). An address it does not know is as given. */
 const VERSIONS = (() => {
   try { return JSON.parse(document.querySelector('script[type="importmap"]').textContent).imports || {}; }
@@ -47,7 +47,7 @@ export async function call(worker, cap, args, why) {
   return called(await api('POST', '/api/call', { worker, cap, args: args || {}, why }));
 }
 
-/* call(), for a call that reads with a wait (the dock's agent.chat.read): asked through held(). */
+/* call(), for a call that reads with a wait (a plugin dock's chat read): asked through held(). */
 export async function callHeld(worker, cap, args, why) {
   return called(await held('POST', '/api/call', { worker, cap, args: args || {}, why }));
 }
@@ -59,7 +59,7 @@ function called(reply) {
 }
 
 /* A read the hub may hold open while nothing new comes (one with a wait), asked so that a page
-   being left lets go of it (house agent brief HA7). On plain HTTP/1.1 a browser keeps six
+   being left lets go of it (brief HA7). On plain HTTP/1.1 a browser keeps six
    connections to the hub, and a page left goes into the back-forward cache: had it kept its reads
    open there, six pages left within a read's wait would hold every connection, and the next page's
    own files would wait for the oldest read to end. So on pagehide every such read is let go of,
@@ -327,7 +327,7 @@ function mountArt() {
    sidebar holds it while someone is logged in (the login page has no sidebar). */
 const artToggle = Object.assign(document.createElement('button'), { className: 'art-toggle', type: 'button', hidden: true, textContent: 'Pause artwork' });
 
-/* ---------------- Plugins' shell parts (house agent brief HA1) ---------------- */
+/* ---------------- Plugins' shell parts (brief HA1) ---------------- */
 /* 0.5's manifest `shell:`, on core: files a plugin's site section lists under `shell`, loaded on
    every page once a person is signed in, in order: a stylesheet as a <link>, a script as a
    classic <script> (not a module, so the parts share one scope, as 0.5's did). They hook in

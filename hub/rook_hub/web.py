@@ -72,7 +72,7 @@ async def cache_header(request, response):
     answers are `no-store`: a revealed value or a new token is never kept anywhere, and so are the phone
     app's page and APK (PHONE_APP).
 
-    A site file asked for at its current version (`?v=`, house agent HA5) may be kept for good: those
+    A site file asked for at its current version (`?v=`, brief HA5) may be kept for good: those
     bytes never change at that address, and a changed file has a new one."""
     if _is_api(request.path) or request.path in PHONE_APP or request.get(PLUGIN_HTTP):
         response.headers["Cache-Control"] = "no-store"
