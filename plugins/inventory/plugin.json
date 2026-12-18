@@ -1,6 +1,9 @@
 {
   "name": "inventory",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "hub": {"module": "hub.py"},
+  "site": {
+    "pages": [{"segment": "Work", "title": "Inventory", "file": "site/inventory.js"}]
+  },
   "skill": "skills/inventory.md"
 }
