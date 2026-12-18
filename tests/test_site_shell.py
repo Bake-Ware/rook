@@ -16,7 +16,8 @@ SHELF = pathlib.Path(__file__).parent / "plugins" / "shelf"
 
 
 def shelf_with_shell(tmp_path, name, files):
-    """The sample plugin shelf, copied as `name`, with a shell part naming `files` (each written)."""
+    """The sample plugin shelf, copied as `name`, with a shell part naming `files` (each written), and no
+    caps of its own, so it installs beside shelf itself."""
     folder = tmp_path / name
     shutil.copytree(SHELF, folder)
     for file, text in files.items():
@@ -25,6 +26,7 @@ def shelf_with_shell(tmp_path, name, files):
     manifest = json.loads((folder / "plugin.json").read_text())
     manifest["name"] = name
     manifest["site"] = {"shell": [{"file": f} for f in files]}
+    del manifest["hub"]
     (folder / "plugin.json").write_text(json.dumps(manifest))
     return folder
 

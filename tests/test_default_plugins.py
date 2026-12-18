@@ -128,7 +128,8 @@ def test_a_new_hub_has_the_default_plugins_and_a_restart_keeps_them(tmp_path):
     assert not tvs["tv-roku"]["worker"] and tvs["tv-roku"]["drivers"] == ["tv-roku"]    # tv-roku: a driver alone (T1)
     assert not any(p["site"] for p in tvs.values())                                     # no page: 0.5 had none (T1)
     assert not firmware["worker"] and "firmware.want" in firmware["caps"] and not firmware["site"]   # but firmware: the hub's (E1)
-    assert not any(p["site"] and p["site"].get("shell") for p in listed)                 # no shell part: core has no dock (P5)
+    assert not any(json.loads((DEFAULTS / p["name"] / "plugin.json").read_text()).get("site", {}).get("shell")
+                   for p in listed)                                                 # no shell part: core has no dock (P5)
     first = {p["name"]: p["guid"] for p in listed}
     hub.close()
 
