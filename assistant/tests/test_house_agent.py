@@ -1,7 +1,7 @@
 """The house agent on the hub, thinking through an engine on a worker (brief HA2).
 
 Everything here goes through the MCP door (POST /mcp) with an agent token, to a real served hub
-and a real worker over the real carrier. The engine is a stand-in (tests/plugins/echo-engine), a
+and a real worker over the real carrier. The engine is a stand-in (assistant/tests/plugins/echo-engine), a
 worker cap with the engine's arguments that echoes, remembers by session id on the worker's disk
 and calls the door with the turn's token, so the suite needs no Claude login. A real Claude Code
 run is in the pull request.
@@ -14,53 +14,24 @@ import pathlib
 import sys
 import time
 
-import aiohttp
 
-from rook_hub import Hub
-from rook_worker import Worker
+import door_rig
 
 ECHO = str(pathlib.Path(__file__).parent / "plugins" / "echo-engine")
 WHY = "The house agent's tests (brief HA2)."
 
 
-class Rig:
-    """A served hub with the stand-in engine as the house agent's, an agent token, one worker."""
-
-    def __init__(self, tmp_path):
-        self.tmp_path = tmp_path
-        self.port = 0
-
-    async def start_hub(self):
-        self.hub = Hub(self.tmp_path / "hub", vault_key=bytes(32))
-        host, self.port = await self.hub.serve("127.0.0.1", self.port)
-        self.url = f"http://{host}:{self.port}"
-
-    async def stop_hub(self):
-        await self.hub.stop_serving()
-        self.hub.close()
-
-    def start_worker(self):
-        self.worker = Worker(self.tmp_path / "box", self.url, name="box", macs=[], knock_every=0.02)
-        self.task = asyncio.create_task(self.worker.run())
-
-    async def stop_worker(self):
-        self.worker.stop()
-        await asyncio.gather(self.task, return_exceptions=True)
+class Rig(door_rig.Rig):
+    """Core's served hub, agent token and worker (tests/door_rig.py), with the stand-in engine as the house
+    agent's."""
+    WHY = WHY
 
     async def __aenter__(self):
-        await self.start_hub()
-        self.user = self.hub.auth.create_user("Alice", "a password", first=True)
-        self.token = self.hub.auth.mint("agent", user=self.user["guid"])
-        self.http = aiohttp.ClientSession()
-        self.start_worker()
-        while not (await self.tool("workers"))[1]["knocking"]:
-            await asyncio.sleep(0.02)
-        key = (await self.tool("workers"))[1]["knocking"][0]["key"]
-        self.moniker = (await self.ok("hub", "worker.approve", key=key))["approved"]["moniker"]
+        await super().__aenter__()
         await self.ok("hub", "plugin.install", path=ECHO)
         await self.ok("hub", "setting.set", plugin="agents", key="backend", value="echo-engine.turn")
         # A new hub starts in setup, and its house turns carry the first-run skill until it is done (HA3).
-        # These tests are about turns, not setup (tests/test_wizard.py is): setup is done here.
+        # These tests are about turns, not setup (assistant/tests/test_wizard.py is): setup is done here.
         await self.ok("hub", "agent.setup", done=True)
         await self.linked()
         return self
@@ -69,20 +40,6 @@ class Rig:
         """The worker is online and announces the engine, so the house agent can think."""
         while not (await self.ok("hub", "agent.site"))["ready"]:
             await asyncio.sleep(0.02)
-
-    async def tool(self, name, token=None, **arguments):
-        body = {"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {"name": name, "arguments": arguments}}
-        headers = {"Authorization": f"Bearer {token or self.token}"}
-        async with self.http.post(self.url + "/mcp", json=body, headers=headers) as reply:
-            result = (await reply.json())["result"]
-        text = result["content"][0]["text"]
-        import json
-        return result["isError"], (text if result["isError"] else json.loads(text))
-
-    async def ok(self, worker, cap, /, **args):
-        failed, reply = await self.tool("call", worker=worker, cap=cap, args=args, why=WHY)
-        assert not failed, reply
-        return reply
 
     async def say(self, text, **args):
         return await self.ok("hub", "agent.chat.send", agent="house", text=text, **args)
@@ -98,11 +55,6 @@ class Rig:
                 if check(got):
                     return got
                 await asyncio.sleep(0.05)
-
-    async def __aexit__(self, *exc):
-        await self.stop_worker()
-        await self.http.close()
-        await self.stop_hub()
 
 
 def run(tmp_path, body):

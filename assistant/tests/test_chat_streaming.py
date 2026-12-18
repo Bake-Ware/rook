@@ -4,10 +4,10 @@ agents-claude-code turns Claude Code's stream-json lines into progress (its `Tur
 plugin opens on the engine's worker (agents-claude-code.progress); the agents plugin adds each line to the
 conversation the turn belongs to as a `status` event {state: working, progress: ...}, before the reply.
 
-The first part replays lines the real CLI wrote (tests/fixtures/claude-stream-json, PR 490's captures of
+The first part replays lines the real CLI wrote (assistant/tests/fixtures/claude-stream-json, PR 490's captures of
 Claude Code 2.1.336, with the two Rook calls' results rewritten to what Core's door answers). The second
 runs the real hub, worker, agents and agents-claude-code plugins with a stand-in `claude` that writes those
-lines (tests/test_house_agent.py's rig, through the MCP door). The last drives the dock in a real browser
+lines (assistant/tests/test_house_agent.py's rig, through the MCP door). The last drives the dock in a real browser
 at a phone's width."""
 
 import asyncio

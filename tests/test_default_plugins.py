@@ -97,28 +97,24 @@ class Rig:
 def test_a_new_hub_has_the_default_plugins_and_a_restart_keeps_them(tmp_path):
     hub = Hub(tmp_path / "hub")
     listed = hub.plugins.list()
-    assert [p["name"] for p in listed] == ["access-android", "agent-runs", "agents", "agents-claude-code", "app-android", "appliance", "attention", "battery", "browser", "calendar", "call", "clipboard-android", "clock", "contact", "discord", "file", "firmware", "hid-android", "hid-desktop", "huddle", "knowledge", "location", "media-android", "net", "notification-android", "notification-desktop", "notify", "phone", "remote-voice", "screen-android", "screen-desktop", "shell", "signin", "sms", "sound-android", "speech", "tasks", "telegram", "tv", "tv-roku", "ui-android", "whiteboard", "worker"]
-    agents = listed[2]
+    assert [p["name"] for p in listed] == ["access-android", "agent-runs", "agents-claude-code", "app-android", "appliance", "battery", "browser", "calendar", "call", "clipboard-android", "clock", "contact", "discord", "file", "firmware", "hid-android", "hid-desktop", "huddle", "knowledge", "location", "media-android", "net", "notification-android", "notification-desktop", "notify", "phone", "screen-android", "screen-desktop", "shell", "signin", "sms", "sound-android", "tasks", "telegram", "tv", "tv-roku", "ui-android", "whiteboard", "worker"]
     runs = listed[1]
-    speech = next(p for p in listed if p["name"] == "speech")
     tvs = {p["name"]: p for p in listed if p["name"] in ("appliance", "tv", "tv-roku")}
     firmware = next(p for p in listed if p["name"] == "firmware")
     tasks = next(p for p in listed if p["name"] == "tasks")
     knowledge = next(p for p in listed if p["name"] == "knowledge")
     workbench = [p for p in listed if p["name"] in ("huddle", "whiteboard")]
-    attention = next(p for p in listed if p["name"] == "attention")
     bridges = {p["name"]: p for p in listed if p["name"] in ("notify", "telegram", "discord")}
     signin = next(p for p in listed if p["name"] == "signin")
-    remote_voice = next(p for p in listed if p["name"] == "remote-voice")
     browser = next(p for p in listed if p["name"] == "browser")
     assert all(p["worker"] and p["caps"] == [] and not p["site"] for p in listed
-               if p not in (agents, runs, speech, firmware, tasks, knowledge, signin, remote_voice, browser, *tvs.values(), *workbench, *bridges.values(), attention))    # worker parts only
+               if p not in (runs, firmware, tasks, knowledge, signin, browser, *tvs.values(), *workbench, *bridges.values()))    # worker parts only
     assert not runs["worker"] and not runs["site"] and runs["caps"] == ["agent.follow", "agent.report", "agent.runs",
-                                                                         "agent.send", "agent.start", "agent.stop"]   # F1, F2
+                                                                         "agent.send", "agent.skill", "agent.start",
+                                                                         "agent.stop"]   # F1, F2; agent.skill from the house agent's plugin
+    assert not any(p["name"] in ("agents", "attention", "speech", "remote-voice") for p in listed)   # the Rook Assistant's (assistant/)
     assert browser["worker"] and browser["caps"] == ["browser.watch.keep"] and not browser["site"]   # a standing watch (cutover B3)
-    assert not attention["worker"] and not attention["site"] and "attention.list" in attention["caps"]   # the hub's (cutover G2)
     assert not signin["worker"] and signin["caps"] == [] and not signin["site"]        # signin: HTTP paths alone (O1)
-    assert not remote_voice["worker"] and remote_voice["caps"] == ["remote-voice.hear"] and not remote_voice["site"]   # the hub's (cutover G6)
     assert hub.plugins.paths["/token"][0] == "signin" and "/.well-known/oauth-protected-resource" in hub.plugins.paths
     assert not any(p["worker"] or p["site"] for p in bridges.values())                  # but the bridges: the hub's (P4)
     assert "notify.send" in bridges["notify"]["caps"] and bridges["telegram"]["record_types"] == ["telegram-link"]
@@ -132,15 +128,13 @@ def test_a_new_hub_has_the_default_plugins_and_a_restart_keeps_them(tmp_path):
     assert not tvs["tv-roku"]["worker"] and tvs["tv-roku"]["drivers"] == ["tv-roku"]    # tv-roku: a driver alone (T1)
     assert not any(p["site"] for p in tvs.values())                                     # no page: 0.5 had none (T1)
     assert not firmware["worker"] and "firmware.want" in firmware["caps"] and not firmware["site"]   # but firmware: the hub's (E1)
-    assert not speech["worker"] and "voice.stt" in speech["caps"] and speech["site"]  # but speech: the hub's and the site's (V1)
-    assert not agents["worker"] and "agent.chat.send" in agents["caps"]               # but agents: the hub's (HA2)
-    assert agents["site"]                                                             # and its site part, the dock (HA1)
+    assert not any(p["site"] and p["site"].get("shell") for p in listed)                 # no shell part: core has no dock (P5)
     first = {p["name"]: p["guid"] for p in listed}
     hub.close()
 
     again = Hub(tmp_path / "hub")                       # present: loaded as installed, nothing reinstalled
     assert {p["name"]: p["guid"] for p in again.plugins.list()} == first
-    assert len(list((tmp_path / "hub" / "plugins").iterdir())) == 43
+    assert len(list((tmp_path / "hub" / "plugins").iterdir())) == 39
     again.close()
 
 
@@ -152,17 +146,17 @@ def test_a_plugin_a_person_installed_in_a_defaults_place_is_kept(tmp_path):
     hub.plugins.install(replacement, {"user": hub.auth.create_user("Alice", "a password")["guid"], "token": None})
     hub.close()
     again = Hub(tmp_path / "hub")
-    assert {p["name"]: p["version"] for p in again.plugins.list()} == {"access-android": "0.1.0", "agent-runs": "0.1.0", "agents": "0.7.1", "agents-claude-code": "0.6.0",
-                                                                     "app-android": "0.2.1", "appliance": "0.1.2", "attention": "0.1.0", "battery": "0.3.0", "browser": "0.4.0",
+    assert {p["name"]: p["version"] for p in again.plugins.list()} == {"access-android": "0.1.0", "agent-runs": "0.2.0", "agents-claude-code": "0.6.0",
+                                                                     "app-android": "0.2.1", "appliance": "0.1.2", "battery": "0.3.0", "browser": "0.4.1",
                                                                      "calendar": "0.1.1", "call": "0.1.1",
                                                                      "clipboard-android": "0.1.0", "clock": "0.1.0",
-                                                                     "contact": "0.1.1", "discord": "0.1.0", "file": "0.2.1", "firmware": "0.1.0",
-                                                                     "hid-android": "0.1.0", "hid-desktop": "0.1.0", "huddle": "0.1.0",
+                                                                     "contact": "0.1.1", "discord": "0.2.0", "file": "0.2.1", "firmware": "0.1.0",
+                                                                     "hid-android": "0.1.0", "hid-desktop": "0.1.0", "huddle": "0.1.1",
                                                                      "knowledge": "0.1.0", "location": "0.1.0",
                                                                      "media-android": "0.1.0", "net": "0.1.0", "notification-android": "0.2.0",
                                                                      "notification-desktop": "0.1.0", "notify": "0.1.0",
-                                                                     "phone": "0.2.0", "remote-voice": "0.1.0", "screen-android": "0.1.0", "screen-desktop": "0.1.0", "shell": "9.0.0", "signin": "0.1.0", "sms": "0.1.2",
-                                                                     "sound-android": "0.1.0", "speech": "0.2.0", "tasks": "0.1.0", "telegram": "0.1.0", "tv": "0.1.1", "tv-roku": "0.1.0",
+                                                                     "phone": "0.2.0", "screen-android": "0.1.0", "screen-desktop": "0.1.0", "shell": "9.0.0", "signin": "0.1.0", "sms": "0.1.2",
+                                                                     "sound-android": "0.1.0", "tasks": "0.1.1", "telegram": "0.2.0", "tv": "0.1.1", "tv-roku": "0.1.0",
                                                                      "ui-android": "0.1.0", "whiteboard": "0.1.0", "worker": "0.1.0"}
     again.close()
 
@@ -172,7 +166,7 @@ def test_a_data_directory_made_before_the_default_plugins_gets_them_on_its_next_
     (tmp_path / "hub").mkdir()
     sqlite3.connect(tmp_path / "hub" / "hub.db").close()
     hub = Hub(tmp_path / "hub")
-    assert [p["name"] for p in hub.plugins.list()] == ["access-android", "agent-runs", "agents", "agents-claude-code", "app-android", "appliance", "attention", "battery", "browser", "calendar", "call", "clipboard-android", "clock", "contact", "discord", "file", "firmware", "hid-android", "hid-desktop", "huddle", "knowledge", "location", "media-android", "net", "notification-android", "notification-desktop", "notify", "phone", "remote-voice", "screen-android", "screen-desktop", "shell", "signin", "sms", "sound-android", "speech", "tasks", "telegram", "tv", "tv-roku", "ui-android", "whiteboard", "worker"]
+    assert [p["name"] for p in hub.plugins.list()] == ["access-android", "agent-runs", "agents-claude-code", "app-android", "appliance", "battery", "browser", "calendar", "call", "clipboard-android", "clock", "contact", "discord", "file", "firmware", "hid-android", "hid-desktop", "huddle", "knowledge", "location", "media-android", "net", "notification-android", "notification-desktop", "notify", "phone", "screen-android", "screen-desktop", "shell", "signin", "sms", "sound-android", "tasks", "telegram", "tv", "tv-roku", "ui-android", "whiteboard", "worker"]
     hub.close()
 
 
@@ -514,16 +508,15 @@ async def older_core(tmp_path, monkeypatch):
         await hub.stop_serving()
         hub.close()
         after = kept(data)
-        made = [r for r in after["records"] if r[3] == "agent"]          # the house agent, made at that start (HA2)
-        assert len(made) == 1 and dict(after, records=[r for r in after["records"] if r[3] != "agent"]) == before
+        assert after == before                                           # core makes no record of its own at that start
         rows = plugin_rows(data)
-        assert len(list((data / "plugins").iterdir())) == 43   # one copy per plugin: shell 0.1.0's is gone
+        assert len(list((data / "plugins").iterdir())) == 39   # one copy per plugin: shell 0.1.0's is gone
 
         # A second start with nothing new changes nothing.
         hub = Hub(data, vault_key_file=key)
         hub.close()
         assert plugin_rows(data) == rows and kept(data) == after
-        assert len(list((data / "plugins").iterdir())) == 43
+        assert len(list((data / "plugins").iterdir())) == 39
     finally:
         worker.stop()
         await asyncio.wait_for(asyncio.gather(task, return_exceptions=True), 30)
@@ -544,20 +537,8 @@ async def older_core(tmp_path, monkeypatch):
 # versions before house-agent's tip were read from its history, each with the files it last had.
 RECORDED = {
     "access-android": {"0.1.0": "7017dbe7a519eb32e50a1a184462cfd528bef63c1a0f557e866e33d6f8a06ebd"},   # what Rook may do on the phone (AP9)
-    "agent-runs": {"0.1.0": "b4b7ec860ab88e3bf16bb24451bdc0831fdbedbf59d06e95acb01b2f4a406f6e"},   # agent runs (F1 part B)
-    "agents": {"0.1.0": "a848c4503bd9e67f25b9bfb9c58de5851dc5ad36e1a3bd49af3b7de3041d72a4",
-               "0.2.0": "909084182684abe95242f81f66aa119ea74810d347693557fe2e96a23234e76a",
-               "0.3.0": "a21cae8e3453a4b38a9242f235c14df7ea3a1750ac779aee0bf7fd6de374fa68",
-               "0.4.0": "ba113ee293f5b629cf888c673a9a96cb217841b75a9d7b1bee0106ae68527618",    # memory (MEM5)
-               "0.5.0": "b162812e1d3a8d05545d7ce41bc0629cea66ae28d30ae5719a6a0c8b7871b996",    # the dock's read let go of on pagehide (HA7)
-               "0.6.0": "054d95158063f1b1cb7748a9c5e15c063b82c79dc123e8863e53e609b55fe130",    # the chat is a phone's whole screen; [[open: app]] (AP1)
-               "0.6.1": "3c6304ec5676565f422aef981aac0cfca6825c4c3612d5b892ae63228c8c9cbe",   # the chat open or closed is decided once it has loaded (AP6)
-               "0.6.2": "6a4a3b128aad07bf008ea8ef894e609cf1bd12f776bd171d25775b673ba0b66a",   # [[open: phone]], a phone's settings (AP9)
-               "0.6.3": "fd7bf7036abda5d8a16f8e93a1734d06e272348f6bc857d09a6298bcc4d75919",    # dockHooks.reply, for the mic's spoken replies (V1)
-               "0.6.4": "f2879b66a10982867f5e851916e8d2e5ea181e0db73f0f904ad0ad96999ddd9d",   # import05.py: 0.5's agents at cutover; history sessions left alone (I1)
-               "0.6.5": "5b7bbb4461397ebe3fc0965a3011c0c66aaf0c783deed84a9cc6051f3854ce57",   # agent.skill reads a knowledge page of kind skill (cutover P2)
-               "0.7.0": "0cb90b75c86d454e9315a6862fa0acd401c718f8fb3288ff3c671b0a1b276a05",   # the turn as it happens: progress, working, agent.chat.tail; deltas go once the reply lands (S3)
-               "0.7.1": "c9a0d3cc7e3ab64cad9bbfb7efc37f9b28eafb54a957d4a6862d68d0d0ee6380"},   # import05.py finds a live person whatever the case of the name (fix/import-person-case)
+    "agent-runs": {"0.1.0": "b4b7ec860ab88e3bf16bb24451bdc0831fdbedbf59d06e95acb01b2f4a406f6e",   # agent runs (F1 part B)
+                   "0.2.0": "2ce5bf52ba5a317edb02959fb0a432faafd1b37e06ec1f0b349a214d5fbd04da"},   # agent.skill, from the house agent's plugin when it left core (assistant/)
     "agents-claude-code": {"0.1.0": "79653aecb79c275eb65a7f1d5d88081c22f33e3f31767d3ef963aa47c26b8eeb",
                            "0.2.0": "8ba8ef43fb7160bc68a51939eb74dd0d074349f965c6e1f52ce15caa88e784e9",   # fork, schema, precompact
                            "0.2.1": "7d348fd4df50731a87406c363072e095badb72d58b24266f9f7fa3a7e2ef0b3a",   # the hook names itself (User-Agent)
@@ -573,14 +554,14 @@ RECORDED = {
     "appliance": {"0.1.0": "5efebf1cd08211d5009998a46d2437a607e5ec96c31303dcabfa344500811fe1",   # the appliance registry: add, list, remove, discover (T1)
                   "0.1.1": "d021515c656a54da765b85b4c7756df44e274f1095f1f4f8fd104e2daa4f2fbd",  # import05.py: the live hub's TVs at cutover (G4)
                   "0.1.2": "d31b7d55b85928dd43e37e7b7dfa097cf470dd862f223b34ddd55aca34a77873"},  # import05.py finds a TV's owner whatever the case of the name (fix/import-person-case)
-    "attention": {"0.1.0": "0b7ce70da25384634f396e454787a13631dcebb86cdec05208b000dd8c7ca101"},   # what wants the person's attention, from the live band (cutover G2)
     "battery": {"0.1.0": "eb0cab1ebe8c526ac06b274905516c07cff649a18cf65c61f7708e31641cdd5a",
                 "0.2.0": "51134f64c5cc2d0ec08126c0ca81b967deb2010763506f930c791f8c5e0f8a53",   # the phone's battery (AP2)
                 "0.3.0": "19fb662978c74d9119a3394b9ba6e505f9ead0ab0fee0edfc06f71abb001f5c6"},  # Windows' battery (W1)
     "browser": {"0.1.0": "7d9f8557481c8cb151484d82d676351a0d94b9b6d25a7f111f3c740a84049196",   # a real Chrome on a worker, over CDP (cutover B1)
                 "0.2.0": "d404795b7d83bb056e32fbc04119639cafb2c35db077952e835558fa7a087cad",   # passwords from the vault; Chrome saves none (cutover B2)
                 "0.3.0": "a6b850997a5305f4561a893acdc4ee33fc9ddc69893e4017168316a18b65fcd2",   # page events: browser.watch, and browser.watch.keep for a standing watch (cutover B3)
-                "0.4.0": "75141f60ca3657f922e2a06eabd4f515160acdfa6e18d04e5f84d491253aa75b"},   # a standing watch opens its browser, on its page (cutover B5)
+                "0.4.0": "75141f60ca3657f922e2a06eabd4f515160acdfa6e18d04e5f84d491253aa75b",   # a standing watch opens its browser, on its page (cutover B5)
+                "0.4.1": "00cfd77e84fa86ae78702a95c2cb558b6b1ca8788ce258158cc8aa31bd3ad76e"},   # its skill and hub part no longer name the house agent (assistant/)
     "calendar": {"0.1.0": "8ed79a12329783b54e293365758b4e20bd4f652b6a5fd964d0d69b4ea27aebe5",   # AP3
                  "0.1.1": "92bf977ba8a86ca9f21d83be5d97d20e92b2b346536d1829d6efc7d3cf6154c7"},   # says so before the first unlock (AP8)
     "call": {"0.1.0": "1d9208c5d348f7d89cbcf9531912a800ee1dd5405a1094faf18cdae87e6b3e5c",   # AP3
@@ -592,11 +573,13 @@ RECORDED = {
     "file": {"0.1.0": "fabb70ed8cd611a826a9eae004f255cf3c282f7e20fb6853990780182655d216",
              "0.2.0": "be10d9d7242587b70941b096d90b21b8ea498ca0befa0c1f873dd5ec8b770bca",
              "0.2.1": "66be639ea10e4c21cdf6bd5d47f0e478ac8f9600e1046e429c63f0c6d9590b5b"},   # /sdcard before the phone's first unlock (AP8)
-    "discord": {"0.1.0": "5b67dfad59d07c53e596a19e2c98fe86aa373a13b62527771adf944d5ed8c290"},   # the band's Discord bot, a notify channel (cutover P4)
+    "discord": {"0.1.0": "5b67dfad59d07c53e596a19e2c98fe86aa373a13b62527771adf944d5ed8c290",   # the band's Discord bot, a notify channel (cutover P4)
+                "0.2.0": "ecf317cf9b6687f2e8a2b359a0e72eeb401aeaddf7d06c31f20916a905e0a8fa"},   # chat_agent blank by default: no house agent in core (assistant/)
     "firmware": {"0.1.0": "91faad3eac30395d2275757396129f1d6cddde36a5b1b9e28cf23584a103ae3a"},   # the firmware feed (parity E1)
     "hid-android": {"0.1.0": "21dd8213339d8d7493122101e5cac124ede790b66950a347e5d889aa53de3630"},   # taps, swipes, typing, keys (AP5)
     "hid-desktop": {"0.1.0": "dae8047289f21b82f342485b9001ecfc8eaa558fca198b11fe9b13824e6c4188"},   # keyboard and mouse on a desktop (P5)
-    "huddle": {"0.1.0": "9f8a1cceffcd401ba7a2abdf2b8134bdeccb95fdbc6647a05a939ee8d8c7432d"},   # live's huddles on Core streams, and their import (cutover P3)
+    "huddle": {"0.1.0": "9f8a1cceffcd401ba7a2abdf2b8134bdeccb95fdbc6647a05a939ee8d8c7432d",   # live's huddles on Core streams, and their import (cutover P3)
+               "0.1.1": "7ed9f4960e1b56637242d937e223f800752cfe72941694c904df63ec4d3137bf"},   # a role mention with no agent.chat.send says so in not_told (assistant/)
     "knowledge": {"0.1.0": "2eb8fccd0180d05d909e8246e5549ab7ece7303a16de038e3d868a7a0e4897be"},   # the wiki, from the live band (cutover P2)
     "location": {"0.1.0": "fc10ba4718f1d631a8a2168299c3e228549c8d87b3ff89b4d676356c2bd7f8d6"},   # AP3
     "media-android": {"0.1.0": "da73d33004317ee8de21ee0aa3a99cdbd287ea5655376560e299b0c1c33a71b8"},   # the phone's media (AP4)
@@ -608,7 +591,6 @@ RECORDED = {
     "phone": {"0.1.0": "08a6199454b9e2daa784b6233e183bff6bfebda3ece190491b5198c54a009806",   # find, vibrate, torch (AP2)
               "0.1.1": "624242a8be87a87b6d471331659841c06ed072b38f30c2ce4435bb371976dbb7",  # vibrate without ms: 300 ms (PR 465)
               "0.2.0": "8cf00ba1582b4c29630240ac022f9171d6349b086290087e6a3df74646ee059b"},   # phone.unlock (AP5)
-    "remote-voice": {"0.1.0": "5439719c45d25d468d85532b86409167d3f5801727870f6f4f0f4d3a51dca35b"},   # a remote's voice heard and answered on its screen: live's remote-voice.hear (cutover G6)
     "screen-android": {"0.1.0": "ca0ed3254b118c77d3eb3b4ab28450ca4c285f629455d21f36c63264ea45b555"},   # capture, on, keep-on (AP5)
     "screen-desktop": {"0.1.0": "b9e4d997aea94bad5a8bb4b6c38afd21c3025f216782172ffff8101ef7d26cb9"},   # a desktop screenshot (P5)
     "shell": {"0.1.0": "df540c027d5e5da20fa01465b0426033570f62fe8b59a6cc2edcc10f574817b7",
@@ -623,10 +605,10 @@ RECORDED = {
             "0.1.1": "1fc3002fcc08228936cf2862a9fcdcdc0de43118ad3daabb5e014c5d8684c027",   # names sms.received (AP7)
             "0.1.2": "f0c5c56e3497bd15f9f8aac68c9eb7eecf5c377c838453a05c832df4f772c92f"},   # says so before the first unlock (AP8)
     "sound-android": {"0.1.0": "bd87cf134638d18ae8e91520805709e32ad19fbdd4aa43cd15439d6c962d88e3"},   # AP2
-    "speech": {"0.1.0": "d6d51352d71f1a7cd7205f7e78796b796fc028d26cfff11417343a1303b2aa0b",   # voice: stt, tts, voices, the dock's mic (V1)
-               "0.2.0": "6ed698387ebe1ee9dc417813b3b7b6bee814ea24c5c54eba817fc9b88492a5ff"},   # the mic is a toggle: tap to start, tap to send (V2)
-    "tasks": {"0.1.0": "f06470a87c507333a42b52987e82fbd3cb63ec01cdc3c3c891cc2a8046116230"},   # tasks, projects and concepts: live's task, project and concept plugins (cutover P1)
-    "telegram": {"0.1.0": "c244008791cf6e5a949081f25e734fc759d6f89bbd6945b1efa08811d03bb168"},   # the band's Telegram bot, a notify channel (cutover P4)
+    "tasks": {"0.1.0": "f06470a87c507333a42b52987e82fbd3cb63ec01cdc3c3c891cc2a8046116230",   # tasks, projects and concepts: live's task, project and concept plugins (cutover P1)
+              "0.1.1": "4dcf0eb9cb13cb4f0fe10d6d641af64ff5c592a7fa61d6236a4deebc5cf8e6ef"},   # ticket-sweep reports with notify.send, not the house agent (assistant/)
+    "telegram": {"0.1.0": "c244008791cf6e5a949081f25e734fc759d6f89bbd6945b1efa08811d03bb168",   # the band's Telegram bot, a notify channel (cutover P4)
+                 "0.2.0": "865b5a9a6129961f47e4c602cacc5178b26a3212320e76a001b17413bd9646d7"},   # chat_agent blank by default: no house agent in core (assistant/)
     "tv": {"0.1.0": "4a9ccc249e1f2bcd95bbf158a0c221b0e6d0fccaef438f6cd00cde71b02b6ef8",   # LG webOS TVs as appliances: 0.5's tv driver and its worker part tv.drive (T1)
            "0.1.1": "db5fc30a9c6acbbe676ec38e3d3fbd70555a3f8fda0ca0f022877a33696b33e4"},  # import05.py: the live TVs' learned MACs at cutover (G4)
     "tv-roku": {"0.1.0": "8e1e7a802f81dd1318602da0ee76e84fd92832c4710e51b87f12cc1f0a20b711"},   # Roku players and TVs as appliances, over ECP by net.http (T1)
@@ -710,7 +692,11 @@ def test_the_record_keeps_what_was_merged(tmp_path):
     archive = subprocess.run([*git, "archive", MERGED, "hub/rook_hub/defaults"], capture_output=True, check=True).stdout
     with tarfile.open(fileobj=io.BytesIO(archive)) as tar:
         tar.extractall(tmp_path, filter="data")
-    problems = not_kept(built_ins(tmp_path / "hub" / "rook_hub" / "defaults"), RECORDED, MERGED)
+    # A built-in that has left core since (the Rook Assistant's plugins, now under assistant/plugins) is
+    # recorded where it went (assistant/tests/test_assistant_plugins.py), not here.
+    merged = {name: v for name, v in built_ins(tmp_path / "hub" / "rook_hub" / "defaults").items()
+              if (DEFAULTS / name / "plugin.json").is_file()}
+    problems = not_kept(merged, RECORDED, MERGED)
     assert not problems, "\n\n".join(problems)
 
 
@@ -752,12 +738,13 @@ def test_the_version_guard_catches_what_it_should(tmp_path):
     # The fault this was made stricter for: house-agent merged agents 0.1.0 (HA2), then a merge
     # changed its files and wrote the new hash over 0.1.0's line, and a hub with the first 0.1.0
     # kept it. The record no longer keeps what was merged, so the check of the merged branch fails.
+    # (agents has left core; agent-runs stands in for it here.)
     merged = built_ins(DEFAULTS)
-    version = merged["agents"][0]                             # agents' version now stands in for that 0.1.0
+    version = merged["agent-runs"][0]                         # agent-runs' version now stands in for that 0.1.0
     changed = {name: dict(versions) for name, versions in RECORDED.items()}
-    changed["agents"][version] = "0" * 64                     # the line written over
+    changed["agent-runs"][version] = "0" * 64                 # the line written over
     [problem] = not_kept(merged, changed, MERGED)
-    assert problem.startswith(f"{MERGED} has the built-in plugin agents {version} with files hashing {merged['agents'][1]}")
+    assert problem.startswith(f"{MERGED} has the built-in plugin agent-runs {version} with files hashing {merged['agent-runs'][1]}")
     assert "never change" in problem
     assert not_kept(merged, RECORDED, MERGED) == []
 
@@ -783,12 +770,12 @@ async def before_brief_54(tmp_path, monkeypatch):
     host, port = await hub.serve("127.0.0.1", 0)
     alice = hub.auth.create_user("Alice", "a password")["guid"]
     assert {p["name"]: p["version"] for p in hub.plugins.list()} == {
-        "access-android": "0.1.0", "agent-runs": "0.1.0", "agents": "0.7.1", "agents-claude-code": "0.6.0", "app-android": "0.2.1", "appliance": "0.1.2",
-        "attention": "0.1.0", "battery": "0.3.0", "browser": "0.4.0", "calendar": "0.1.1", "call": "0.1.1", "clipboard-android": "0.1.0", "clock": "0.1.0", "contact": "0.1.1", "discord": "0.1.0",
-        "file": "0.1.0", "firmware": "0.1.0", "hid-android": "0.1.0", "hid-desktop": "0.1.0", "huddle": "0.1.0", "knowledge": "0.1.0", "location": "0.1.0", "media-android": "0.1.0",
+        "access-android": "0.1.0", "agent-runs": "0.2.0", "agents-claude-code": "0.6.0", "app-android": "0.2.1", "appliance": "0.1.2",
+        "battery": "0.3.0", "browser": "0.4.1", "calendar": "0.1.1", "call": "0.1.1", "clipboard-android": "0.1.0", "clock": "0.1.0", "contact": "0.1.1", "discord": "0.2.0",
+        "file": "0.1.0", "firmware": "0.1.0", "hid-android": "0.1.0", "hid-desktop": "0.1.0", "huddle": "0.1.1", "knowledge": "0.1.0", "location": "0.1.0", "media-android": "0.1.0",
         "net": "0.1.0",
-        "notification-android": "0.2.0", "notification-desktop": "0.1.0", "notify": "0.1.0", "phone": "0.2.0", "remote-voice": "0.1.0", "screen-android": "0.1.0", "screen-desktop": "0.1.0", "shell": "0.2.0", "signin": "0.1.0", "sms": "0.1.2",
-        "sound-android": "0.1.0", "speech": "0.2.0", "tasks": "0.1.0", "telegram": "0.1.0", "tv": "0.1.1", "tv-roku": "0.1.0", "ui-android": "0.1.0",
+        "notification-android": "0.2.0", "notification-desktop": "0.1.0", "notify": "0.1.0", "phone": "0.2.0", "screen-android": "0.1.0", "screen-desktop": "0.1.0", "shell": "0.2.0", "signin": "0.1.0", "sms": "0.1.2",
+        "sound-android": "0.1.0", "tasks": "0.1.1", "telegram": "0.2.0", "tv": "0.1.1", "tv-roku": "0.1.0", "ui-android": "0.1.0",
         "whiteboard": "0.1.0", "worker": "0.1.0"}
     worker = Worker(tmp_path / "box", f"http://{host}:{port}", name="box", macs=[], knock_every=0.02)
     task = asyncio.create_task(worker.run())

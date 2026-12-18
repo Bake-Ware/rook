@@ -25,7 +25,7 @@ import yarl
 from rook_hub import Hub, records
 from rook_hub.library import Call
 from test_site import browser, login
-from test_site_dock import CHROME, Chrome
+from chrome import CHROME, Chrome
 
 WHY = "a test of the knowledge plugin"
 

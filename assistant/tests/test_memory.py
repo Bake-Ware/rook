@@ -1,5 +1,5 @@
 """The house agent's memory (brief MEM5), through the MCP door and the site's path, on a real served hub
-with a real worker. The engine is a stand-in (tests/plugins/memory-engine): it logs what each turn was
+with a real worker. The engine is a stand-in (assistant/tests/plugins/memory-engine): it logs what each turn was
 handed, makes the door calls a message asks for (<<cap {json}>>), and answers each dream with the
 answer a test queued, so these tests check what the hub does with a dream's answer, not a model's
 judgement. A real Claude Code run is in the pull request.
@@ -20,7 +20,7 @@ from rook_hub import Hub, backup
 from test_house_agent import Rig as HouseRig
 
 ENGINE = str(pathlib.Path(__file__).parent / "plugins" / "memory-engine")
-MEMORY = pathlib.Path(__file__).parents[1] / "hub" / "rook_hub" / "defaults" / "agents" / "hub_memory.py"
+MEMORY = pathlib.Path(__file__).parents[1] / "plugins" / "agents" / "hub_memory.py"
 WHY = "The memory tests (brief MEM5)."
 
 

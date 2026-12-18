@@ -26,7 +26,7 @@ import pytest
 
 from rook_hub import Hub
 
-REPO = pathlib.Path(__file__).resolve().parents[1]
+REPO = pathlib.Path(__file__).resolve().parents[2]
 IMPORT = REPO / "deploy" / "cutover" / "import05.py"
 T0 = 1_790_000_000.0
 # The live job's words, as origin/live rook/plugins/attention/plugin.yaml 0.5.1 has them.

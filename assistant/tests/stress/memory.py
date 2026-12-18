@@ -1,7 +1,7 @@
 """Memory's read path at size (brief MEM5): recall on the hub, with Python's sqlite3 and nothing else.
 
     systemd-run --user --scope -p CPUQuota=12.5% -p MemoryMax=600M -p MemorySwapMax=0 \
-        .venv/bin/python tests/stress/memory.py 500 5000 50000
+        .venv/bin/python assistant/tests/stress/memory.py 500 5000 50000
 
 (the AMD micro's limits: 1/8 of a core, 600 MB). For each size N it makes a memory.db in a new folder
 under /tmp of filler as round four's bench made it (proto/memory/rook_memory/compare.py, bench_graph):
@@ -24,9 +24,10 @@ import sys
 import tempfile
 import time
 
-ROOT = pathlib.Path(__file__).resolve().parents[2]
+ROOT = pathlib.Path(__file__).resolve().parents[3]
+AGENTS = ROOT / "assistant" / "plugins" / "agents"
 sys.path[:0] = [str(ROOT / "hub"), str(ROOT / "protocol" / "python")]
-spec = importlib.util.spec_from_file_location("hub_memory", ROOT / "hub/rook_hub/defaults/agents/hub_memory.py")
+spec = importlib.util.spec_from_file_location("hub_memory", AGENTS / "hub_memory.py")
 m = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(m)
 
@@ -127,6 +128,7 @@ def hub(n):
 
         async def go():
             h = Hub(folder / "hub", vault_key=bytes(32))
+            h.plugins.install(AGENTS, None)                   # the Rook Assistant's agents plugin (assistant/README.md)
             user = h.auth.create_user("Alice", "a password", first=True)
             times = []
             for _ in range(5):

@@ -16,7 +16,7 @@ import pytest
 from aiohttp import web
 
 from rook_hub import Hub, records
-from test_house_agent import WHY, Rig
+from door_rig import WHY, Rig
 
 TOKEN = "123456:made-up-telegram-token"
 DTOKEN = "made.up.discord-token"
@@ -270,7 +270,10 @@ def test_telegram_links_an_account_by_code_and_sends_to_the_person(tmp_path):
     run(tmp_path, body)
 
 
-def test_telegram_messages_are_events_and_a_linked_persons_reach_the_house_agent(tmp_path):
+def test_telegram_messages_are_events_and_reach_an_agent_only_when_one_is_set(tmp_path):
+    """chat_agent is blank by default: a linked person's message is an event and nothing answers it. Set to an
+    agent with no plugin serving agent.chat.send (core has none), the bot says it couldn't answer, and why.
+    The house agent answering it: assistant/tests/test_bridges_house.py."""
     async def body(rig, tg, dc):
         await telegram_on(rig, tg)
         tg.write("hello from a stranger", user=77, name="stranger")
@@ -284,18 +287,16 @@ def test_telegram_messages_are_events_and_a_linked_persons_reach_the_house_agent
         tg.write(f"/link {code}")
         await until(lambda: tg.sent)
         tg.write("What is on today?")
-        await until(lambda: len(tg.sent) == 2, 20)
+        await until(lambda: len(events(rig, "telegram.message")) == 2)
         mine = events(rig, "telegram.message")[-1]
         assert mine["person"] == "person:Alice" and mine["text"] == "What is on today?"
-        reply = tg.sent[-1]
-        assert reply["chat_id"] == "42" and reply["text"]
-        said = await rig.events()                   # Alice's conversation with the house agent holds it
-        assert any(e["type"] == "input" and e["data"]["text"] == "(on Telegram) What is on today?" for e in said["events"])
-        await rig.ok("hub", "setting.set", plugin="telegram", key="chat_agent", value="")
-        tg.write("no agent now")
-        await until(lambda: len(events(rig, "telegram.message")) == 3)
         await asyncio.sleep(0.3)
-        assert len(tg.sent) == 2
+        assert len(tg.sent) == 1                    # chat_agent blank (the default): no answer
+        await rig.ok("hub", "setting.set", plugin="telegram", key="chat_agent", value="house")
+        tg.write("anyone there?")
+        await until(lambda: len(tg.sent) == 2, 20)
+        assert tg.sent[-1]["chat_id"] == "42"
+        assert tg.sent[-1]["text"] == "house couldn't answer: The hub does not serve agent.chat.send."
     run(tmp_path, body)
 
 
@@ -326,10 +327,11 @@ def test_discord_gateway_links_sends_posts_and_answers(tmp_path):
         assert events(rig, "discord.message")[0] == {"text": "in a server", "chat": "321", "private": False,
                                                      "from": "alice_dc", "from_id": "43", "message": "1004",
                                                      "guild": "1"}
-        await dc.write("Are you there?")                       # Alice, in her DM: to the house agent
-        await until(lambda: len(dc.sent) == 5, 20)
-        assert dc.sent[-1]["chat"] == "555" and dc.sent[-1]["content"]
+        await dc.write("Are you there?")                       # Alice, in her DM: chat_agent blank, so no answer
+        await until(lambda: len(events(rig, "discord.message")) == 2)
         assert events(rig, "discord.message")[-1]["person"] == "person:Alice"
+        await asyncio.sleep(0.3)
+        assert len(dc.sent) == 4
     run(tmp_path, body)
 
 

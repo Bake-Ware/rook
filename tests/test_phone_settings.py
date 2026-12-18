@@ -241,14 +241,14 @@ def stand_in_app(guid, moniker):
 
 
 def test_the_page_in_the_app_and_in_an_ordinary_browser(tmp_path):
-    from test_site_dock import CHROME
+    from chrome import CHROME
     if CHROME is None:
         pytest.skip("no Chrome to drive the page with")
     asyncio.run(page_in_and_out(tmp_path))
 
 
 async def page_in_and_out(tmp_path):
-    from test_site_dock import Chrome
+    from chrome import Chrome
     hub, phone = await started(tmp_path)
     try:
         async with browser() as client:

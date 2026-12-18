@@ -1,5 +1,5 @@
 """The setup wizard in a real browser (brief HA3): a new hub, open until claimed, from a fresh visit to
-done. Headless Chrome over the DevTools protocol (tests/test_site_dock.py's driver), against a real
+done. Headless Chrome over the DevTools protocol (core's tests/chrome.py, with assistant/tests/test_site_dock.py's dock stand-in), against a real
 served hub started as the installer starts it (open until claimed), with nobody signed in.
 
 What the person does and sees, in 0.5's order and words: the look-and-feel steps 1 to 4 on the left

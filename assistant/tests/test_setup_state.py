@@ -4,14 +4,14 @@ that tells a new hub from one made before setup existed.
 
 These run hub_setup.py against a stand-in for the plugin library's settings, skill and on-load
 hooks (brief HA2's names: plugin.setting, plugin.skill, plugin.carry, plugin.on_load, call.settings).
-Once HA2's library is in, tests/test_wizard.py drives the same caps through a real hub."""
+Once HA2's library is in, assistant/tests/test_wizard.py drives the same caps through a real hub."""
 
 import importlib.util
 import pathlib
 
 import pytest
 
-AGENTS = pathlib.Path(__file__).parent.parent / "hub" / "rook_hub" / "defaults" / "agents"
+AGENTS = pathlib.Path(__file__).parent.parent / "plugins" / "agents"
 SYSTEM = "system-guid"
 
 

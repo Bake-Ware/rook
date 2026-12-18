@@ -2,15 +2,13 @@
 them (hub_setup.py beside HA2's hub.py), the first load that tells a new hub from one made before
 setup existed, and the first-run skill carried on the house agent's turns while setup is unfinished.
 
-A hub made by an older core is made as tests/test_default_plugins.py makes one: with the shipped
-defaults that core had (no agents plugin), then started with today's."""
+A hub made before the assistant was installed on it (assistant/tests/conftest.py's switch off), then
+started with it, as a hub with people that gets the Rook Assistant is."""
 
 import asyncio
 import json
-import shutil
 
-from rook_hub import Hub, plugins
-from rook_hub.plugins import DEFAULTS
+from rook_hub import Hub
 
 
 async def hub_cap(hub, cap, args, user):
@@ -42,22 +40,18 @@ async def new_hub(tmp_path):
     hub.close()
 
 
-def test_a_hub_made_before_setup_comes_up_done(tmp_path, monkeypatch):
-    """The beta's case: a hub with people, made by a core with no agents plugin."""
-    asyncio.run(made_before(tmp_path, monkeypatch))
+def test_a_hub_made_before_setup_comes_up_done(tmp_path, with_the_assistant):
+    """The beta's case: a hub with people, made with no agents plugin, that gets the assistant."""
+    asyncio.run(made_before(tmp_path, with_the_assistant))
 
 
-async def made_before(tmp_path, monkeypatch):
-    old = tmp_path / "old-defaults"
-    for folder in DEFAULTS.iterdir():
-        if folder.is_dir() and not folder.name.startswith("agents"):
-            shutil.copytree(folder, old / folder.name)
-    monkeypatch.setattr(plugins, "DEFAULTS", old)
+async def made_before(tmp_path, assistant):
+    assistant.on = False                                        # a hub with no assistant
     hub = Hub(tmp_path / "hub")
     alice = hub.auth.create_user("Alice", "correct horse", first=True)["guid"]
     assert "agents" not in [p["name"] for p in hub.plugins.list()]
     hub.close()
-    monkeypatch.setattr(plugins, "DEFAULTS", DEFAULTS)          # today's core
+    assistant.on = True                                         # the assistant installed
     hub = Hub(tmp_path / "hub")
     assert "agents" in [p["name"] for p in hub.plugins.list()]
     assert await hub_cap(hub, "agent.setup", {}, alice) == {"done": True}

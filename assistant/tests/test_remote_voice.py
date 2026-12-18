@@ -25,7 +25,7 @@ from rook_worker import Cap, Worker
 from test_house_agent import WHY, Rig
 from test_speech import VoiceServer
 
-PLUGIN = pathlib.Path(__file__).parents[1] / "hub" / "rook_hub" / "defaults" / "remote-voice"
+PLUGIN = pathlib.Path(__file__).parents[1] / "plugins" / "remote-voice"
 spec = importlib.util.spec_from_file_location("remote_voice_under_test", PLUGIN / "hub.py")
 voice = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(voice)

@@ -1,7 +1,8 @@
 """The site on a phone-width screen (brief AP1): the house agent's chat is the whole screen, with
 one control (#dock-phone) to reach the hub's pages and get back; a wide screen is as it was, the
 dock beside the page. The phone app (Settings > Phone app, the work pane's [[open: app]], the
-public /app page) draws its QR code itself. In headless Chrome with the dock's stand-in agent
+public /app page) draws its QR code itself (the public page and Settings: core's tests/test_phone_app.py).
+In headless Chrome with the dock's stand-in agent
 (test_site_dock); skipped where Chrome is not installed.
 
 With ROOK_DOCK_SHOTS set to a folder, the test leaves screenshots there."""
@@ -12,21 +13,14 @@ import json
 import yarl
 
 from rook_hub import Hub
-from test_phone_app import fake_apk
 from test_site import browser, login
+from chrome import screen
 from test_site_dock import Chrome, StandIn, pytestmark  # noqa: F401  (skipped without Chrome)
 
 PHONE = {"width": 412, "height": 860, "deviceScaleFactor": 2, "mobile": True, "screenWidth": 412, "screenHeight": 860}
 WIDE = {"width": 1360, "height": 850, "deviceScaleFactor": 1, "mobile": False, "screenWidth": 1360, "screenHeight": 850}
 BOX = "(s => JSON.stringify(document.querySelector(s).getBoundingClientRect()))"
 SHOWN = "(s => { const e = document.querySelector(s); return !!e && getComputedStyle(e).display !== 'none' && e.getClientRects().length > 0; })"
-
-
-async def screen(page, metrics):
-    """The page's screen becomes `metrics`, and the test goes on once the page has its width: a page
-    loaded before that (on a busy machine) reads the screen it had, a phone's or a wide one."""
-    await page.cmd("Emulation.setDeviceMetricsOverride", **metrics)
-    await page.until(f"screen.width === {metrics['width']}")
 
 
 def test_the_chat_is_the_phone_and_the_dock_is_beside_the_page_on_a_wide_screen(tmp_path):
@@ -95,22 +89,7 @@ async def layout(tmp_path):
                              "!!document.querySelector('#work[data-view=app] .phone-app-missing')")
             assert str(tmp_path / "hub" / "app" / "rook.apk") in await page.js("document.querySelector('#work .phone-app-missing').textContent")
 
-            # 4. The phone app's public page, with an APK on the hub: the QR code and the button, no login needed.
-            (tmp_path / "hub" / "app").mkdir()
-            (tmp_path / "hub" / "app" / "rook.apk").write_bytes(fake_apk())
-            await page.cmd("Network.clearBrowserCookies")
-            await page.cmd("Page.navigate", url=base + "/app")
-            await page.until("!!document.querySelector('.phone-app-qr svg path')")
-            assert await page.js("document.querySelector('.phone-app-get').getAttribute('href')") == "/app/rook.apk"
-            assert await page.js("document.querySelector('.phone-app-link').textContent") == base + "/app/rook.apk"
-            await page.shot("phone-app-page.png")
-
-            # 5. Settings > Phone app shows the same, signed in.
-            await page.cmd("Network.setCookie", name="rook_session", value=cookie, url=base)
-            await page.cmd("Page.navigate", url=base + "/settings?section=phone")
-            await page.until("!!document.querySelector('main.main .phone-app-qr svg path')")
-
-            # 6. A wide screen is as before: the dock beside the page, its X, and no #dock-phone.
+            # 4. A wide screen is as before: the dock beside the page, its X, and no #dock-phone.
             await screen(page, WIDE)
             await page.cmd("Page.navigate", url=base + "/workers")
             await page.until("document.body.classList.contains('dock-open') && !document.querySelector('#dock').hidden")

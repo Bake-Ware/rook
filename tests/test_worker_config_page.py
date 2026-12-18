@@ -133,14 +133,14 @@ def journal_text(hub):
 
 
 def test_a_workers_config_on_its_card_at_a_desktops_width_and_a_phones(tmp_path):
-    from test_site_dock import CHROME
+    from chrome import CHROME
     if CHROME is None:
         pytest.skip("no Chrome to drive the page with")
     asyncio.run(card(tmp_path))
 
 
 async def card(tmp_path):
-    from test_site_dock import Chrome
+    from chrome import Chrome
     hub = Hub(tmp_path / "hub", vault_key=bytes(range(32)))
     host, port = await hub.serve("127.0.0.1", 0)
     base = f"http://{host}:{port}"
