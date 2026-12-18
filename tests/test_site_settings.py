@@ -12,7 +12,6 @@ from helpers import Clock, eventually, link_fields
 from memory_link import link_pair
 from rook_hub import Hub, journal
 from rook_protocol import decode, encode
-from test_asset_versions import AGENTS, version
 from test_site import ask, browser, login
 
 PLUGINS = pathlib.Path(__file__).parent / "plugins"
@@ -118,17 +117,12 @@ async def scenario(tmp_path):
             assert await ask(client, "GET", base + "/api/settings") == (200, {"sections": [
                 {"id": "hub", "label": "Hub", "script": "/site/sections/hub.js"},
                 {"id": "plugins", "label": "Plugins", "script": "/site/sections/plugins.js"},
-                {"id": "phone", "label": "Phone app", "script": "/site/sections/phone.js"},        # brief AP1
-                {"id": "agents/your-account", "label": "Your account", "plugin": "agents",
-                 "script": "/plugin-files/agents/shell/settings-account.js"           # at its version (HA5)
-                           f"?v={version(AGENTS / 'shell' / 'settings-account.js')}"},
-                {"id": "speech/voice", "label": "Voice", "plugin": "speech",                  # brief V1
-                 "script": f"/plugin-files/speech/site/settings.js?v={version(AGENTS.parent / 'speech' / 'site' / 'settings.js')}"}]})
+                {"id": "phone", "label": "Phone app", "script": "/site/sections/phone.js"}]})        # brief AP1
 
             # 2. The installed plugins and what each added (PL1, PL3).
             status, reply = await ask(client, "GET", base + "/api/plugins")
             listed = {p["name"]: p for p in reply["plugins"]}
-            assert list(listed) == ["access-android", "agent-runs", "agents", "agents-claude-code", "app-android", "appliance", "attention", "battery", "browser", "calendar", "call", "clipboard-android", "clock", "contact", "discord", "file", "firmware", "hid-android", "hid-desktop", "huddle", "knowledge", "location", "media-android", "net", "notification-android", "notification-desktop", "notify", "phone", "remote-voice", "screen-android", "screen-desktop", "shell", "signin", "sms", "sound-android", "speech", "tasks", "telegram", "tv", "tv-roku", "ui-android", "whiteboard", "worker", "notes", "lamp"]      # the defaults first (PL7)
+            assert list(listed) == ["access-android", "agent-runs", "agents-claude-code", "app-android", "appliance", "battery", "browser", "calendar", "call", "clipboard-android", "clock", "contact", "discord", "file", "firmware", "hid-android", "hid-desktop", "huddle", "knowledge", "location", "media-android", "net", "notification-android", "notification-desktop", "notify", "phone", "screen-android", "screen-desktop", "shell", "signin", "sms", "sound-android", "tasks", "telegram", "tv", "tv-roku", "ui-android", "whiteboard", "worker", "notes", "lamp"]      # the defaults first (PL7)
             assert listed["notes"]["caps"] == ["note.create", "note.search"]
             assert listed["notes"]["record_types"] == ["note"] and listed["notes"]["drivers"] == []
             assert listed["lamp"]["drivers"] == ["lamp"] and listed["lamp"]["caps"] == []
@@ -139,7 +133,7 @@ async def scenario(tmp_path):
             #    through plugin.install as a call under the user (PL4, L1).
             status, reply = await ask(client, "POST", base + "/api/plugins/check", {"path": str(greet)})
             assert status == 200 and reply == {"plugin": {"name": "greet", "version": "1.0.0"}, "replaces": None}
-            assert [p["name"] for p in hub.plugins.list()] == ["access-android", "agent-runs", "agents", "agents-claude-code", "app-android", "appliance", "attention", "battery", "browser", "calendar", "call", "clipboard-android", "clock", "contact", "discord", "file", "firmware", "hid-android", "hid-desktop", "huddle", "knowledge", "location", "media-android", "net", "notification-android", "notification-desktop", "notify", "phone", "remote-voice", "screen-android", "screen-desktop", "shell", "signin", "sms", "sound-android", "speech", "tasks", "telegram", "tv", "tv-roku", "ui-android", "whiteboard", "worker", "notes", "lamp"]   # checking installs nothing
+            assert [p["name"] for p in hub.plugins.list()] == ["access-android", "agent-runs", "agents-claude-code", "app-android", "appliance", "battery", "browser", "calendar", "call", "clipboard-android", "clock", "contact", "discord", "file", "firmware", "hid-android", "hid-desktop", "huddle", "knowledge", "location", "media-android", "net", "notification-android", "notification-desktop", "notify", "phone", "screen-android", "screen-desktop", "shell", "signin", "sms", "sound-android", "tasks", "telegram", "tv", "tv-roku", "ui-android", "whiteboard", "worker", "notes", "lamp"]   # checking installs nothing
             status, reply = await ask(client, "POST", base + "/api/plugins", {"path": str(greet)})
             assert status == 200 and reply["installed"]["name"] == "greet" and reply["installed"]["caps"] == ["greet.hello"]
             assert (reply["installed"]["site"], reply["installed"]["skill"]) == (True, True)
@@ -147,7 +141,7 @@ async def scenario(tmp_path):
             assert (call["user"], call["token"], call["why"]) == (alice["moniker"], session, "Installed on the Settings page.")
             assert (await hub.call("hub", "greet.hello", {}, "try", user=alice["guid"]))["result"] == {"text": "hello"}
             status, reply = await ask(client, "GET", base + "/api/plugins")
-            assert [p["name"] for p in reply["plugins"]] == ["access-android", "agent-runs", "agents", "agents-claude-code", "app-android", "appliance", "attention", "battery", "browser", "calendar", "call", "clipboard-android", "clock", "contact", "discord", "file", "firmware", "hid-android", "hid-desktop", "huddle", "knowledge", "location", "media-android", "net", "notification-android", "notification-desktop", "notify", "phone", "remote-voice", "screen-android", "screen-desktop", "shell", "signin", "sms", "sound-android", "speech", "tasks", "telegram", "tv", "tv-roku", "ui-android", "whiteboard", "worker", "notes", "lamp", "greet"]
+            assert [p["name"] for p in reply["plugins"]] == ["access-android", "agent-runs", "agents-claude-code", "app-android", "appliance", "battery", "browser", "calendar", "call", "clipboard-android", "clock", "contact", "discord", "file", "firmware", "hid-android", "hid-desktop", "huddle", "knowledge", "location", "media-android", "net", "notification-android", "notification-desktop", "notify", "phone", "screen-android", "screen-desktop", "shell", "signin", "sms", "sound-android", "tasks", "telegram", "tv", "tv-roku", "ui-android", "whiteboard", "worker", "notes", "lamp", "greet"]
 
             # 4. A reinstall: the check says it replaces the installed one; the install swaps the code at once (PL3).
             write_plugin(greet, "1.1.0", "hi there")
@@ -176,7 +170,7 @@ async def scenario(tmp_path):
             assert status == 400 and reply["code"] == "bad_plugin" and reply["next"]
             status, reply = await ask(client, "POST", base + "/api/plugins", {})
             assert status == 400 and reply["code"] == "bad_message"
-            assert [p["name"] for p in hub.plugins.list()] == ["access-android", "agent-runs", "agents", "agents-claude-code", "app-android", "appliance", "attention", "battery", "browser", "calendar", "call", "clipboard-android", "clock", "contact", "discord", "file", "firmware", "hid-android", "hid-desktop", "huddle", "knowledge", "location", "media-android", "net", "notification-android", "notification-desktop", "notify", "phone", "remote-voice", "screen-android", "screen-desktop", "shell", "signin", "sms", "sound-android", "speech", "tasks", "telegram", "tv", "tv-roku", "ui-android", "whiteboard", "worker", "notes", "lamp", "greet"]
+            assert [p["name"] for p in hub.plugins.list()] == ["access-android", "agent-runs", "agents-claude-code", "app-android", "appliance", "battery", "browser", "calendar", "call", "clipboard-android", "clock", "contact", "discord", "file", "firmware", "hid-android", "hid-desktop", "huddle", "knowledge", "location", "media-android", "net", "notification-android", "notification-desktop", "notify", "phone", "screen-android", "screen-desktop", "shell", "signin", "sms", "sound-android", "tasks", "telegram", "tv", "tv-roku", "ui-android", "whiteboard", "worker", "notes", "lamp", "greet"]
 
             # 6. A job whose call opens a stream: its run step names the stream (P8), and the
             #    stream reads through the site, its bytes as the worker sent them.

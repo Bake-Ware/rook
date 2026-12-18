@@ -269,4 +269,4 @@ def test_users_and_tokens_have_monikers_unique_hub_wide(hub):
     built_in = [r[0] for r in hub._db.execute("SELECT guid FROM jobs")]     # the system owner's job (brief 56)
     assert {r[1] for r in rows} == {alice["guid"], token["guid"], *(p["guid"] for p in hub.plugins.list()),   # PL7
                                     hub.auth.system, *built_in,
-                                    *(r[0] for r in hub._db.execute("SELECT guid FROM records"))}   # the house agent (HA2)
+                                    *(r[0] for r in hub._db.execute("SELECT guid FROM records"))}   # a plugin's records (none on a new core hub)

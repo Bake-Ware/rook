@@ -341,7 +341,6 @@ def test_the_knowledge_page_in_a_browser(tmp_path):
         await ok("knowledge.create", title="Backups", slug="backups", parent=home["id"], body="Nightly[^a].",
                  sources=[{"key": "a", "kind": "user", "quote": "every night"}])
         await ok("knowledge.create", title="Printers", body="The printer is upstairs.")
-        await ok("agent.setup", done=True)            # first-run setup is not what this test is about
         try:
             async with browser() as client:
                 assert (await login(client, base, "Alice", "correct horse"))[0] == 200
@@ -385,10 +384,6 @@ def test_the_knowledge_page_in_a_browser(tmp_path):
                 await page.until("document.querySelector('.kn-page h1') && document.querySelector('.kn-page h1').textContent === 'Backups'")
                 # At phone width the page list folds above the page.
                 await page.cmd("Emulation.setDeviceMetricsOverride", width=390, height=844, deviceScaleFactor=2, mobile=True)
-                await page.until("!!document.querySelector('#dock-phone') && getComputedStyle(document.querySelector('#dock-phone')).display !== 'none'")
-                if await page.js("document.body.classList.contains('dock-open')"):       # the phone shows the chat first
-                    await page.js("document.querySelector('#dock-phone').click(); true")
-                    await page.until("!document.body.classList.contains('dock-open')")
                 await page.until("getComputedStyle(document.querySelector('.kn-side-toggle')).display !== 'none'")
                 assert await page.js("getComputedStyle(document.querySelector('.kn-side-body')).display") == "none"
                 assert await page.js("document.documentElement.scrollWidth <= innerWidth + 1")

@@ -1,6 +1,7 @@
-"""A phone must not break the house agent (brief AP6). Every Python worker gets agents-claude-code,
-and the Rook Android app's worker is a Python worker; with the agents plugin's `worker` setting
-blank, the engine is the one online worker that announces agents-claude-code.turn. A phone cannot
+"""A phone must not be taken for an engine (brief AP6). Every Python worker gets agents-claude-code,
+and the Rook Android app's worker is a Python worker; an agent plugin with no engine worker named
+(the Rook Assistant's house agent, its `worker` setting blank) takes the one online worker that
+announces agents-claude-code.turn. A phone cannot
 run Claude Code, so on the app (where Chaquopy's `java` module imports) the plugin announces nothing,
 and a hub with one PC worker and a phone still has one engine.
 
@@ -22,7 +23,7 @@ from test_default_plugins import until
 
 ROOT = Path(__file__).parent.parent
 TURN = "agents-claude-code.turn"
-WHY = "a test of the house agent's engine beside a phone"
+WHY = "a test of the engine beside a phone"
 
 
 def part(java):
@@ -75,10 +76,6 @@ async def beside(tmp_path):
                     timeout=30)
         caps = announced()
         assert TURN in caps["pc"] and [name for name, c in caps.items() if TURN in c] == ["pc"], caps
-
-        # The house agent, with its `worker` setting blank, is ready: its one engine is the PC.
-        reply = await hub.call_or_follow("hub", "agent.site", {}, WHY, user=alice)
-        assert reply["type"] == "result" and reply["result"]["ready"] is True, reply
     finally:
         phone.send_signal(signal.SIGINT)
         phone.wait()

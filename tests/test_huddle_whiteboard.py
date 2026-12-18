@@ -6,7 +6,8 @@ agent at the door (a token of hers). The live copy here is made up: the live hub
 invented rows.
 
 1. huddle.start, post, read (cursor, limit, wait), close, list, get, search, as live answers them.
-2. @role and @all: the house agent is told; a role no agent answers to is in not_told; no one is told twice.
+2. @role and @all: with no plugin serving agent.chat.send (core has none), every role named is in not_told,
+   saying so, and the post stands; no one is named twice. (The house agent told: assistant/tests/test_huddle_house.py.)
 3. whiteboard.read, write (text, append), clear; by names the writer; a first write checks the task
    or project with the workbench's task.get / project.get (the tasks plugin, P1).
 4. The importers: counts in and out, the same events at the same seqs, the live ids kept, and a
@@ -75,10 +76,11 @@ async def huddles(rig):
     assert started["project"] == "r_0123456789abcdef" and started["stream"]
 
     posted = await rig.call("huddle.post", {"huddle": hid, "text": "Draft is up; @qa @house can you check? @nobody"})
-    assert posted["seq"] == 2 and posted["told"] == ["house"] and list(posted["not_told"]) == ["qa"]
-    assert "qa" in posted["not_told"]["qa"]
+    assert posted["seq"] == 2 and posted["told"] == [] and list(posted["not_told"]) == ["qa", "house"]
+    assert posted["not_told"]["qa"] == ("No agent takes messages on this hub: no plugin serves agent.chat.send, "
+                                        "so @qa was not told. The post is in the huddle.")
     everyone = await rig.call("huddle.post", {"huddle": hid, "text": "@all look"}, as_agent=True)
-    assert everyone["told"] == ["house"] and list(everyone["not_told"]) == ["qa"]
+    assert everyone["told"] == [] and list(everyone["not_told"]) == ["house", "qa"]
     plain = await rig.call("huddle.post", {"huddle": hid, "text": "x" * 20000})      # no length cap of ours
     assert plain["told"] == [] and plain["not_told"] == {}
 

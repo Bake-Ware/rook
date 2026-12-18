@@ -136,15 +136,10 @@ async def scenario(tmp_path):
                 "event.emit", "secret.create", "secret.set", "secret.delete", "secret.list", "journal.redact",
                 "plugin.install", "plugin.list", "worker.plugins", "device.add", "config.get", "config.set",
                 "backup.run", "backup.list", "backup.verify", "heartbeat.roll-up",
-                "agent.chat.read", "agent.chat.send", "agent.chat.tail", "agent.dream", "agent.follow",   # the agents plugin (HA2;
-                "agent.list", "agent.look",                                                        # look and setup:
-                "agent.memory.misses", "agent.memory.pin", "agent.memory.search", "agent.memory.show",  # HA3; memory: MEM5);
-                "agent.memory.unpin", "agent.report", "agent.runs", "agent.send", "agent.setup",   # agent runs (brief F1):
-                "agent.site", "agent.skill", "agent.start", "agent.stop",                          # follow, report, runs, send,
+                "agent.follow", "agent.report", "agent.runs", "agent.send",                        # agent runs (brief F1): follow,
+                "agent.skill", "agent.start", "agent.stop",                                        # report, runs, send, skill,
                                                                                                    # start, stop (F2)
                 "appliance.add", "appliance.list", "appliance.remove",                             # the appliance plugin (T1)
-                "attention.archive", "attention.create", "attention.get", "attention.list",        # attention (cutover G2)
-                "attention.search", "attention.update",
                 "browser.watch.keep",                                                              # a standing browser watch (cutover B3)
                 "concept.archive", "concept.create", "concept.get", "concept.history", "concept.list",  # the tasks
                 "concept.pool", "concept.search", "concept.update",                               # plugin (P1)
@@ -157,13 +152,10 @@ async def scenario(tmp_path):
                 "notify.channels", "notify.send",                                                  # notify (P4)
                 "project.archive", "project.create", "project.get", "project.history", "project.list",  # the tasks
                 "project.search", "project.update",                                               # plugin (P1)
-                "remote-voice.hear",                                                               # a remote's voice (cutover G6)
-                "speech.status", "speech.voices",                                                  # the speech plugin (V1)
                 "task.archive", "task.claim", "task.comment", "task.comment.list", "task.create",  # the tasks
                 "task.get", "task.handoff", "task.history", "task.link", "task.list", "task.release",  # plugin (P1)
                 "task.request_signoff", "task.search", "task.signoff", "task.signoff.list", "task.update",
                 "telegram.link", "telegram.post", "telegram.run", "telegram.send", "telegram.status", "telegram.unlink",  # the bots (P4)
-                "voice.stt", "voice.tts",                                                          # the speech plugin (V1)
                 "whiteboard.clear", "whiteboard.read", "whiteboard.write"]                         # whiteboards (P3)
             failed, matched = await tool(session, "caps", match="join")
             assert [(g["worker"], [c["name"] for c in g["caps"]]) for g in matched["caps"]] == [
