@@ -7,7 +7,7 @@ invented rows.
 
 1. huddle.start, post, read (cursor, limit, wait), close, list, get, search, as live answers them.
 2. @role and @all: with no plugin serving agent.chat.send (core has none), every role named is in not_told,
-   saying so, and the post stands; no one is named twice. (The house agent told: assistant/tests/test_huddle_house.py.)
+   saying so, and the post stands; no one is named twice. (The house agent told: the Rookie repo's tests/test_huddle_house.py.)
 3. whiteboard.read, write (text, append), clear; by names the writer; a first write checks the task
    or project with the workbench's task.get / project.get (the tasks plugin, P1).
 4. The importers: counts in and out, the same events at the same seqs, the live ids kept, and a

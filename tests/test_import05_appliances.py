@@ -117,7 +117,7 @@ async def scenario(tmp_path):
         seen = counts(dry)
         assert seen[("appliance", "appliances")] == (3, 2, 0)
         assert seen[("tv", "learned-macs")] == (1, 1, 0)
-        assert seen[("jobs", "jobs")] == (9, 3, 0)                       # on-button too: office-tv will be here; not the assistant's two (agent.chat.send, remote-voice.hear)
+        assert seen[("jobs", "jobs")] == (9, 3, 0)                       # on-button too: office-tv will be here; not Rookie's two (agent.chat.send, remote-voice.hear)
         assert "appliance office-tv (tv): pinned to rig" in dry and "rig-net stays on 0.5" in dry
         assert "appliance.office-tv.client_key in the live vault" in dry
         assert "appliance.bedroom-tv.client_key NOT in the live vault" in dry      # never paired on the made-up hub

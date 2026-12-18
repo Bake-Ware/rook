@@ -178,7 +178,7 @@ def test_install_join_and_uninstall(box):
                  "The hub is running.", "This machine is on the hub, and agent runs can use Claude Code on it.",
                  "Rook starts when you log in.", f"  {url}\n"):
         assert line in out, (line, out)
-    # Core has no house agent (assistant/README.md), so the hub starts with its setup page and the last
+    # Core has no house agent (the Rookie repo, github.com/Bake-Ware/rookie), so the hub starts with its setup page and the last
     # line says to choose a name and password there.
     assert out.rstrip().splitlines()[-1].strip() == "Choose your name and password there; that makes you this hub's owner.", out
 

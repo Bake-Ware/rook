@@ -13,7 +13,6 @@ The earlier code (0.4 on `master`, the 0.5 rework on `castling`) is reference on
 - `core/python/`: the worker core written in Python (U1), its start command (`rook_start.py`), and how it moves to the version its hub wants (`rook_switch.py`, `docs/switchover.md`). `core/linux/`: what starts a build it moves to.
 - `deploy/install/install.sh`: the installer: a hub and a worker as systemd user units, in one command.
 - `tests/`: the tests for all of the above.
-- `assistant/`: the Rook Assistant, which is not core: the house agent (Rookie), its chat dock, memory and first-run setup, attention, and voice, as plugins a hub installs from their folders (`assistant/README.md`), with their own tests in `assistant/tests/`.
 - `android/`: the Android app (`systems.bake.rook.core`). Build it with JDK 17 or newer and the Android SDK (platform 35): `cd android && ANDROID_HOME=~/Android/Sdk ./gradlew :app:assembleRelease`, which writes `app/build/outputs/apk/release/app-release.apk`. It signs with the key named in `~/.rook-android/signing.properties` (`storeFile`, relative to that folder, `storePassword`, `keyAlias`, `keyPassword`), or with the debug key, saying so, when that file is missing. A hub hands the app out: put the APK at `<data>/app/rook.apk` and open `<hub>/app` (no login), which shows a QR code and a download button; each copy it hands out carries the hub's address, so the app opens that hub with nothing typed.
   The phone's worker (`android/worker`) is this repo's own Python worker, built into the APK with Chaquopy from the tree being built: the build needs a Python 3.13 on `PATH` as `python3.13` (`uv python install 3.13` gives one; stop a running Gradle daemon first, `./gradlew --stop`, so it sees the new `PATH`) and network access, to fetch Python 3.13 for Android and the worker's packages named in `requirements.txt`. A debug build can start the worker by hand: `adb shell am start -n systems.bake.rook.core/systems.bake.rook.core.worker.DebugStart -e hub HUB_URL -e code JOIN_TOKEN`.
 
@@ -26,8 +25,6 @@ python3 -m venv .venv
 .venv/bin/pip install -r requirements.txt
 .venv/bin/python -m pytest
 ```
-
-That runs core's tests (`tests/`) and the Rook Assistant's (`assistant/tests/`); `pytest tests` runs core's alone.
 
 `requirements.txt` installs Telesthete from GitHub at the commit Rook pins (`docs/link-design.md`, section 8), so the install needs `git` and network access.
 
@@ -84,7 +81,7 @@ PYTHONPATH=protocol/python:core/python .venv/bin/python -m rook_worker http://12
 
 ## Agents on a worker
 
-Core has no house agent and no chat pane (PLAN.md P5). An agent at the MCP door works through caps; `agent.start` starts an agent run on a worker in a harness, Claude Code by default (`agents-claude-code`; docs/agents.md), so the machine of that worker needs Claude Code installed and signed in (`claude` on its PATH, or its path set in that worker's config as `agents-claude-code.claude`). The house agent, Rookie, is the Rook Assistant's, installed onto a hub as plugins: `assistant/README.md`.
+Core has no house agent and no chat pane (PLAN.md P5). An agent at the MCP door works through caps; `agent.start` starts an agent run on a worker in a harness, Claude Code by default (`agents-claude-code`; docs/agents.md), so the machine of that worker needs Claude Code installed and signed in (`claude` on its PATH, or its path set in that worker's config as `agents-claude-code.claude`). The house agent, Rookie, its chat dock, memory and first-run setup, attention, speech and remote-voice are not core: they live in the Rookie repo (https://github.com/Bake-Ware/rookie), as plugins a hub gets with `plugin.install {path: "<Rookie checkout>/plugins/<name>"}`; its README says how, how to upgrade a hub that had them as built-ins, and how to run its tests against a Rook checkout (`ROOK_CHECKOUT=<rook checkout> pytest`).
 
 To think with a model served elsewhere: Claude Code can drive any Anthropic-compatible messages API, such as a model proxy on the LAN. Set the address, and the model, in the engine's section of that worker's config: `call worker=hub cap=config.set args={worker: <moniker>, set: {"agents-claude-code": {endpoint: "http://192.168.1.64:1234", model: "inkling-2-mini"}}}`. Where the endpoint wants a key, keep it in the vault (`secret.set {scope: hub, name: proxy-key, value: ...}`) and add `endpoint_key: "secret:proxy-key"`. Each turn then goes to that endpoint with that key (or the word `none` when no key is set) and never with the worker's own Claude sign-in, and every model Claude Code would pick on its own (auto mode's classifier, its small fast model, its subagents) is the `model` set here. Setting the section again without `endpoint` (a `set` replaces the whole section), or `unset: ["agents-claude-code"]`, goes back to Claude with the worker's sign-in. On the site, the worker's card on the Workers page has its config: the engine's section offers `endpoint`, `endpoint_key` (typed there, it goes into the vault and the config gets the reference), `model` and `permission_mode` by name. Any agent at the door can make the same call.
 
@@ -92,7 +89,7 @@ On a model like that, measured on kaiju's `inkling-2-mini` (brief S2), multi-ste
 
 ## Backing up, restoring and moving a hub
 
-A backup is one file holding everything the hub needs to come back as itself: users and their sessions, tokens, the vault's secrets, installed plugins and their own data folders (the Rook Assistant's memory among them, where it is installed), records and blob bytes, the journal, stream recordings, heartbeat history, and the hub's own key, so its workers are still accepted. It can be taken while the hub is running: the hub keeps serving, and the backup holds the data as it was at one moment.
+A backup is one file holding everything the hub needs to come back as itself: users and their sessions, tokens, the vault's secrets, installed plugins and their own data folders (the house agent's memory among them, where Rookie is installed), records and blob bytes, the journal, stream recordings, heartbeat history, and the hub's own key, so its workers are still accepted. It can be taken while the hub is running: the hub keeps serving, and the backup holds the data as it was at one moment.
 
 ```sh
 PYTHONPATH=protocol/python:hub .venv/bin/python -m rook_hub backup --data ~/rook-hub --vault-key ~/rook-vault.key --to ~/rook-hub.backup

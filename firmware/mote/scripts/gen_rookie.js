@@ -1,9 +1,11 @@
 #!/usr/bin/env node
-// Bakes Rookie (the house agent's avatar) for the mote's screen: runs the Rook Assistant's own
-// assistant/plugins/agents/shell/rookie.js, draws every frame of every state with its pixel
-// style, and writes them as palette cells with the themes' colours in RGB565.
+// Bakes Rookie (the house agent's avatar) for the mote's screen: runs Rookie's own rookie.js
+// (plugins/agents/shell/rookie.js in the Rookie repo, github.com/Bake-Ware/rookie), draws every
+// frame of every state with its pixel style, and writes them as palette cells with the themes'
+// colours in RGB565.
 //
-//     node firmware/mote/scripts/gen_rookie.js          # writes firmware/mote/src/rookie_frames.h
+//     node firmware/mote/scripts/gen_rookie.js <Rookie checkout, or its rookie.js>
+//                                                       # writes firmware/mote/src/rookie_frames.h
 //
 // A frame is 32 x 25 cells, one byte a cell: 0 nothing, 1 his shadow, then an index into a
 // theme's colours. Frames that come out the same are stored once. Run it again whenever
@@ -14,7 +16,13 @@ const path = require('path');
 const vm = require('vm');
 
 const root = path.resolve(__dirname, '..', '..', '..');
-const source = path.join(root, 'assistant', 'plugins', 'agents', 'shell', 'rookie.js');
+const given = process.argv[2];
+if (!given) {
+    console.error('usage: node gen_rookie.js <Rookie checkout, or its rookie.js>  (github.com/Bake-Ware/rookie)');
+    process.exit(2);
+}
+const source = fs.statSync(given).isDirectory()
+    ? path.join(given, 'plugins', 'agents', 'shell', 'rookie.js') : given;
 const target = path.join(__dirname, '..', 'src', 'rookie_frames.h');
 
 // rookie.js wants a browser: a window, a document that makes canvases, and a timer. The canvas

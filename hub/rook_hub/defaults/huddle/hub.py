@@ -16,7 +16,7 @@ huddle.search {query, limit}.
 A post that names one of the huddle's roles (`@qa`), or `@all`, also goes to those agents through
 agent.chat.send, called as the poster, so the agent acts with no more than the poster may. A role no
 agent answers to is reported in the reply's `not_told` with the error, as live. Core serves no
-agent.chat.send itself (an agent plugin such as the Rook Assistant's does): on a hub without one, every
+agent.chat.send itself (an agent plugin such as Rookie's does): on a hub without one, every
 named role is in `not_told`, saying so, and the post stands.
 
 Ids: every huddle has an `id` like live's (`r_` and 16 hex digits); an imported one keeps its live

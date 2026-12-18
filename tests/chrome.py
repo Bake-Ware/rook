@@ -2,7 +2,7 @@
 drives it, for the tests that look at the site in a real browser. Skipped where Chrome is not installed
 (pytestmark). With ROOK_DOCK_SHOTS set to a folder, Chrome.shot leaves screenshots there.
 
-It came out of the dock's test (now assistant/tests/test_site_dock.py) when the house agent left core."""
+It came out of the dock's test (now the Rookie repo's tests/test_site_dock.py) when the house agent left core."""
 
 import asyncio
 import base64

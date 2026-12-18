@@ -112,7 +112,7 @@ def test_a_new_hub_has_the_default_plugins_and_a_restart_keeps_them(tmp_path):
     assert not runs["worker"] and not runs["site"] and runs["caps"] == ["agent.follow", "agent.report", "agent.runs",
                                                                          "agent.send", "agent.skill", "agent.start",
                                                                          "agent.stop"]   # F1, F2; agent.skill from the house agent's plugin
-    assert not any(p["name"] in ("agents", "attention", "speech", "remote-voice") for p in listed)   # the Rook Assistant's (assistant/)
+    assert not any(p["name"] in ("agents", "attention", "speech", "remote-voice") for p in listed)   # Rookie's (the Rookie repo)
     assert browser["worker"] and browser["caps"] == ["browser.watch.keep"] and not browser["site"]   # a standing watch (cutover B3)
     assert not signin["worker"] and signin["caps"] == [] and not signin["site"]        # signin: HTTP paths alone (O1)
     assert hub.plugins.paths["/token"][0] == "signin" and "/.well-known/oauth-protected-resource" in hub.plugins.paths
@@ -539,7 +539,7 @@ async def older_core(tmp_path, monkeypatch):
 RECORDED = {
     "access-android": {"0.1.0": "7017dbe7a519eb32e50a1a184462cfd528bef63c1a0f557e866e33d6f8a06ebd"},   # what Rook may do on the phone (AP9)
     "agent-runs": {"0.1.0": "b4b7ec860ab88e3bf16bb24451bdc0831fdbedbf59d06e95acb01b2f4a406f6e",   # agent runs (F1 part B)
-                   "0.2.0": "2ce5bf52ba5a317edb02959fb0a432faafd1b37e06ec1f0b349a214d5fbd04da"},   # agent.skill, from the house agent's plugin when it left core (assistant/)
+                   "0.2.0": "ae86a99f687a9d6786ac03f38849d2ed87d599b3bd4b32ad959c97ca4c8b2cac"},   # agent.skill, from the house agent's plugin when it left core (the Rookie repo)
     "agents-claude-code": {"0.1.0": "79653aecb79c275eb65a7f1d5d88081c22f33e3f31767d3ef963aa47c26b8eeb",
                            "0.2.0": "8ba8ef43fb7160bc68a51939eb74dd0d074349f965c6e1f52ce15caa88e784e9",   # fork, schema, precompact
                            "0.2.1": "7d348fd4df50731a87406c363072e095badb72d58b24266f9f7fa3a7e2ef0b3a",   # the hook names itself (User-Agent)
@@ -562,7 +562,7 @@ RECORDED = {
                 "0.2.0": "d404795b7d83bb056e32fbc04119639cafb2c35db077952e835558fa7a087cad",   # passwords from the vault; Chrome saves none (cutover B2)
                 "0.3.0": "a6b850997a5305f4561a893acdc4ee33fc9ddc69893e4017168316a18b65fcd2",   # page events: browser.watch, and browser.watch.keep for a standing watch (cutover B3)
                 "0.4.0": "75141f60ca3657f922e2a06eabd4f515160acdfa6e18d04e5f84d491253aa75b",   # a standing watch opens its browser, on its page (cutover B5)
-                "0.4.1": "00cfd77e84fa86ae78702a95c2cb558b6b1ca8788ce258158cc8aa31bd3ad76e"},   # its skill and hub part no longer name the house agent (assistant/)
+                "0.4.1": "00cfd77e84fa86ae78702a95c2cb558b6b1ca8788ce258158cc8aa31bd3ad76e"},   # its skill and hub part no longer name the house agent (the Rookie repo)
     "calendar": {"0.1.0": "8ed79a12329783b54e293365758b4e20bd4f652b6a5fd964d0d69b4ea27aebe5",   # AP3
                  "0.1.1": "92bf977ba8a86ca9f21d83be5d97d20e92b2b346536d1829d6efc7d3cf6154c7"},   # says so before the first unlock (AP8)
     "call": {"0.1.0": "1d9208c5d348f7d89cbcf9531912a800ee1dd5405a1094faf18cdae87e6b3e5c",   # AP3
@@ -575,12 +575,12 @@ RECORDED = {
              "0.2.0": "be10d9d7242587b70941b096d90b21b8ea498ca0befa0c1f873dd5ec8b770bca",
              "0.2.1": "66be639ea10e4c21cdf6bd5d47f0e478ac8f9600e1046e429c63f0c6d9590b5b"},   # /sdcard before the phone's first unlock (AP8)
     "discord": {"0.1.0": "5b67dfad59d07c53e596a19e2c98fe86aa373a13b62527771adf944d5ed8c290",   # the band's Discord bot, a notify channel (cutover P4)
-                "0.2.0": "ecf317cf9b6687f2e8a2b359a0e72eeb401aeaddf7d06c31f20916a905e0a8fa"},   # chat_agent blank by default: no house agent in core (assistant/)
+                "0.2.0": "ecf317cf9b6687f2e8a2b359a0e72eeb401aeaddf7d06c31f20916a905e0a8fa"},   # chat_agent blank by default: no house agent in core (the Rookie repo)
     "firmware": {"0.1.0": "91faad3eac30395d2275757396129f1d6cddde36a5b1b9e28cf23584a103ae3a"},   # the firmware feed (parity E1)
     "hid-android": {"0.1.0": "21dd8213339d8d7493122101e5cac124ede790b66950a347e5d889aa53de3630"},   # taps, swipes, typing, keys (AP5)
     "hid-desktop": {"0.1.0": "dae8047289f21b82f342485b9001ecfc8eaa558fca198b11fe9b13824e6c4188"},   # keyboard and mouse on a desktop (P5)
     "huddle": {"0.1.0": "9f8a1cceffcd401ba7a2abdf2b8134bdeccb95fdbc6647a05a939ee8d8c7432d",   # live's huddles on Core streams, and their import (cutover P3)
-               "0.1.1": "7ed9f4960e1b56637242d937e223f800752cfe72941694c904df63ec4d3137bf"},   # a role mention with no agent.chat.send says so in not_told (assistant/)
+               "0.1.1": "979501d5b4454e691e858a23022492eeecc76d5dc25059a41ca45bac2180de4f"},   # a role mention with no agent.chat.send says so in not_told (the Rookie repo)
     "knowledge": {"0.1.0": "2eb8fccd0180d05d909e8246e5549ab7ece7303a16de038e3d868a7a0e4897be"},   # the wiki, from the live band (cutover P2)
     "location": {"0.1.0": "fc10ba4718f1d631a8a2168299c3e228549c8d87b3ff89b4d676356c2bd7f8d6"},   # AP3
     "media-android": {"0.1.0": "da73d33004317ee8de21ee0aa3a99cdbd287ea5655376560e299b0c1c33a71b8"},   # the phone's media (AP4)
@@ -607,9 +607,9 @@ RECORDED = {
             "0.1.2": "f0c5c56e3497bd15f9f8aac68c9eb7eecf5c377c838453a05c832df4f772c92f"},   # says so before the first unlock (AP8)
     "sound-android": {"0.1.0": "bd87cf134638d18ae8e91520805709e32ad19fbdd4aa43cd15439d6c962d88e3"},   # AP2
     "tasks": {"0.1.0": "f06470a87c507333a42b52987e82fbd3cb63ec01cdc3c3c891cc2a8046116230",   # tasks, projects and concepts: live's task, project and concept plugins (cutover P1)
-              "0.1.1": "4dcf0eb9cb13cb4f0fe10d6d641af64ff5c592a7fa61d6236a4deebc5cf8e6ef"},   # ticket-sweep reports with notify.send, not the house agent (assistant/)
+              "0.1.1": "4dcf0eb9cb13cb4f0fe10d6d641af64ff5c592a7fa61d6236a4deebc5cf8e6ef"},   # ticket-sweep reports with notify.send, not the house agent (the Rookie repo)
     "telegram": {"0.1.0": "c244008791cf6e5a949081f25e734fc759d6f89bbd6945b1efa08811d03bb168",   # the band's Telegram bot, a notify channel (cutover P4)
-                 "0.2.0": "865b5a9a6129961f47e4c602cacc5178b26a3212320e76a001b17413bd9646d7"},   # chat_agent blank by default: no house agent in core (assistant/)
+                 "0.2.0": "865b5a9a6129961f47e4c602cacc5178b26a3212320e76a001b17413bd9646d7"},   # chat_agent blank by default: no house agent in core (the Rookie repo)
     "tv": {"0.1.0": "4a9ccc249e1f2bcd95bbf158a0c221b0e6d0fccaef438f6cd00cde71b02b6ef8",   # LG webOS TVs as appliances: 0.5's tv driver and its worker part tv.drive (T1)
            "0.1.1": "db5fc30a9c6acbbe676ec38e3d3fbd70555a3f8fda0ca0f022877a33696b33e4"},  # import05.py: the live TVs' learned MACs at cutover (G4)
     "tv-roku": {"0.1.0": "8e1e7a802f81dd1318602da0ee76e84fd92832c4710e51b87f12cc1f0a20b711"},   # Roku players and TVs as appliances, over ECP by net.http (T1)
@@ -693,8 +693,8 @@ def test_the_record_keeps_what_was_merged(tmp_path):
     archive = subprocess.run([*git, "archive", MERGED, "hub/rook_hub/defaults"], capture_output=True, check=True).stdout
     with tarfile.open(fileobj=io.BytesIO(archive)) as tar:
         tar.extractall(tmp_path, filter="data")
-    # A built-in that has left core since (the Rook Assistant's plugins, now under assistant/plugins) is
-    # recorded where it went (assistant/tests/test_assistant_plugins.py), not here.
+    # A built-in that has left core since (Rookie's plugins, now in the Rookie repo) is
+    # recorded where it went (the Rookie repo's tests/test_assistant_plugins.py), not here.
     merged = {name: v for name, v in built_ins(tmp_path / "hub" / "rook_hub" / "defaults").items()
               if (DEFAULTS / name / "plugin.json").is_file()}
     problems = not_kept(merged, RECORDED, MERGED)

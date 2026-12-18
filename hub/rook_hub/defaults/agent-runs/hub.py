@@ -17,7 +17,7 @@ started it, and lives on a stream of that cap: its output, one JSON object a lin
 - `agent.stop {run, why}` (F2): stop it now, with no debrief, as closing its stream does (which still works).
 - `agent.skill {name}`: a skill's playbook by name, as runs and any other agent read it before following it:
   one a loaded plugin declares (Plugin.skill), else a knowledge page of kind skill by that slug. It came
-  here from the house agent's plugin when that moved out of core (assistant/README.md).
+  here from the house agent's plugin when that moved out of core (to the Rookie repo, github.com/Bake-Ware/rookie).
 
 The persistent job "Agent runs" (`agent.follow`, shipped in plugin.json: what runs as long as the hub runs is a
 job people can see, Bake 10 Dec) follows every live run's stream. Each change of state is an event on the bus,

@@ -1,5 +1,5 @@
 /* The phone app's QR code, download button and install line (brief AP1), drawn into a container:
-   on the public page /app, in Settings > Phone app, and in an agent plugin's work pane (the Rook Assistant's [[open: app]]).
+   on the public page /app, in Settings > Phone app, and in an agent plugin's work pane (Rookie's [[open: app]]).
    What it shows comes from GET /app as JSON: whether the hub has the APK, and, for a person signed in,
    where it goes.
    The QR code is drawn here, from this page's own address, with no outside service. */

@@ -225,7 +225,7 @@ class Call:
     def has_users(self):
         """Whether any person is a user of this hub yet (not the system owner). Brief HA3: a plugin's
         first load on a data directory can tell a new hub (none) from one made before it (it has people);
-        the Rook Assistant's first-run setup does."""
+        Rookie's first-run setup does."""
         with self._hub._lock:
             return self._hub.auth.has_users()
 
@@ -256,7 +256,7 @@ class Call:
     def install_facts(self):
         """What the installer wrote about this hub in `<data>/install.json` (brief HA4: its folder, units,
         port, AI engine), as a dict; None for a hub no installer made, or a file that is not a JSON
-        object. Brief HA3: a plugin can hand it to an agent (the Rook Assistant's agent.setup does, as 0.5's
+        object. Brief HA3: a plugin can hand it to an agent (Rookie's agent.setup does, as 0.5's
         setup.json did)."""
         try:
             facts = json.loads((self._hub.state_dir / "install.json").read_text(encoding="utf-8"))

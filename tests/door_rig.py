@@ -1,6 +1,6 @@
 """A served hub, a person (Alice) with an agent token, one real worker approved over the real carrier,
 and calls through the MCP door (POST /mcp) as an agent with her token. It came out of the house agent's
-test (now assistant/tests/test_house_agent.py, whose Rig adds the house agent to this one) when the house
+test (now the Rookie repo's tests/test_house_agent.py, whose Rig adds the house agent to this one) when the house
 agent left core."""
 
 import asyncio

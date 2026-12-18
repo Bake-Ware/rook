@@ -2,8 +2,8 @@
 reached by one control (#nav-open) in a top bar that names the page, and it slides over the page when
 open; choosing a page closes it. Every core page fits in one column: nothing is wider than the screen
 and the page area never scrolls sideways (a table that cannot fit scrolls inside its own box). A wide
-screen is as it was: the sidebar a column, no top bar. (The Rook Assistant's dock at this width, its
-control clear of the top bar's: assistant/tests/test_dock_narrow.py.)
+screen is as it was: the sidebar a column, no top bar. (Rookie's dock at this width, its
+control clear of the top bar's: the Rookie repo's tests/test_dock_narrow.py.)
 
 In headless Chrome (tests/chrome.py); skipped where Chrome is not installed. With ROOK_DOCK_SHOTS set
 to a folder, the test leaves screenshots there."""

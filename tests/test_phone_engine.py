@@ -1,6 +1,6 @@
 """A phone must not be taken for an engine (brief AP6). Every Python worker gets agents-claude-code,
 and the Rook Android app's worker is a Python worker; an agent plugin with no engine worker named
-(the Rook Assistant's house agent, its `worker` setting blank) takes the one online worker that
+(Rookie's house agent, its `worker` setting blank) takes the one online worker that
 announces agents-claude-code.turn. A phone cannot
 run Claude Code, so on the app (where Chaquopy's `java` module imports) the plugin announces nothing,
 and a hub with one PC worker and a phone still has one engine.

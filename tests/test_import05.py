@@ -224,7 +224,7 @@ def test_import_dry_run_then_apply_then_again(tmp_path):
             assert value not in path.read_text()
     seen = counts(first)
     assert seen[("secrets", "secrets")] == (3, 3, 0)
-    assert seen[("jobs", "jobs")] == (9, 2, 0)            # every-quarter and remote-voice call the assistant's caps
+    assert seen[("jobs", "jobs")] == (9, 2, 0)            # every-quarter and remote-voice call Rookie's caps
 
     hub = Hub(data, vault_key_file=key)
     try:
@@ -245,7 +245,7 @@ def test_import_dry_run_then_apply_then_again(tmp_path):
         assert jobs["secret-ref"]["call"]["args"] == {"token": "secret:gh-token"}
         assert jobs["secret-ref"]["match"]["event"] == "manual"
         assert not {"secret-in-text", "on-button", "weekly", "scripted", "not-here", "gone"} & set(jobs)
-        # the house agent's and remote voice's jobs wait for the Rook Assistant (assistant/tests/test_import05_house.py)
+        # the house agent's and remote voice's jobs wait for Rookie (the Rookie repo's tests/test_import05_house.py)
         assert not {"every-quarter", "remote-voice"} & set(jobs)
         notes = " ".join(report["steps"]["jobs"]["notes"])
         assert "agent.chat.send" in notes and "remote-voice.hear" in notes, notes
@@ -366,7 +366,7 @@ def test_a_credential_setting_with_a_counterpart_names_a_vault_secret(tmp_path):
 def test_a_live_person_is_found_here_whatever_the_case_of_the_name(tmp_path):
     """Live hub.yaml names `bake`; the new hub's owner signed up as `Bake`. Every step finds him: his tokens and
     the jobs he made (the flip's dry run, 11 Dec); his own settings and his conversation with the house agent,
-    on a hub with the Rook Assistant: assistant/tests/test_import05_house.py."""
+    on a hub with Rookie: the Rookie repo's tests/test_import05_house.py."""
     make_live(tmp_path / "live")
     run(COPY, "--hub", tmp_path / "live", "--to", tmp_path / "copy", "--keys")
     data, key, out = tmp_path / "hub", tmp_path / "vault.key", tmp_path / "out"

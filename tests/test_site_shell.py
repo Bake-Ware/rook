@@ -1,7 +1,7 @@
 """A plugin's shell part (house agent brief HA1; 0.5's manifest `shell:`): stylesheets and classic
 scripts the site loads on every page once a person is signed in, in the manifest's order, driven
-through real HTTP on localhost. The Rook Assistant's `agents` plugin ships its chat dock this way
-(assistant/tests/test_assistant_site.py); core ships none."""
+through real HTTP on localhost. Rookie's `agents` plugin ships its chat dock this way
+(the Rookie repo's tests/test_assistant_site.py); core ships none."""
 
 import asyncio
 import json

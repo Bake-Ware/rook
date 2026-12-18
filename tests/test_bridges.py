@@ -273,7 +273,7 @@ def test_telegram_links_an_account_by_code_and_sends_to_the_person(tmp_path):
 def test_telegram_messages_are_events_and_reach_an_agent_only_when_one_is_set(tmp_path):
     """chat_agent is blank by default: a linked person's message is an event and nothing answers it. Set to an
     agent with no plugin serving agent.chat.send (core has none), the bot says it couldn't answer, and why.
-    The house agent answering it: assistant/tests/test_bridges_house.py."""
+    The house agent answering it: the Rookie repo's tests/test_bridges_house.py."""
     async def body(rig, tg, dc):
         await telegram_on(rig, tg)
         tg.write("hello from a stranger", user=77, name="stranger")

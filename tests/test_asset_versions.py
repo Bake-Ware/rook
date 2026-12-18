@@ -7,8 +7,8 @@ files that way and carries an import map from each plain address to its versione
 module's `import ... from '/site/shell.js'` reaches the address the page loaded; /api/session gives
 plugins' files versioned. A file asked for at its current version may be kept for good; the same
 file without a version (or at an old one) is no-cache, as before. The last test walks every address
-the shell, core's pages, a plugin's shell part and a plugin's page load in headless Chrome. The Rook
-Assistant's dock and first-run files are checked the same way in assistant/tests/test_assistant_site.py."""
+the shell, core's pages, a plugin's shell part and a plugin's page load in headless Chrome.
+Rookie's dock and first-run files are checked the same way in the Rookie repo's tests/test_assistant_site.py."""
 
 import asyncio
 import hashlib
@@ -244,8 +244,8 @@ def test_a_new_hubs_setup_page_loads_every_file_at_its_version(tmp_path):
 
 async def first_run(tmp_path):
     """A new hub started as the installer starts it, and a fresh browser on `/`: the setup page (core's
-    first-user page) and all it loads come at their versions, as everything else. The Rook Assistant's
-    first-run wizard is checked so in assistant/tests/test_assistant_site.py."""
+    first-user page) and all it loads come at their versions, as everything else. Rookie's
+    first-run wizard is checked so in the Rookie repo's tests/test_assistant_site.py."""
     from test_first_run import Started
     from chrome import Chrome
     data, key = tmp_path / "data", tmp_path / "keys" / "vault.key"
