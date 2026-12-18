@@ -10,7 +10,7 @@ Every row has exactly one status:
 
 - **Covered: IDs.** A plan line describes the thing. The old system may still do it differently; section 2 lists where.
 - **Out by decision.** The row quotes the plan text that leaves it out. Usually that is an item under "Explicitly out this round" or a LATER line. A few rows instead quote a plan line that rejects the thing outright: P7 "No versions card", J6 "No workflow DSL in the hub", or the Build rule "No gates, limits, expiries, approvals or review processes until core is stable. Hardening is a later pass." These rows quote that line, so it is clear where each one comes from.
-- **Agents or Workbench.** It belongs to the plans that come after core: the house agent, Rookie, huddles, agent memory, voice, chat bridges, tasks, knowledge or the sessions views. It is not missing; it is listed so it carries forward.
+- **Agents or Workbench.** It belongs to the plans that come after core: the house agent, Rookie, huddles, agent memory, voice, chat bridges, tasks, knowledge or the sessions views. It is not missing; it is listed so it carries forward. In this repository the house agent, Rookie, its dock, memory and first-run setup, attention and voice are the Rook Assistant's, in `assistant/` (`assistant/README.md`), not core.
 - **Not covered.** PLAN.md does not mention it. Where something might belong to the Agents plan but is not one of the areas above, it is marked Not covered with a note, so that nothing is filed away without a decision.
 
 Row IDs: `CAP-` rows are cap families, and each one counts caps in both versions. Rows ending in `4` (for example `HUB4-`, `PAGE4-`) are 0.4. Rows ending in `5` are 0.5.
