@@ -1,6 +1,6 @@
 #!/usr/bin/env node
-// Bakes Rookie (the house agent's avatar) for the mote's screen: runs the hub site's own
-// hub/rook_hub/defaults/agents/shell/rookie.js, draws every frame of every state with its pixel
+// Bakes Rookie (the house agent's avatar) for the mote's screen: runs the Rook Assistant's own
+// assistant/plugins/agents/shell/rookie.js, draws every frame of every state with its pixel
 // style, and writes them as palette cells with the themes' colours in RGB565.
 //
 //     node firmware/mote/scripts/gen_rookie.js          # writes firmware/mote/src/rookie_frames.h
@@ -14,7 +14,7 @@ const path = require('path');
 const vm = require('vm');
 
 const root = path.resolve(__dirname, '..', '..', '..');
-const source = path.join(root, 'hub', 'rook_hub', 'defaults', 'agents', 'shell', 'rookie.js');
+const source = path.join(root, 'assistant', 'plugins', 'agents', 'shell', 'rookie.js');
 const target = path.join(__dirname, '..', 'src', 'rookie_frames.h');
 
 // rookie.js wants a browser: a window, a document that makes canvases, and a timer. The canvas
