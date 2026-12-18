@@ -6,6 +6,12 @@
 // its address and whether this firmware serves it yet (device.info says which answer); begin(),
 // for pins of parts this firmware leaves alone; with ROOK_BOARD_BATTERY, the battery sense
 // (BAT_ADC, BAT_DIVIDER); and, with ROOK_BOARD_BUTTON, a button for the interface (BUTTON_BOOT).
+//
+// The screen is an ST7789 on SPI unless the profile says ROOK_BOARD_CO5300 (an AMOLED on QSPI,
+// drawn at 1/LCD_SCALE and sent enlarged). ROOK_BOARD_ROUND: the glass is a circle, and the
+// interface keeps inside it. ROOK_BOARD_TOUCH: a touch panel (TOUCH_*) whose taps and swipes
+// are the interface's keys. ROOK_BOARD_PWR_KEY: a second key (BUTTON_PWR) and the latch that
+// keeps the board on on battery (BAT_EN).
 #pragma once
 #include <cstdint>
 
@@ -20,6 +26,8 @@ struct Part {
 
 #if defined(ROOK_BOARD_WAVESHARE_S3_LCD_147B)
 #include "boards/waveshare_s3_lcd_147b.h"
+#elif defined(ROOK_BOARD_WAVESHARE_S3_TOUCH_AMOLED_132)
+#include "boards/waveshare_s3_touch_amoled_132.h"
 #else
 #error "No board profile: build an env of platformio.ini, which sets -DROOK_BOARD_..."
 #endif
