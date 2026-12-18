@@ -1,0 +1,6 @@
+{
+  "name": "inventory",
+  "version": "0.1.0",
+  "hub": {"module": "hub.py"},
+  "skill": "skills/inventory.md"
+}
