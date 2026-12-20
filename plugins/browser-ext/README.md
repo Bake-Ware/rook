@@ -2,8 +2,8 @@
 
 The browser plugin (`hub/rook_hub/defaults/browser`) gives agents a Chrome of their own on a worker. This
 plugin is the other half: the Rook extension, installed by a person in the Chrome they already use (their
-profile, their sign-ins), lets agents on the band act in it, on the sites that person allowed, until they
-press Stop. The caps are the browser plugin's under `browser-ext.`, with its arguments, so one skill
+profile, their sign-ins), lets agents on the band act in it, on every site (the default) or only the
+sites that person allowed, until they press Stop. The caps are the browser plugin's under `browser-ext.`, with its arguments, so one skill
 covers both (`skills/browser-ext.md` says what differs).
 
 It is **not a default plugin**: it reaches a person's real browser, and it needs that person to install
@@ -39,15 +39,27 @@ starts when the person presses Connect and ends when they press Stop or close Ch
    folder setup named (`<worker state>/plugins/browser-ext/extension`). They can also download the zip from
    the hub at `/browser-ext/extension.zip` and load the unzipped folder.
 3. They pin the Rook button (puzzle-piece menu) and press **Connect**.
-4. They allow sites: "Allow this tab" or "Always allow" in the toolbar popup on that tab, or the options page.
+4. Nothing more to allow: "Allow every site" is on by default. A person who wants a list instead turns it
+   off (popup or options page) and allows sites: "Allow this tab" or "Always allow" in the toolbar popup on
+   that tab, or the options page.
 5. For `eval` and `wait {js}`: Chrome's **Allow User Scripts** switch for Rook (chrome://extensions, Rook,
    Details; Chrome 135 or later).
 
-An update: `browser-ext.setup` again, then the reload arrow on Rook's card in chrome://extensions.
+An update: `browser-ext.setup` again, then `browser-ext.reload` on the same worker: the extension calls
+`chrome.runtime.reload()`, Chrome loads the new files with every tab left open, and it links again by itself
+(once-allowed tabs are forgotten, as at a browser restart). An extension older than 0.2.0 has no reload,
+so for that one update the person presses the reload arrow on Rook's card in chrome://extensions.
+Chrome keeps an unpacked extension that reloads itself only while Developer mode is on, as it is in any
+browser where a person loaded Rook unpacked; with it off, Chrome drops the extension on reload.
 
 ## What keeps it the person's browser
 
-- **Nothing is drivable until the person allows it.** Sites are allowed per origin
+- **Every site, or only the sites the person allows: their switch.** "Allow every site" (`everywhere` in
+  the extension's `storage.local`) is **on by default** (Bake, 19 Dec 2026: agents act on every site, not
+  only listed ones), so an install that never set it, new or updated, has it on. With it on, any http or
+  https tab is drivable; everything below still holds (Chrome's own pages stay out of reach, the badge and
+  the Rook group show, Stop cuts it all). The person turns it off in the popup or on the options page.
+- **With it off, nothing is drivable until the person allows it.** Sites are allowed per origin
   (`https://mail.example.com`), always (kept) or for one tab once. "Allow this tab" (the popup's first
   button) lasts while that tab stays on that site: it ends when the tab goes to another site, closes, the
   browser restarts or Stop is pressed, and a tab that comes back to the site is not allowed again. It is
@@ -55,7 +67,7 @@ An update: `browser-ext.setup` again, then the reload arrow on Rook's card in ch
   at; "Always allow" is a separate, deliberate click. Every action is checked against the list in the
   service worker and again inside the page (`location.origin`), so a tab that moved in between is refused.
   Navigating to a site that is not allowed is refused before it happens. A refusal says how to allow it.
-- **Only the person can change that list.** The service worker takes changes only from the extension's own
+- **Only the person can change that switch and list.** The service worker takes changes only from the extension's own
   pages; the scripts it injects into pages cannot read or write its store (`storage.local` is limited to
   trusted contexts, checked by a test on Chrome 149).
 - **The person sees it.** The toolbar badge reads ON while agents can reach the browser and ACT while one

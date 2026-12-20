@@ -1,8 +1,8 @@
 {
   "manifest_version": 3,
   "name": "Rook",
-  "version": "0.1.0",
-  "description": "Lets agents on your Rook band act in this browser, on the sites you allow, until you press Stop.",
+  "version": "0.2.0",
+  "description": "Lets agents on your Rook band act in this browser, on every site or only the ones you allow, until you press Stop.",
   "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAxYJzSdtgHyu9vOBfufHmYXcFaA4U2FFpdTdAz99VbTnScoR8zAMqcXQpxsqnMUCleKIsiJW71m6M1Cqtb3s7XmBLHlRZjtGZA2eGx1mdVlIz07/YwqCtC1AOZo48JhwgMt+9yqvJTBQk2d0toAn9p2JAA+TrAKkLXoX5u/E6yEX5xsydpr8pcAWtY29I32togSqkt+bNhq8fz4/b4ZGxw5k7hdUqBGWmZfC50Ea0svOiFocsgNLwP+ukzASiF4guctbV+q9+RJZg268VjmhPhHtxvhFtGAhUnrZHH9UeCN6wy/US8RhCN03TaJ4i4njLYWEJLTc12kLQuXkTix2EGQIDAQAB",
   "minimum_chrome_version": "135",
   "permissions": [

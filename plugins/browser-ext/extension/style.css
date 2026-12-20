@@ -17,3 +17,4 @@ ul { list-style: none; padding: 0; margin: 0; }
 li { display: flex; justify-content: space-between; gap: 8px; padding: 3px 0; border-bottom: 1px solid #eee; }
 input[type=text] { font: inherit; padding: 4px 6px; border: 1px solid #c8ccd0; border-radius: 6px; flex: 1; min-width: 160px; }
 code { font-size: 12px; }
+label.switch { display: flex; gap: 6px; align-items: center; font-weight: 600; margin: 8px 0; cursor: pointer; }

@@ -9,10 +9,14 @@
   <div class="row"><input id="name" type="text"><button id="save-name">Save</button></div>
   <p class="muted">Agents pick this browser by this name (<code>session</code>) when several are linked to one computer.</p>
 
-  <h2>Sites agents may act on</h2>
+  <h2>Every site</h2>
+  <label class="switch"><input id="everywhere" type="checkbox"> Allow every site</label>
+  <p class="muted">On: agents may load, read and act on any http or https site in this browser. Off: only the sites below and tabs you allow once; anything else is refused and they are told to ask you. Either way Chrome's own pages stay out of reach, you see what they do, and Stop cuts them off.</p>
+
+  <h2>Sites always allowed</h2>
   <ul id="sites"></ul>
   <div class="row"><input id="site" type="text" placeholder="example.com"><button id="allow" class="primary">Allow</button></div>
-  <p class="muted">Agents may load, read and act on these sites only. Anything else is refused and they are told to ask you.</p>
+  <p class="muted">Kept for when "Allow every site" is off.</p>
 
   <h2>Tabs allowed once</h2>
   <ul id="once"></ul>

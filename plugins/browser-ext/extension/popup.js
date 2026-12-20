@@ -4,6 +4,7 @@ let tabId = null;
 
 function render(state) {
   showLink(state);
+  showEverywhere(state, render);
   showLog($('log'), state.log, 5);
   const here = $('here');
   here.replaceChildren();
@@ -20,6 +21,10 @@ function render(state) {
     b.addEventListener('click', () => fn().then(render, said));
     row.append(b);
   };
+  if (tab.allowed === 'always' && state.everywhere) {
+    here.append(Object.assign(document.createElement('p'), {textContent: 'Agents may act on this site: every site is allowed.'}));
+    return;
+  }
   if (tab.allowed) {
     here.append(Object.assign(document.createElement('p'), {textContent: tab.allowed === 'always'
       ? 'Agents may act on this site.' : 'Agents may act in this tab while it stays on this site.'}));

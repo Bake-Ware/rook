@@ -20,6 +20,15 @@ function showLink(state) {
   $('connect').hidden = state.on;
 }
 
+// The "Allow every site" switch (popup and options page). Wired once; each render sets it.
+function showEverywhere(state, render) {
+  const box = $('everywhere');
+  box.checked = !!state.everywhere;
+  if (box.dataset.wired) return;
+  box.dataset.wired = '1';
+  box.addEventListener('change', () => ask('everywhere', {on: box.checked}).then(render, said));
+}
+
 function line(text, button, onClick) {
   const li = document.createElement('li');
   const span = document.createElement('span');
