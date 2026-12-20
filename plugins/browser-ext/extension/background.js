@@ -7,18 +7,25 @@
 // the link. It is open only after the person presses Connect, and stays open (across browser restarts)
 // until they press Stop.
 //
-// What agents may touch. Only tabs on a site the person allowed: always (the options page, or "Always
-// allow" in the toolbar popup), or this tab once (the popup's "Allow this tab": that tab, while it stays
-// on that site; gone when it leaves the site, closes, the browser restarts, or Stop is pressed). Checked
-// here before every action and again inside the page, so a tab that moved to another site in between is
-// refused there too. Chrome's own pages, the Web Store and other extensions' pages are out of every
-// extension's reach anyway.
+// What agents may touch. With "Allow every site" on (`everywhere`, kept in chrome.storage.local), any
+// http or https site. It is ON by default (Bake, 19 Dec 2026: agents act on every site, not only listed
+// ones): an install that never set it, new or updated, has it on with nothing to click. The person turns it
+// off on the options page or in the toolbar popup. With it off, only tabs on a site the person allowed:
+// always (the options page, or "Always allow" in the toolbar popup), or this tab once (the popup's "Allow
+// this tab": that tab, while it stays on that site; gone when it leaves the site, closes, the browser
+// restarts, or Stop is pressed). Checked here before every action and again inside the page, so a tab that
+// moved to another site in between is refused there too. Either way, Chrome's own pages, the Web Store and
+// other extensions' pages are out of every extension's reach, and nothing but http and https is touched.
 //
 // What the person sees. The toolbar badge says ON while agents can reach this browser and ACT while one
 // is acting; tabs agents act in go into an orange tab group named Rook ("Rook: acting" while a call
 // runs); the popup and options page list what was done (cap and site: never typed text or page
 // content). Stop cuts the link at once: every call in flight is dropped, once-allowed tabs are
-// forgotten, the Rook group is taken apart.
+// forgotten, the Rook group is taken apart. All of this holds with "Allow every site" on too.
+//
+// Updating. browser-ext.setup unpacks a newer extension over the folder Chrome loaded; browser-ext.reload
+// then has this extension call chrome.runtime.reload() (Chrome reads the new files, the tabs stay open),
+// and it links again by itself if the person left it on. Once-allowed tabs are forgotten, as at a restart.
 
 'use strict';
 
@@ -38,7 +45,7 @@ const running = new Map();               // call id -> {cancelled, generation}
 
 // -------------------------------------------------------------- state
 
-const LOCAL = {on: false, name: 'chrome', sites: []};          // the person's choices, kept
+const LOCAL = {on: false, name: 'chrome', sites: [], everywhere: true};   // the person's choices, kept
 const SESSION = {once: {}, current: null, nextRef: 1, held: [], log: []};   // this browser run's
 
 async function local() { return Object.assign({}, LOCAL, await chrome.storage.local.get(Object.keys(LOCAL))); }
@@ -65,18 +72,24 @@ function siteFrom(text) {
   return siteOf(text);
 }
 
+// Whether agents may act on `site` (an http or https origin) always: every site, or one the person listed.
+function always(site, l) {
+  return !!site && (l.everywhere || l.sites.includes(site));
+}
+
 async function allowedHow(tab) {
   const site = siteOf(tab.url || tab.pendingUrl || '');
   if (!site) return null;
-  if ((await local()).sites.includes(site)) return 'always';
+  if (always(site, await local())) return 'always';
   return (await session()).once[tab.id] === site ? 'once' : null;
 }
 
 function refusal(site, name) {
-  return `${site || 'that page'} is not on the sites the person allowed in this browser (${name}), so agents ` +
-    'cannot act there. Only the person at this browser can allow it: on that tab they click the Rook button ' +
-    'in the toolbar and choose "Allow this tab" (this visit) or "Always allow", or add the site on the Rook ' +
-    "extension's options page.";
+  if (!site) return `agents act on http and https pages only, not on that page in this browser (${name})`;
+  return `${site} is not on the sites the person allowed in this browser (${name}), and "Allow every site" is ` +
+    'off there, so agents cannot act on it. Only the person at this browser can allow it: they turn "Allow every ' +
+    'site" back on (the Rook button in the toolbar, or the Rook options page), or on that tab click the Rook ' +
+    'button and choose "Allow this tab" (this visit) or "Always allow", or add the site on the options page.';
 }
 
 // -------------------------------------------------------------- what the person sees
@@ -87,7 +100,8 @@ async function badge() {
   await chrome.action.setBadgeText({text});
   await chrome.action.setBadgeBackgroundColor({color: acting ? '#c2410c' : link.state === 'on' ? '#15803d' : '#6b7280'});
   await chrome.action.setTitle({title: link.state === 'on'
-    ? (acting ? 'Rook: an agent is acting in this browser' : 'Rook: agents on your band can act on the sites you allowed')
+    ? (acting ? 'Rook: an agent is acting in this browser' : (await local()).everywhere
+      ? 'Rook: agents on your band can act on every site' : 'Rook: agents on your band can act on the sites you allowed')
     : link.state === 'failed' ? 'Rook: not linked (' + link.why + ')' : 'Rook: off'});
   const {held} = await session();
   await titleGroups(acting ? 'Rook: acting' : 'Rook', held);
@@ -134,6 +148,14 @@ async function release() {
       if (group && group.title.startsWith('Rook')) await chrome.tabs.ungroup(id);
     } catch (e) { /* closed */ }
   }
+  // Rook's own groups whose tabs this run no longer lists (the list goes at a reload or browser restart).
+  try {
+    for (const group of await chrome.tabGroups.query({color: 'orange'})) {
+      if (group.title !== 'Rook' && group.title !== 'Rook: acting') continue;
+      const ids = (await chrome.tabs.query({groupId: group.id})).map(t => t.id);
+      if (ids.length) await chrome.tabs.ungroup(ids);
+    }
+  } catch (e) { /* gone meanwhile */ }
   await chrome.storage.session.set({held: [], current: null});
 }
 
@@ -421,7 +443,8 @@ const CAPS = {
   },
 
   async goto(args, job) {
-    const {name, sites} = await local();
+    const l = await local();
+    const {name} = l;
     const s = await session();
     let tab = null;
     if (['back', 'forward', 'reload'].includes(args.url)) {
@@ -444,7 +467,7 @@ const CAPS = {
     const site = siteOf(args.url);
     job.site = site;
     if (!site) throw new Error('agents may load http and https addresses only, not ' + args.url);
-    const ok = sites.includes(site) || (tab && s.once[tab.id] === site && siteOf(tab.url) === site);
+    const ok = always(site, l) || (tab && s.once[tab.id] === site && siteOf(tab.url) === site);
     if (!ok) throw new Error(refusal(site, name) + (tab && s.once[tab.id] ? ' (this tab was allowed once for ' +
       s.once[tab.id] + ' only)' : ''));
     alive(job);
@@ -492,7 +515,7 @@ const CAPS = {
     await settle(tab.id, seen, job);
     if (point.opens && seen.popped == null) {
       const site = siteOf(point.opens);
-      if (site && (await local()).sites.includes(site)) {
+      if (always(site, await local())) {
         const made = await chrome.tabs.create({url: point.opens, openerTabId: tab.id, active: false, windowId: tab.windowId});
         const waiting = watchLoad(made.id);
         waiting.started = true;
@@ -633,6 +656,13 @@ const CAPS = {
     await badge();
     return {released: true};
   },
+
+  // Load the files browser-ext.setup unpacked last: answer first, then reload. The link drops and comes
+  // back by itself (the person's `on` is kept); the tabs stay as they are.
+  async reload() {
+    setTimeout(() => chrome.runtime.reload(), 1000);
+    return {reloading: true, version: VERSION};
+  },
 };
 
 async function statusOf(tabId) {
@@ -744,6 +774,11 @@ async function person(message) {
       if (message.tab != null) await chrome.storage.session.set({current: message.tab});
       break;
     }
+    case 'everywhere': {
+      if (typeof message.on !== 'boolean') throw new Error('on: true or false');
+      await chrome.storage.local.set({everywhere: message.on});
+      break;
+    }
     case 'remove-site': {
       const {sites} = await local();
       await chrome.storage.local.set({sites: sites.filter(x => x !== message.site)});
@@ -765,7 +800,8 @@ async function person(message) {
   }
   const once = [];
   for (const [id, site] of Object.entries(now.once)) once.push({tab: Number(id), site});
-  return {link, version: VERSION, on: l.on, name: l.name, sites: l.sites, once, tab, log: now.log, acting: running.size};
+  return {link, version: VERSION, on: l.on, name: l.name, sites: l.sites, everywhere: l.everywhere, once, tab, log: now.log,
+    acting: running.size};
 }
 
 // -------------------------------------------------------------- tabs coming and going
