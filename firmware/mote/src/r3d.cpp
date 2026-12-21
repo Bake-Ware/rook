@@ -437,6 +437,7 @@ void Scene::clear() {
     curved = ring_on = false;
     sh_a = 0;
     word = cap = nullptr;
+    marks_n = 0;
     sp_ = sinf(pitch);
     cp_ = cosf(pitch);
 }
@@ -841,6 +842,12 @@ void Scene::band(int b, uint16_t* out, int who) {
     if (word) {
         for (int k = 0; k < 4; k++) mask(out, y0, y1, word, word_x + (k & 1 ? 3 : -2), word_y + (k & 2 ? 3 : -2), word_w, word_h, word_e, 32);
         mask(out, y0, y1, word, word_x, word_y, word_w, word_h, word_c, 32);
+    }
+    for (int i = 0; i < marks_n; i++) {
+        const Mark& k = marks[i];
+        if (k.m) { mask(out, y0, y1, k.m, k.x, k.y, k.w, k.h, k.c, (int)(k.a * 32)); continue; }
+        for (int y = k.y > y0 ? k.y : y0; y <= y1 && y < k.y + k.h; y++)
+            for (int x = k.x; x < k.x + k.w; x++) { uint16_t& o = out[(y - y0) * W + x]; o = blend(o, k.c, (int)(k.a * 32)); }
     }
     if (cap) mask(out, y0, y1, cap, cap_x, cap_y, cap_w, cap_h, cap_c, (int)(cap_a * 32));
 }

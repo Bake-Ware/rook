@@ -8,6 +8,7 @@
 #include <string>
 #include <vector>
 #include "r3d.h"
+#include "rookie_sound.h"
 
 class Rookie3D : public r3::FacePainter {
 public:
@@ -28,6 +29,15 @@ public:
     float power() const { return power_; }               // 0 to 1: how lit the glass should be (0: he is away)
 
     const char* shout() const;                            // an action word to letter over him now, or null
+
+    // The light round the glass as a gauge, 0 to 1, for as long as it is asked for; shown is how much of it.
+    void gauge(float value, float shown) { gauge_ = value; gauge_a_ = shown; }
+    uint16_t text_color() const { return bright_ ? c_dark_ : c_white_; }   // to be read against what is behind him
+
+    // What was to be heard in the last frame(), for a RookieSound to play.
+    struct Heard { uint8_t cue; int8_t p; };
+    int heard() const { return heard_n_; }
+    const Heard& heard(int i) const { return heard_[i]; }
 
     // Move him on by dt seconds and lay the picture out; then take its bands from scene.
     void frame(float dt);
@@ -53,6 +63,8 @@ private:
     void paint();                                        // materials and what is behind him
     void act(Pose& q, float dt);
     void props(float dt);
+    void sounds(float dt);
+    void say(uint8_t c, int p = 0) { if (heard_n_ < 8) heard_[heard_n_++] = {c, (int8_t)p}; }
     void bits(float dt);
     void ring();
     void orb();
@@ -80,6 +92,10 @@ private:
     static const int BITS = 60;
     Bit bit_[BITS];
     int bit_n_ = 0;
+    Heard heard_[8];
+    int heard_n_ = 0, syl_ = 0;
+    float spoke_ = 0, gauge_ = 0, gauge_a_ = 0;
+    bool bright_ = false;
 
     // the face, worked out once a frame
     struct Eye { float x, y, w, h, iw, ih; } eye_[2];

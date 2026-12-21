@@ -763,6 +763,10 @@ public:
         f.power = power_status(battery_v, usb);
         f.charging = f.power != "discharging";
 #endif
+#ifdef ROOK_BOARD_CO5300
+        if (speaker.ok()) f.volume = speaker.volume();
+        { Lock l(mu); stage.battery = f.battery ? f.percent : -1; stage.charging = f.charging; }
+#endif
         if (!parts_at || now - parts_at >= 10000) {
             Lock l(wire_mu);
             parts_here.clear();
@@ -805,12 +809,57 @@ public:
 #endif
         } else {
             ui.key(k);
+#ifdef ROOK_BOARD_CO5300
+            volume_step();
+#endif
         }
         dirty = true;
     }
 #ifdef ROOK_BOARD_CO5300
     // ---- the stage: Rookie in three dimensions, with the whole glass (stage.h) ----
     Stage stage;
+    Speaker speaker;
+    void volume(int v) {
+        speaker.volume(v);
+        nvs.put_int(NS, "volume", speaker.volume());
+        if (speaker.volume()) nvs.put_int(NS, "loud", speaker.volume());
+        stage.gauge = speaker.volume();
+        facts_at = 0;
+    }
+    void volume_step() {                              // the Settings tab's row: up by twenty, and round to none
+        if (!ui.volume_asked() || !speaker.ok()) return;
+        volume(speaker.volume() >= 100 ? 0 : speaker.volume() / 20 * 20 + 20);
+        speaker.play(cue::PING);
+    }
+    void mute() { volume(speaker.volume() ? 0 : nvs.get_int(NS, "loud", 60)); speaker.play(cue::PING); }
+    // A finger going round the rim turns the volume, a lap for all of it, from where it was. True
+    // while it does; the picture's middle is at 116.5 on both axes.
+    bool t_vol = false;
+    float t_ang = 0, t_ang0 = 0, t_r0 = 0, vol_f = 0;
+    bool rim(int x, int y, bool first) {
+        const float dx = x - 116.5f, dy = y - 116.5f, rad = sqrtf(dx * dx + dy * dy), a = atan2f(dx, -dy);
+        auto turn = [](float v) { return v > PI ? v - 2 * PI : v < -PI ? v + 2 * PI : v; };
+        if (first) { t_vol = false; t_ang = t_ang0 = a; t_r0 = rad; return false; }
+        if (!speaker.ok() || t_r0 < 88) return false;
+        Lock l(mu);
+        if (!stage_on()) return t_vol;
+        if (!t_vol) {
+            if (fabsf(turn(a - t_ang0)) * rad < 9 || fabsf(rad - t_r0) > 14) return false;
+            t_vol = true;
+            t_ang = t_ang0;
+            vol_f = speaker.volume();
+        }
+        vol_f += turn(a - t_ang) / (2 * PI) * 100;
+        vol_f = vol_f < 0 ? 0 : vol_f > 100 ? 100 : vol_f;
+        t_ang = a;
+        const int v = (int)(vol_f + .5f), was = speaker.volume();
+        if (v != was) {
+            speaker.volume(v);
+            if (v / 4 != was / 4) speaker.play(cue::TICK, v / 4 & 1);
+        }
+        stage.gauge = v;
+        return true;
+    }
     bool stage_was = false;
     // It gives way to text put on the screen and to an update's card.
     bool stage_on() { return stage.mode != Stage::OFF && !stage.failed && !showing_text && up_state != "receiving" && up_state != "restarting"; }
@@ -838,6 +887,7 @@ public:
         if (!t.empty()) stage.theme = t;
         stage.pinned = !l.empty();
         stage.mode = (uint8_t)nvs.get_int(NS, "stage", Stage::LIVE);
+        if (speaker.begin(wire_mu, nvs.get_int(NS, "volume", 60))) stage.speaker = &speaker;
     }
     // One frame of it, when it has the screen. True: it had.
     bool stage_tick(uint32_t now) {
@@ -945,6 +995,7 @@ public:
     bool t_dragged = false;
     uint64_t t_since = 0, t_polled = 0;
 
+    bool t_fresh = false;                         // the finger has only just come down
     void touch_begin() {
         pinMode(board::TOUCH_INT, INPUT_PULLUP);
         pinMode(board::TOUCH_RST, OUTPUT);
@@ -976,13 +1027,20 @@ public:
             if (board::TOUCH_MIRROR) { gx = board::LCD_W - gx; gy = board::LCD_H - gy; }
             int x, y;
             screen.to_picture(gx, gy, x, y);
-            if (!t_down) { t_down = true; t_since = now; t_x0 = t_step_x = x; t_y0 = y; t_dragged = false; }
+            if (!t_down) { t_down = true; t_since = now; t_x0 = t_step_x = x; t_y0 = y; t_dragged = false; t_fresh = true; }
             t_x = x;
             t_y = y;
             t_misses = 0;
+#ifdef ROOK_BOARD_CO5300
+            if (rim(x, y, t_fresh)) { t_fresh = false; return; }
+            t_fresh = false;
+#endif
             drag();
         } else if (t_down && ++t_misses >= 2) {   // two reads without the finger: let go
             t_down = false;
+#ifdef ROOK_BOARD_CO5300
+            if (t_vol) { t_vol = false; touches++; touch_last = "volume"; volume(speaker.volume()); return; }
+#endif
             gesture(now - t_since);
         }
     }
@@ -1044,11 +1102,16 @@ public:
                 showing_text = false;
                 text_until = 0;
 #ifdef ROOK_BOARD_CO5300
+            } else if (stage_on() && speaker.ok() && t_y0 >= 200 && std::abs(t_x0 - 116) < 52) {
+                mute();                               // on the speaker and the battery at the foot
             } else if (stage_on() || (ui.tab() == 1 && !ui.on_strip(t_y0))) {
                 key(ui::KEY_OK);
 #endif
             } else {
                 ui.tap(t_x0, t_y0);
+#ifdef ROOK_BOARD_CO5300
+                volume_step();
+#endif
             }
             dirty = true;
         }
@@ -1325,11 +1388,13 @@ void Mote::caps(rc::Worker& w) {
                   }
               }
 #ifdef ROOK_BOARD_AUDIO
-              // The codec is fitted and named; nothing records or plays yet.
               JsonObject au = r["audio"].to<JsonObject>();
               au["codec"] = ROOK_BOARD_AUDIO;
-              au["served"] = false;
-              au["note"] = "microphone and speaker are on the board; this firmware has no voice path yet";
+              au["served"] = speaker.ok();
+              au["volume"] = speaker.volume();
+              au["cues"] = speaker.cues.load();
+              au["load"] = round(speaker.cost / 10.0) / 10.0;    // percent of one processor
+              au["note"] = "the speaker plays Rookie's sounds while he has the stage; the microphone is not used yet";
 #endif
               return true;
           });
@@ -1463,9 +1528,10 @@ void Mote::caps(rc::Worker& w) {
           "him (themes lists them) and is kept. With no arguments it only reports."
 #ifdef ROOK_BOARD_CO5300
           " stage gives him the whole glass in three dimensions: live (he does what state says), reel (he goes "
-          "through everything he can do) or off (the tabs), and is kept. There look is vinyl, metal, ink or holo, "
+          "through everything he can do) or off (the tabs), and is kept. There look is one of looks (each with its own sounds), volume is "
+          "how loud he is on the speaker (0 to 100; 0 is silent; kept), "
           "variant picks one of a state's ways of doing it, and states include enter, exit and hidden.",
-          R"({"type":"object","additionalProperties":false,"properties":{"state":{"type":"string"},"seconds":{"type":"number","minimum":0},"theme":{"type":"string"},"stage":{"type":"string","enum":["live","reel","off"]},"look":{"type":"string"},"variant":{"type":"integer","minimum":0}}})",
+          R"({"type":"object","additionalProperties":false,"properties":{"state":{"type":"string"},"seconds":{"type":"number","minimum":0},"theme":{"type":"string"},"stage":{"type":"string","enum":["live","reel","off"]},"look":{"type":"string"},"volume":{"type":"integer","minimum":0,"maximum":100},"variant":{"type":"integer","minimum":0}}})",
 #else
           ,
           R"({"type":"object","additionalProperties":false,"properties":{"state":{"type":"string"},"seconds":{"type":"number","minimum":0},"theme":{"type":"string"}}})",
@@ -1496,13 +1562,14 @@ void Mote::caps(rc::Worker& w) {
                   for (auto& x : Rookie3D::looks()) known = known || x == l;
                   if (!known && !l.empty()) {
                       c.message = "Rookie has no look called that.";
-                      c.next = "Give look as vinyl, metal, ink or holo (empty: the reel changes it as it likes).";
+                      c.next = "Give look as one of looks (empty: the reel changes it as it likes).";
                       return false;
                   }
                   if (known) stage.look = l;
                   stage.pinned = known;
                   nvs.put(NS, "look", l);
               }
+              if (!c.args["volume"].isNull()) volume(c.args["volume"] | 60);
               if (!c.args["stage"].isNull()) {
                   std::string m = c.args["stage"] | "";
                   stage_mode(m == "reel" ? Stage::REEL : m == "live" ? Stage::LIVE : Stage::OFF);
@@ -1532,6 +1599,7 @@ void Mote::caps(rc::Worker& w) {
 #ifdef ROOK_BOARD_CO5300
               c.result["stage"] = Stage::mode_name(stage.mode);
               c.result["look"] = stage.look;
+              c.result["volume"] = speaker.volume();
               JsonArray lk = c.result["looks"].to<JsonArray>();
               for (auto& x : Rookie3D::looks()) lk.add(x);
 #endif
@@ -1766,13 +1834,27 @@ static void console(const std::string& line) {
         if (what == "off" || what == "live" || what == "reel") mote.stage_mode(what == "off" ? Stage::OFF : what == "live" ? Stage::LIVE : Stage::REEL);
         else if (what == "look") mote.stage.look = arg, mote.stage.pinned = !arg.empty();
         else if (what == "theme") mote.stage.theme = arg;
+        else if (what == "volume") mote.volume(atoi(arg.c_str()));
+        else if (what == "cue") mote.speaker.play((uint8_t)atoi(arg.c_str()));
+#ifdef ROOK_AUDIO_TEST
+        else if (what == "hear") {                            // the room, then the look's motif, through the microphone
+            float a, b, x, y;
+            mote.speaker.hush();
+            delay(300);
+            mote.speaker.hear(1, 1000, a, x);
+            for (int i = 0; i < 3; i++) mote.speaker.play(cue::SIGN);
+            mote.speaker.hear(1, 1000, b, y);
+            say("heard: quiet " + std::to_string(a) + ", playing " + std::to_string(b));
+        }
+#endif
         else if (what == "state") {
             size_t c = arg.find(':');
             mote.stage.variant = c == std::string::npos ? -1 : atoi(arg.c_str() + c + 1);
             mote.stage.state = arg.substr(0, c);
             mote.stage.again = !arg.empty();
         }
-        say(std::string("stage ") + Stage::mode_name(mote.stage.mode) + ", " + mote.stage.look + ", " + mote.stage.theme);
+        say(std::string("stage ") + Stage::mode_name(mote.stage.mode) + ", " + mote.stage.look + ", " + mote.stage.theme + "; volume " + std::to_string(mote.speaker.volume()) + (mote.speaker.ok() ? "" : " (no codec)") +
+            ", cues " + std::to_string(mote.speaker.cues.load()) + ", us per 10 ms " + std::to_string(mote.speaker.cost.load()) + ", late " + std::to_string(mote.speaker.late.load()));
         if (Rookie3D* r = mote.stage.r) {                  // and where a frame's time goes, since last asked
             static uint32_t at = 0;
             uint32_t n = std::max<uint32_t>(1, mote.stage.frames - at);
@@ -1803,7 +1885,7 @@ static void console(const std::string& line) {
         say("commands: wifi <ssid> <password> | hub <url> | name <name> | token <join token> | rot <0-3> | "
             "theme <name> | tz <POSIX TZ> | forget | status | restart"
 #ifdef ROOK_BOARD_CO5300
-            " | stage off|live|reel | stage look|theme|state <name> | shot"
+            " | stage off|live|reel | stage look|theme|state <name> | stage volume <0-100> | shot"
 #endif
         );
     }

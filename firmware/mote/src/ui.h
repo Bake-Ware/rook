@@ -42,6 +42,7 @@ struct Facts {
     bool battery = false, charging = false;
     float volts = 0;
     int percent = 0;
+    int volume = -1;                                      // of the speaker, 0 to 100; -1: it has none
     std::string power;                                    // "charging", "fully-charged", "discharging"
     std::string update;                                   // "" when none: "receiving", "restarting", "failed"
     int update_percent = -1;
@@ -58,6 +59,8 @@ public:
     Rookie rookie;
 
     void facts(const Facts& f);
+    // True once after ok on the Settings tab's Volume row: it is to be stepped.
+    bool volume_asked() { bool a = volume_asked_; volume_asked_ = false; return a; }
     void key(Key k);
     // A touch let go where it was put down, at x, y of the picture: a tab in the strip opens it,
     // a row of a list is chosen (or, chosen already, is ok), anywhere else is ok.
@@ -86,6 +89,7 @@ public:
     std::string shown() const;                            // what the screen says, as text
 
 private:
+    bool volume_asked_ = false;
     struct Row {
         std::string label, value;
     };

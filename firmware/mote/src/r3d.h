@@ -183,6 +183,9 @@ public:
     int cap_x = 0, cap_y = 0, cap_w = 0, cap_h = 0;
     uint16_t cap_c = 0;
     float cap_a = 1;
+    // Small marks over the picture: a mask, or with none a plain box.
+    struct Mark { const uint8_t* m; int x, y, w, h; uint16_t c; float a; } marks[4];
+    int marks_n = 0;
     // And a word, the same way, with a dark edge.
     const uint8_t* word = nullptr;
     int word_x = 0, word_y = 0, word_w = 0, word_h = 0;

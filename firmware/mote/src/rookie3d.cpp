@@ -363,6 +363,7 @@ void Rookie3D::paint() {
     if (kawaii) { ground = ghost ? 0x2a2850 : lerp(lerp(T.rim, T.s, .35f), 0xffffff, .30f); halo = lerp(ground, 0xffffff, ghost ? .15f : .75f); hk = 1; pool = 0xffffff; pk = ghost ? .10f : .30f; }
     if (comic) { ground = lerp(T.rim, T.o, .86f); halo = lerp(T.rim, T.o, .45f); hk = 1.0f; hr = 250; pk = 0; }
     if (look_ == PIXEL || look_ == N64) { hk *= 1.2f; }
+    bright_ = ((ground >> 16 & 255) * 3 + (ground >> 8 & 255) * 6 + (ground & 255)) > 1500;
     scene.backdrop(W / 2.0f, 205, hr, halo, hk, foot.x, foot.y, 205, 52, pool, pk, ground, comic);
 }
 
@@ -1525,6 +1526,15 @@ void Rookie3D::ring() {
         scene.ring_d[i] = (uint8_t)clamp(d * 2, 0, 72);
         scene.ring_c[i] = c;
     }
+    if (gauge_a_ > 0) {                                       // a thick arc from the top, clockwise
+        scene.ring_on = true;
+        for (int i = 0; i < 128; i++) {
+            const float k = sat(gauge_ * 128 - i), lit = .22f + .78f * k;
+            scene.ring_a[i] = (uint8_t)(mix((float)scene.ring_a[i], lit * 32, gauge_a_));
+            scene.ring_d[i] = (uint8_t)(mix((float)scene.ring_d[i], 10 + 18 * k, gauge_a_));
+            scene.ring_c[i] = k > 0 ? c_acc_ : c_rim_;
+        }
+    }
 }
 
 // No figure: a lamp that says how things are.
@@ -1579,6 +1589,98 @@ void Rookie3D::wires() {
     }
 }
 
+// What he does, heard: each cue on the beat of the act() it goes with.
+void Rookie3D::sounds(float dt) {
+    using namespace cue;
+    const float t = t_;
+    auto step = [&](float period) { return (int)(t / period); };
+    // one of a list of moments in a loop
+    auto at = [&](float period, float when, uint8_t c, int p = 0) { if (every(period, dt, when)) say(c, p); };
+    switch (state_) {
+        case IDLE: {
+            if (idle_ < 0) break;
+            const float a = idle_t_, b = a - dt;
+            auto once = [&](float when, uint8_t c, int p = 0) { if (a >= when && b < when) say(c, p); };
+            if (idle_ == 0) { once(.05f, SPIN); once(1.0f, LAND); }
+            else if (idle_ == 1) { int i = (int)(a / .628f); if (i != (int)(b / .628f) && a < 4.9f) say(YOYO, i & 1 ? 1 : 0); }
+            else if (idle_ == 2) once(.35f, STRETCH);
+            else if (idle_ == 3) { int i = (int)(a / .4167f); if (i != (int)(b / .4167f)) say(JUGGLE, i % 3); }
+            else if (idle_ == 4) once(.12f, HELLO);
+            else { once(.5f, NOD); once(2.4f, START); }
+            break;
+        }
+        case LISTENING: at(5.2f, .10f, PING); break;
+        case THINKING: for (int i = 0; i < 3; i++) at(3.33f, .02f + .25f * i, DOT, i); break;
+        case WAITING:
+            if (every(.588f, dt, .02f) && fract(t / 4.4f) < .8f) say(TICK, step(.588f) & 1);
+            at(4.4f, 3.70f, FLIP);
+            break;
+        case CONFUSED: at(4, .12f, HUH); break;
+        case TALKING:
+            if (speak_ > .42f && spoke_ <= .42f) { syl_ = (syl_ * 5 + 3 + (int)(rnd() * 3)) & 7; say(SYL, syl_); }
+            spoke_ = speak_;
+            break;
+        case HAPPY_:
+            if (var_ == 0) { at(.82f, .10f, JUMP); at(.82f, .66f, LAND); at(1.64f, .30f, SPARKLE, step(1.64f)); }
+            else if (var_ == 1) { at(1.9f, .24f, SPIN); at(1.9f, .55f, SPARKLE, step(1.9f)); at(1.9f, 1.20f, LAND); }
+            else { at(KPI / 8, KPI / 8, CLAP, step(KPI / 8)); at(3.14f, .6f, SPARKLE, step(3.14f)); }
+            if (every(99, dt, .02f)) say(FANFARE);
+            break;
+        case ERROR_: at(1.6f, .02f, BUZZ); break;
+        case SLEEPING: at(4.654f, 1.16f, SNORE_OUT); at(4.654f, 3.55f, SNORE_IN); break;
+        case LOADING: at(.507f, .10f, TICK, step(.507f)); break;
+        case SEARCHING: at(2.73f, .10f, SCAN, step(2.73f) & 1); break;
+        case WEBSEARCH: at(2.417f, .15f, ORBIT); break;
+        case READING: at(3.4f, 2.78f, PAGE); break;
+        case WRITING: at(.84f, .03f, SCRATCH); break;
+        case DELETE_:
+            if (var_ == 0) { for (int i = 0; i < 3; i++) at(3.8f, .50f + .17f * i, FUSE, i); at(3.8f, 1.0f, PLUNGE); at(3.8f, 1.12f, BANG); at(3.8f, 3.18f, POP); }
+            else { at(2.7f, .12f, SWING); at(2.7f, .65f, SMASH); at(2.7f, 2.22f, POP); }
+            break;
+        case EXEC:
+            if (every(.105f, dt, .05f) && rnd() < .78f) say(TAP, (int)(rnd() * 40));
+            at(3.1f, 2.7f, DOT, 2);
+            break;
+        case DOWNLOADING: at(.9f, .45f, DROP); break;
+        case UPLOADING: at(.9f, .10f, LIFT); break;
+        case TESTING: at(4.8f, .72f, CHECK); at(4.8f, 1.82f, CROSS); at(4.8f, 2.92f, CHECK); at(4.8f, 3.62f, SPARKLE); break;
+        case DEPLOYING:
+            if (var_ == 0) { for (int i = 0; i < 3; i++) at(4.6f, .25f + .32f * i, FUSE, i); at(4.6f, 1.15f, LAUNCH); }
+            else at(1.5f, .04f, SHOVE);
+            break;
+        case SPAWNING: {
+            const float a = fract(t / 4.2f) * 4.2f;
+            if (a < 2.35f) { if (every(.175f, dt, .05f)) say(CRANK, (int)(a / .175f)); }
+            else { at(4.2f, 2.40f, BOING); for (int i = 1; i < 4; i++) at(4.2f, 2.40f + .42f * i, HOP); }
+            break;
+        }
+        case MESSAGING: at(3.6f, .30f, FWIP); at(3.6f, 3.25f, SPARKLE); break;
+        case LOCKING: at(3.0f, .70f, LOCK); break;
+        case MUSIC: {                                         // sixteen bars of nothing in particular, over a beat
+            static const int8_t tune[32] = {4, -9, 4, 5, 7, -9, 5, -9, 4, -9, 2, 4, 5, -9, -9, -9, 7, -9, 7, 9, 11, -9, 9, 7, 5, -9, 4, 2, 4, -9, -9, 2};
+            if (every(.238f, dt, .01f)) {
+                const int i = (int)((t - .01f) / .238f) & 31;
+                if (tune[i] > -9) say(NOTE, tune[i]);
+                if (i % 4 == 0) say(LAND);
+                else if (i % 4 == 2) say(TICK, 0);
+            }
+            break;
+        }
+        case WORKING: at(.74f, .562f, HAMMER); break;
+        case ::ENTER:
+            if (var_ == 1) { if (every(99, dt, .28f)) say(POOF); if (every(99, dt, .75f)) say(FANFARE); break; }
+            if (every(99, dt, .02f)) say(cue::ENTER, var_);
+            if (var_ == 4 && every(99, dt, .42f)) say(THOOM);
+            if (var_ == 4 && every(99, dt, .85f)) say(FANFARE);
+            break;
+        case ::EXIT:
+            if (var_ == 1) { if (every(99, dt, .04f)) say(POKE); if (every(99, dt, .42f)) say(POOF); break; }
+            if (every(99, dt, .04f)) say(cue::EXIT, var_);
+            break;
+        default: break;
+    }
+}
+
 // The comic's action words, on the beat of what he does.
 const char* Rookie3D::shout() const {
     if (look_ != COMIC) return nullptr;
@@ -1625,6 +1727,8 @@ void Rookie3D::frame(float dt) {
     eyes_ = NORMAL;
     face_ = EYES;
     act(goal_, dt);
+    heard_n_ = 0;
+    sounds(dt);
     if (blink_ > 0) {
         blink_ -= dt;
         for (float& o : goal_.open) o *= .04f;
