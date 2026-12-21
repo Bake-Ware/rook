@@ -70,7 +70,12 @@ public:
         status();
         lay_ms = lay_ms * .9f + (micros() - t1) * 1e-4f;
         triangles = r->scene.tris();
-        flip_ = rotation & 2;
+        turn_ = rotation & 3;
+        if ((turn_ & 1) && !spare_) {
+            spare_mu_ = xSemaphoreCreateMutex();
+            spare_ = (uint16_t*)fast(r3::W * r3::BH * 2);
+        }
+        if (!spare_) turn_ &= 2;
         uint32_t busy = 0;
         panel.stream_begin(r3::W, r3::H);
         me_ = xTaskGetCurrentTaskHandle();
@@ -80,7 +85,12 @@ public:
         while (sent_ < r3::BANDS) {
             int i = sent_;
             if (ready_[i & 3] == i + 1) {                  // the next to go out is drawn
-                panel.stream(buf_[i & 3], pixels(i), i == 0, i == r3::BANDS - 1);
+                if (turn_ & 1) {                           // a quarter turned: a strip of columns
+                    const int y = i * r3::BH, n = r->scene.band_rows(i);
+                    panel.stream_at(buf_[i & 3], turn_ == 1 ? r3::W - y - n : y, 0, n, r3::W);
+                } else {
+                    panel.stream(buf_[i & 3], pixels(i), i == 0, i == r3::BANDS - 1);
+                }
                 sent_ = i + 1;
                 xTaskNotifyGive(helper_);
             } else if (take(i)) {
@@ -128,14 +138,20 @@ public:
     const uint16_t* last_shot() const { return shot_ready_ ? shot_ : nullptr; }
 
 private:
-    int band_of(int i) const { return flip_ ? r3::BANDS - 1 - i : i; }
+    int band_of(int i) const { return turn_ == 2 ? r3::BANDS - 1 - i : i; }
     int pixels(int i) const { return r3::W * r->scene.band_rows(band_of(i)); }
     // The i-th band to go out, drawn and made ready to send.
     void draw(int i, uint16_t* px, int who) {
         const int b = band_of(i), n = pixels(i);
         r->scene.band(b, px, who);
         if (shot_ && shot_busy_) memcpy(shot_ + b * r3::BH * r3::W, px, n * 2);
-        if (flip_) for (int k = 0; k < n / 2; k++) { uint16_t v = px[k]; px[k] = px[n - 1 - k]; px[n - 1 - k] = v; }
+        if (turn_ & 2) for (int k = 0; k < n / 2; k++) { uint16_t v = px[k]; px[k] = px[n - 1 - k]; px[n - 1 - k] = v; }
+        if (turn_ & 1) {                                  // one spare band serves both processors: it is soon done
+            xSemaphoreTake(spare_mu_, portMAX_DELAY);
+            r3::quarter(px, spare_, n / r3::W);
+            xSemaphoreGive(spare_mu_);
+            return;
+        }
         uint32_t* w = (uint32_t*)px;                      // high byte first, two pixels at a time
         for (int k = 0; k < n / 2; k++) w[k] = ((w[k] & 0x00FF00FF) << 8) | ((w[k] >> 8) & 0x00FF00FF);
     }
@@ -372,7 +388,9 @@ private:
     portMUX_TYPE mux_ = portMUX_INITIALIZER_UNLOCKED;
     volatile int next_ = r3::BANDS, sent_ = 0;             // bands taken to draw; bands handed to the panel
     volatile int ready_[4] = {0, 0, 0, 0};                 // the band (from 1) each buffer holds, drawn
-    volatile bool flip_ = false;
+    uint16_t* spare_ = nullptr;
+    SemaphoreHandle_t spare_mu_ = nullptr;
+    volatile uint8_t turn_ = 0;                            // quarters, clockwise
     uint16_t* shot_ = nullptr;
     volatile bool shot_busy_ = false, shot_ready_ = false;
     GFXcanvas1 *cap_ = nullptr, *word_ = nullptr, *stat_ = nullptr;

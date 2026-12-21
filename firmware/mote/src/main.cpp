@@ -1797,7 +1797,15 @@ static void console(const std::string& line) {
         restart_soon("join token saved");
     } else if (verb == "rot" && !rest.empty()) {
         mote.nvs.put_int(NS, "rot", atoi(rest.c_str()) & 3);
+#ifdef ROOK_BOARD_CO5300
+        Lock l(mote.mu);                              // the glass is square and turned as it is sent: at once
+        mote.screen.rotation = atoi(rest.c_str()) & 3;
+        mote.screen.forget();
+        mote.dirty = true;
+        say("rotation " + std::to_string(mote.screen.rotation));
+#else
         restart_soon("rotation saved");
+#endif
     } else if (verb == "theme" && !rest.empty()) {
         Lock l(mote.mu);
         if (mote.ui.rookie.theme(rest)) {

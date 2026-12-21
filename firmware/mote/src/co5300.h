@@ -29,6 +29,8 @@ public:
     // read) must be left alone until the next call returns.
     void stream_begin(int width, int height);
     void stream(const uint16_t* px, size_t n, bool first, bool last);
+    // The same, but the piece is a rectangle of its own (even x, y, w and h), wherever it goes.
+    void stream_at(const uint16_t* px, int x, int y, int w, int h);
     void stream_end();
 
 private:

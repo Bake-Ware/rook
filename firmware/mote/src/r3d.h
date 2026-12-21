@@ -79,6 +79,9 @@ struct Alloc {
     uint32_t (*clock)();         // microseconds, or null: times what band() does, in Scene::spent
 };
 extern Alloc mem;
+// A band of n rows turned a quarter clockwise: W rows of n, and each pixel's high byte first, as
+// the glass wants them. spare holds a band.
+void quarter(uint16_t* px, uint16_t* spare, int n);
 
 // ---- building meshes ----
 struct Builder {

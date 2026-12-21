@@ -138,6 +138,13 @@ void Co5300::stream(const uint16_t* px, size_t n, bool first, bool last) {
     going_ = spi_device_queue_trans(dev_, (spi_transaction_t*)&t_, portMAX_DELAY) == ESP_OK;
 }
 
+void Co5300::stream_at(const uint16_t* px, int x, int y, int w, int h) {
+    if (!dev_) return;
+    stream_wait();
+    window(x, y, w, h);
+    stream(px, (size_t)w * h, true, true);
+}
+
 void Co5300::stream_end() {
     if (!dev_) return;
     stream_wait();

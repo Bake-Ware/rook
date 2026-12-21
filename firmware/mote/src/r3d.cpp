@@ -810,6 +810,21 @@ static void mask(uint16_t* out, int y0, int y1, const uint8_t* m, int mx, int my
     }
 }
 
+void quarter(uint16_t* px, uint16_t* spare, int n) {
+    memcpy(spare, px, n * W * 2);
+    // two rows of the new picture at a time, made of pairs; n and W are even
+    for (int row = 0; row < W; row += 2) {
+        const uint32_t* s = (const uint32_t*)(spare + (n - 1) * W + row);
+        uint32_t *a = (uint32_t*)(px + row * n), *b = (uint32_t*)(px + (row + 1) * n);
+        for (int c = 0; c < n; c += 2, s -= W) {
+            const uint32_t p = *s, q = *(const uint32_t*)((const uint16_t*)s - W);
+            const uint32_t u = (p & 0xFFFF) | (q << 16), v = (p >> 16) | (q & 0xFFFF0000u);
+            *a++ = ((u & 0x00FF00FF) << 8) | ((u >> 8) & 0x00FF00FF);
+            *b++ = ((v & 0x00FF00FF) << 8) | ((v >> 8) & 0x00FF00FF);
+        }
+    }
+}
+
 void Scene::band(int b, uint16_t* out, int who) {
     uint16_t* z = z_[who & 1];
     const bool timed = mem.clock && who == 0;
