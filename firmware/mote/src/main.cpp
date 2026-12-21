@@ -33,6 +33,7 @@
 #include "board.h"
 #ifdef ROOK_BOARD_CO5300
 #include "co5300.h"
+#include "stage.h"
 #else
 #include <Adafruit_ST7789.h>
 #endif
@@ -454,6 +455,8 @@ public:
         if (px) { pushes++; pixels += px; last_pixels = px; }
         xSemaphoreGive(mu_);
     }
+    // The panel was drawn on by someone else: the whole picture goes next time.
+    void forget() { all_ = true; }
     // What the panel was last sent, a rectangle of it: RGB565, high byte first, rows top to bottom.
     bool shot(int x, int y, int w, int h, std::string& out) {
         if (!ok || x < 0 || y < 0 || w < 1 || h < 1 || x + w > cv->width() || y + h > cv->height()) return false;
@@ -794,11 +797,77 @@ public:
         if (showing_text) {
             showing_text = false;
             text_until = 0;
+#ifdef ROOK_BOARD_CO5300
+        } else if (stage_on()) {
+            stage_key(k);
+        } else if (k == ui::KEY_OK && ui.tab() == 1 && !ui.playing() && up_state != "receiving") {
+            stage_mode(Stage::LIVE);                  // Rookie, chosen: he steps out
+#endif
         } else {
             ui.key(k);
         }
         dirty = true;
     }
+#ifdef ROOK_BOARD_CO5300
+    // ---- the stage: Rookie in three dimensions, with the whole glass (stage.h) ----
+    Stage stage;
+    bool stage_was = false;
+    // It gives way to text put on the screen and to an update's card.
+    bool stage_on() { return stage.mode != Stage::OFF && !stage.failed && !showing_text && up_state != "receiving" && up_state != "restarting"; }
+    void stage_mode(int m) {
+        stage.mode = (uint8_t)m;
+        stage.state.clear();
+        nvs.put_int(NS, "stage", m);
+        dirty = true;
+    }
+    // Swipes left and right change his look, up and down his theme, a tap pokes him, a hold (or
+    // the PWR key) goes back to the tabs.
+    void stage_key(ui::Key k) {
+        switch (k) {
+            case ui::KEY_NEXT: stage.look_by++; break;
+            case ui::KEY_PREV: stage.look_by--; break;
+            case ui::KEY_DOWN: stage.theme_by++; break;
+            case ui::KEY_UP: stage.theme_by--; break;
+            case ui::KEY_OK: stage.poke = true; break;
+            case ui::KEY_BACK: stage_mode(Stage::OFF); break;
+        }
+    }
+    void stage_begin() {
+        std::string l = nvs.get(NS, "look"), t = nvs.get(NS, "theme3d");
+        if (!l.empty()) stage.look = l;
+        if (!t.empty()) stage.theme = t;
+        stage.pinned = !l.empty();
+        stage.mode = (uint8_t)nvs.get_int(NS, "stage", Stage::LIVE);
+    }
+    // One frame of it, when it has the screen. True: it had.
+    bool stage_tick(uint32_t now) {
+        std::string follow;
+        bool on, keep = false;
+        {
+            Lock l(mu);
+            on = stage_on();
+            if (on) {
+                ui.due(now);                          // moves the mote's own mood on
+                if (ui.mood() == "auto") follow = ui.rookie.state();
+                else stage.state = ui.mood(), stage_mood = true;
+                if (stage_mood && ui.mood() == "auto") { stage.state.clear(); stage_mood = false; }
+                keep = stage.save;
+                stage.save = false;
+            }
+        }
+        if (keep) { nvs.put(NS, "look", stage.look); nvs.put(NS, "theme3d", stage.theme); }
+        if (on && stage.frame(screen.panel, screen.rotation, follow, mu)) { stage_was = true; return true; }
+        if (stage_was) {
+            stage_was = false;
+            stage.leave(screen.panel);
+            screen.forget();
+            dirty = true;
+        }
+        return false;
+    }
+    bool stage_mood = false;                          // the state asked for came by screen.rookie
+#endif
+
     // The board's own button, until the Wiimote's are wired: a press is the next tab, held it
     // steps down the list.
     void button(bool down) {
@@ -974,6 +1043,10 @@ public:
             if (showing_text) {
                 showing_text = false;
                 text_until = 0;
+#ifdef ROOK_BOARD_CO5300
+            } else if (stage_on() || (ui.tab() == 1 && !ui.on_strip(t_y0))) {
+                key(ui::KEY_OK);
+#endif
             } else {
                 ui.tap(t_x0, t_y0);
             }
@@ -1087,6 +1160,9 @@ public:
             facts_at = now ? now : 1;
             gather();
         }
+#ifdef ROOK_BOARD_CO5300
+        if (stage_tick((uint32_t)now)) { dirty = false; return; }
+#endif
         bool draw = dirty.exchange(false);
         {
             Lock l(mu);
@@ -1215,6 +1291,22 @@ void Mote::caps(rc::Worker& w) {
                   k["frame"] = ui.rookie.frame();
                   k["steps"] = ui.rookie.steps();
                   k["drawn"] = ui.rookie.drawn();
+#ifdef ROOK_BOARD_CO5300
+                  JsonObject g = s["stage"].to<JsonObject>();
+                  g["mode"] = Stage::mode_name(stage.mode);
+                  g["look"] = stage.look;
+                  g["theme"] = stage.theme;
+                  if (stage.failed) g["error"] = "not enough memory";
+                  if (stage.r) {
+                      g["state"] = stage.r->state();
+                      g["frames"] = stage.frames.load();
+                      g["fps"] = stage.ms > 0 ? round(10000 / stage.ms) / 10.0 : 0;
+                      g["frame_ms"] = round(stage.ms * 10) / 10.0;
+                      g["layout_ms"] = round(stage.lay_ms * 10) / 10.0;
+                      g["draw_ms"] = round(stage.draw_ms * 10) / 10.0;
+                      g["triangles"] = stage.triangles;
+                  }
+#endif
               }
               // The board's parts (its profile), and whether each answers on the bus now.
               JsonArray parts = r["parts"].to<JsonArray>();
@@ -1312,13 +1404,20 @@ void Mote::caps(rc::Worker& w) {
           "bottom. At most 8192 pixels a call: take a tall screen in bands.",
           R"({"type":"object","additionalProperties":false,"properties":{"x":{"type":"integer","minimum":0},"y":{"type":"integer","minimum":0},"width":{"type":"integer","minimum":1},"height":{"type":"integer","minimum":1}}})",
           [this](rc::Call& c) {
-              int x = c.args["x"] | 0, y = c.args["y"] | 0;
-              int w = c.args["width"] | (screen.width() - x), h = c.args["height"] | (screen.height() - y);
-              c.result["screen_width"] = screen.width();
-              c.result["screen_height"] = screen.height();
-              if (w < 1 || h < 1 || x + w > screen.width() || y + h > screen.height()) {
+              int x = c.args["x"] | 0, y = c.args["y"] | 0, W = screen.width(), H = screen.height();
+#ifdef ROOK_BOARD_CO5300
+              // On the stage the picture is the glass's own size: a call at the top takes a new
+              // one, calls lower down go on with it.
+              bool on;
+              { Lock l(mu); on = stage_on() && stage.r; }
+              if (on) { W = r3::W; H = r3::H; }
+#endif
+              int w = c.args["width"] | (W - x), h = c.args["height"] | (H - y);
+              c.result["screen_width"] = W;
+              c.result["screen_height"] = H;
+              if (w < 1 || h < 1 || x + w > W || y + h > H) {
                   c.message = "That rectangle is not on the screen.";
-                  c.next = "The screen is " + std::to_string(screen.width()) + " by " + std::to_string(screen.height()) + ".";
+                  c.next = "The screen is " + std::to_string(W) + " by " + std::to_string(H) + ".";
                   return false;
               }
               if ((long)w * h > 8192) {
@@ -1327,7 +1426,21 @@ void Mote::caps(rc::Worker& w) {
                   return false;
               }
               std::string raw;
+#ifdef ROOK_BOARD_CO5300
+              if (on) {
+                  const uint16_t* p = y > 0 ? stage.last_shot() : nullptr;
+                  if (!p) p = stage.shot();
+                  if (p) {
+                      raw.resize((size_t)w * h * 2);
+                      size_t i = 0;
+                      for (int r = y; r < y + h; r++)
+                          for (int q = x; q < x + w; q++) { uint16_t v = p[r * W + q]; raw[i++] = (char)(v >> 8); raw[i++] = (char)v; }
+                  }
+              }
+              if (raw.empty() && (on || !screen.shot(x, y, w, h, raw))) {
+#else
               if (!screen.shot(x, y, w, h, raw)) {
+#endif
                   c.message = "The screen has no picture to give.";
                   c.next = "device.info says whether the screen started.";
                   return false;
@@ -1347,8 +1460,16 @@ void Mote::caps(rc::Worker& w) {
           "follows the link: asleep with no Wi-Fi, loading while the mote reaches its hub, idle once linked) or "
           "one of his states (idle, listening, thinking, waiting, confused, talking, happy, error, sleeping, "
           "loading, working and more: states lists them), for seconds (0: until the next call). theme recolours "
-          "him (themes lists them) and is kept. With no arguments it only reports.",
+          "him (themes lists them) and is kept. With no arguments it only reports."
+#ifdef ROOK_BOARD_CO5300
+          " stage gives him the whole glass in three dimensions: live (he does what state says), reel (he goes "
+          "through everything he can do) or off (the tabs), and is kept. There look is vinyl, metal, ink or holo, "
+          "variant picks one of a state's ways of doing it, and states include enter, exit and hidden.",
+          R"({"type":"object","additionalProperties":false,"properties":{"state":{"type":"string"},"seconds":{"type":"number","minimum":0},"theme":{"type":"string"},"stage":{"type":"string","enum":["live","reel","off"]},"look":{"type":"string"},"variant":{"type":"integer","minimum":0}}})",
+#else
+          ,
           R"({"type":"object","additionalProperties":false,"properties":{"state":{"type":"string"},"seconds":{"type":"number","minimum":0},"theme":{"type":"string"}}})",
+#endif
           [this](rc::Call& c) {
               Lock l(mu);
               JsonArray st = c.result["states"].to<JsonArray>();
@@ -1363,7 +1484,40 @@ void Mote::caps(rc::Worker& w) {
                       return false;
                   }
                   nvs.put(NS, "theme", t);
+#ifdef ROOK_BOARD_CO5300
+                  stage.theme = t;
+                  nvs.put(NS, "theme3d", t);
+#endif
               }
+#ifdef ROOK_BOARD_CO5300
+              if (!c.args["look"].isNull()) {
+                  std::string l = c.args["look"] | "";
+                  bool known = false;
+                  for (auto& x : Rookie3D::looks()) known = known || x == l;
+                  if (!known && !l.empty()) {
+                      c.message = "Rookie has no look called that.";
+                      c.next = "Give look as vinyl, metal, ink or holo (empty: the reel changes it as it likes).";
+                      return false;
+                  }
+                  if (known) stage.look = l;
+                  stage.pinned = known;
+                  nvs.put(NS, "look", l);
+              }
+              if (!c.args["stage"].isNull()) {
+                  std::string m = c.args["stage"] | "";
+                  stage_mode(m == "reel" ? Stage::REEL : m == "live" ? Stage::LIVE : Stage::OFF);
+                  if (m == "reel") ui.mood("auto", 0, (uint32_t)now_ms());
+              }
+              std::string want = c.args["state"] | "";
+              stage.variant = c.args["variant"] | -1;
+              stage.again = !want.empty() && want != "auto";
+              if (want == "auto") { stage.state.clear(); stage_mood = false; }
+              if (stage_on() && (want == "enter" || want == "exit" || want == "hidden")) {
+                  ui.mood("auto", 0, (uint32_t)now_ms());
+                  stage.state = want;
+                  stage_mood = false;
+              } else
+#endif
               if (!c.args["state"].isNull()) {
                   double seconds = c.args["seconds"] | 0.0;
                   if (!ui.mood(c.args["state"] | "", (uint32_t)seconds, (uint32_t)now_ms())) {
@@ -1375,6 +1529,12 @@ void Mote::caps(rc::Worker& w) {
               dirty = true;
               c.result["state"] = ui.mood();
               c.result["theme"] = ui.rookie.theme();
+#ifdef ROOK_BOARD_CO5300
+              c.result["stage"] = Stage::mode_name(stage.mode);
+              c.result["look"] = stage.look;
+              JsonArray lk = c.result["looks"].to<JsonArray>();
+              for (auto& x : Rookie3D::looks()) lk.add(x);
+#endif
               return true;
           });
 
@@ -1597,11 +1757,55 @@ static void console(const std::string& line) {
         say("Rook mote " ROOK_FW_VERSION " (" ROOK_KIND ") on " + mote.ota.running() + "; name " + mote.name +
             "; moniker " + worker->moniker() + "; key " + worker->key_hex() + "; hub " + worker->hub() + "; " +
             worker->status() + "; wifi " + mote.ssid() + " " + mote.ip() + "; mac " + mote.mac());
+#ifdef ROOK_BOARD_CO5300
+    } else if (verb == "stage") {
+        // stage off|live|reel; stage look <name>; stage theme <name>; stage state <name>[:variant]
+        size_t s2 = rest.find(sep);
+        std::string what = rest.substr(0, s2), arg = s2 == std::string::npos ? "" : rest.substr(s2 + 1);
+        Lock l(mote.mu);
+        if (what == "off" || what == "live" || what == "reel") mote.stage_mode(what == "off" ? Stage::OFF : what == "live" ? Stage::LIVE : Stage::REEL);
+        else if (what == "look") mote.stage.look = arg, mote.stage.pinned = !arg.empty();
+        else if (what == "theme") mote.stage.theme = arg;
+        else if (what == "state") {
+            size_t c = arg.find(':');
+            mote.stage.variant = c == std::string::npos ? -1 : atoi(arg.c_str() + c + 1);
+            mote.stage.state = arg.substr(0, c);
+            mote.stage.again = !arg.empty();
+        }
+        say(std::string("stage ") + Stage::mode_name(mote.stage.mode) + ", " + mote.stage.look + ", " + mote.stage.theme);
+        if (Rookie3D* r = mote.stage.r) {                  // and where a frame's time goes, since last asked
+            static uint32_t at = 0;
+            uint32_t n = std::max<uint32_t>(1, mote.stage.frames - at);
+            uint32_t* s = r->scene.spent;
+            say("us a frame: behind " + std::to_string(s[0] / n) + ", solids " + std::to_string(s[1] / n) + ", shapes " + std::to_string(s[2] / n) +
+                ", ring " + std::to_string(s[3] / n) + "; layout " + std::to_string((int)(mote.stage.lay_ms * 1000)) + "; all " +
+                std::to_string((int)(mote.stage.ms * 1000)) + "; heap " + std::to_string(ESP.getFreeHeap()) + "; size " + std::to_string(sizeof(Rookie3D)) + "; " + std::to_string(n) + " frames");
+            for (int i = 0; i < 4; i++) s[i] = 0;
+            at = mote.stage.frames;
+        }
+    } else if (verb == "shot") {
+        // The stage's next frame, as base64 of RGB565, high byte first, a row a line.
+        bool armed;
+        { Lock l(mote.mu); armed = mote.stage_on() && mote.stage.arm(); }
+        if (armed) mote.stage_tick((uint32_t)now_ms());     // this is the screen's own task: draw it now
+        const uint16_t* p = armed ? mote.stage.last_shot() : nullptr;
+        if (!p) { say("no stage to picture: stage live"); return; }
+        std::string row(r3::W * 2, 0);
+        for (int y = 0; y < r3::H; y++) {
+            for (int x = 0; x < r3::W; x++) { uint16_t v = p[y * r3::W + x]; row[x * 2] = (char)(v >> 8); row[x * 2 + 1] = (char)v; }
+            Serial.println(("shot " + std::to_string(y) + " " + rc::b64((const uint8_t*)row.data(), row.size())).c_str());
+        }
+        say("shot done: " + mote.stage.look + ", " + mote.stage.theme + ", " + mote.stage.r->state());
+#endif
     } else if (verb == "restart") {
         ESP.restart();
     } else if (!verb.empty()) {
         say("commands: wifi <ssid> <password> | hub <url> | name <name> | token <join token> | rot <0-3> | "
-            "theme <name> | tz <POSIX TZ> | forget | status | restart");
+            "theme <name> | tz <POSIX TZ> | forget | status | restart"
+#ifdef ROOK_BOARD_CO5300
+            " | stage off|live|reel | stage look|theme|state <name> | shot"
+#endif
+        );
     }
 }
 
@@ -1634,6 +1838,9 @@ void setup() {
         tzset();
     }
     mote.ui.rookie.theme(mote.nvs.get(NS, "theme"));  // one not known leaves the site's default
+#ifdef ROOK_BOARD_CO5300
+    mote.stage_begin();
+#endif
 #ifdef ROOK_BOARD_BUTTON
     pinMode(board::BUTTON_BOOT, INPUT_PULLUP);
 #endif
@@ -1684,5 +1891,9 @@ void loop() {
     mote.touch_poll();
 #endif
     mote.tick();
+#ifdef ROOK_BOARD_CO5300
+    delay(mote.stage_was ? 1 : 10);
+#else
     delay(10);
+#endif
 }

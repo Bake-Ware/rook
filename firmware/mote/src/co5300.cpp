@@ -106,4 +106,42 @@ void Co5300::rect(int x, int y, int w, int h, const std::function<void(int row, 
     spi_device_release_bus(dev_);
 }
 
+void Co5300::stream_wait() {
+    if (!going_) return;
+    spi_transaction_t* done;
+    spi_device_get_trans_result(dev_, &done, portMAX_DELAY);
+    going_ = false;
+}
+
+void Co5300::stream_begin(int w, int h) {
+    if (!dev_) return;
+    window(0, 0, w, h);
+    spi_device_acquire_bus(dev_, portMAX_DELAY);
+}
+
+void Co5300::stream(const uint16_t* px, size_t n, bool first, bool last) {
+    if (!dev_) return;
+    stream_wait();
+    t_ = {};
+    t_.base.flags = SPI_TRANS_MODE_QIO;
+    if (!last) t_.base.flags |= SPI_TRANS_CS_KEEP_ACTIVE;
+    if (first) {
+        t_.base.cmd = OP_PIXELS;
+        t_.base.addr = (uint32_t)RAMWR << 8;
+    } else {
+        t_.base.flags |= SPI_TRANS_VARIABLE_CMD | SPI_TRANS_VARIABLE_ADDR;
+        t_.command_bits = 0;
+        t_.address_bits = 0;
+    }
+    t_.base.length = n * 16;
+    t_.base.tx_buffer = px;
+    going_ = spi_device_queue_trans(dev_, (spi_transaction_t*)&t_, portMAX_DELAY) == ESP_OK;
+}
+
+void Co5300::stream_end() {
+    if (!dev_) return;
+    stream_wait();
+    spi_device_release_bus(dev_);
+}
+
 #endif  // ROOK_BOARD_CO5300

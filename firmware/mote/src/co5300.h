@@ -24,7 +24,15 @@ public:
     // (0 is the rectangle's top), RGB565 high byte first.
     void rect(int x, int y, int w, int h, const std::function<void(int row, uint16_t* out)>& fill);
 
+    // A whole width x height picture handed over in pieces, top to bottom: stream() starts a piece
+    // on its way and comes back at once, so the piece's pixels (high byte first, in memory DMA can
+    // read) must be left alone until the next call returns.
+    void stream_begin(int width, int height);
+    void stream(const uint16_t* px, size_t n, bool first, bool last);
+    void stream_end();
+
 private:
+    void stream_wait();
     void command(uint8_t reg, const uint8_t* data, size_t n);
     void window(int x, int y, int w, int h);
 
@@ -32,4 +40,6 @@ private:
     spi_device_handle_t dev_ = nullptr;
     uint16_t* buf_ = nullptr;                 // DMA-capable, internal RAM
     int x_off_ = 0, y_off_ = 0;
+    spi_transaction_ext_t t_ = {};            // the piece on its way
+    bool going_ = false;
 };
