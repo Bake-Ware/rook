@@ -39,6 +39,15 @@ only one work has it.
   `"that"`, `"both"`, `{"text": ...}` ...}) and the `seen` that came with
   them. Which picture or wording is better is the person's to say: ask.
   To go on with a branch instead of `main`: `library.make-main`.
+- A **collection** is an ordered list of works, from any library (an
+  album, a series, a project): `library.collection name=... works=[...]`,
+  `library.collect` to change it, `library.collections` to see them.
+- `library.link id=... to=... as="cover of"` ties two works together, or
+  a work to an inventory item (`inventory=true`).
+- `library.preview` gives a small picture of an image, film, PDF, album
+  cover or 3MF.
+- `library.transfer id=... library=...` moves a work to another library
+  with all its versions; `copy=true` makes a second one there.
 - Many at once: `library.import path=<folder> every=folder|file|name`.
   Safe to run again.
 

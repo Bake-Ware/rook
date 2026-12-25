@@ -3,18 +3,20 @@ history"): writing, image, cad, audio, video, document, dataset, other. Rook's f
 library adds what files alone do not have: a catalog, details, and every version of a work with who made it and why.
 
 Caps (worker "hub"): library.create, .libraries, .change; .add, .save, .update, .get, .list, .search, .history, .compare,
-.restore, .open, .checkout, .check, .archive, .import; and .branch, .branches, .merge, .make-main. A work is named by its id, its
+.restore, .open, .checkout, .check, .archive, .import; .branch, .branches, .merge, .make-main; .transfer, .link, .preview; and
+.collections, .collection, .collect. A work is named by its id, its
 moniker (G1), or its name when only one work has it; a library by its name, id or moniker. A branch belongs to one work; the
-catalog, and so a list or a search, has what is on `main`.
+catalog, and so a list or a search, has what is on `main`. A collection is an ordered list of works, of any library.
 
 A library is a name and a location: a worker and a folder there. Several may be; one is the default. Two sorts:
 - stored: the library keeps the files and all their versions, one plain Git repository for each work (worker.py says how);
 - in place: over a folder that exists. Its files are cataloged where they are and never written: no versions.
 
 All that touches files is done by the library's own worker, through one cap, `library.work` (worker.py). Here is only the
-catalog, in two record types of the plugin's own (K2):
+catalog, in three record types of the plugin's own (K2):
 - `library`: name, worker, folder, in_place, note, kind (what its works are unless they say), default, archived;
-- `library-work`: a work as its worker last described it, with its library, and whether it is archived.
+- `library-work`: a work as its worker last described it, with its library, and whether it is archived;
+- `library-collection`: name, note, the ids of its works in order, archived. These are at the hub alone.
 So everything can be listed and searched with every worker away. For a stored library the files are the truth and the catalog
 follows them (library.check makes it again); for an in-place one the catalog is all there is. The words inside writing are
 indexed on the library's worker, not here, and library.search asks the workers that are there.
@@ -22,6 +24,7 @@ indexed on the library's worker, not here, and library.search asks the workers t
 Events: library-work.created, .updated and .archived, as other plugins' records have."""
 
 import asyncio
+import contextlib
 import re
 import sqlite3
 import time
@@ -29,7 +32,7 @@ import uuid
 
 from rook_hub.library import Error
 
-LIBRARY, WORK = "library", "library-work"
+LIBRARY, WORK, COLLECTION = "library", "library-work", "library-collection"
 KINDS = ("writing", "image", "cad", "audio", "video", "document", "dataset", "other")
 ORDERS = ("name", "kind", "saved", "created", "size")
 ABOUT = ("name", "kind", "tags", "note", "fields", "main", "position")
@@ -55,6 +58,8 @@ IN = _s("Only this library (default: all of them).")
 NUMBER = {"type": "integer", "minimum": 1}
 EITHER = {"type": ["integer", "string"]}
 VERSION = dict(NUMBER, description="A version number (default: the newest).")
+COLL = _s("The collection: its name, id or moniker.")
+WORKS = {"type": "array", "items": {"type": "string"}}
 BRANCH = _s("A branch of the work (default: main).")
 WHY = _s("Why, in a sentence: kept with the version.")
 TAGS = {"type": "array", "items": {"type": "string"}, "description": "Anything to group by."}
@@ -84,7 +89,7 @@ SCHEMAS = {
     "update": _obj(["id"], id=ID, branch=BRANCH, name=_s(), kind=dict(KIND, description="What it is; null: guess it from its files."), **WHAT,
                    reason=_s("Why (default: what changed).")),
     "get": _obj(["id"], id=ID, version=VERSION, branch=BRANCH, live=_b("Ask the library's worker, not the catalog: also says what was edited in its folder and not saved.")),
-    "list": _obj([], library=IN, kind=_s(enum=list(KINDS)), tag=_s("Only works with this tag."), field=_s("Only works that have this field."),
+    "list": _obj([], library=IN, collection=_s("Only this collection's works, in its order unless `order` is given."), kind=_s(enum=list(KINDS)), tag=_s("Only works with this tag."), field=_s("Only works that have this field."),
                  value=_s("Only works whose `field` is this."), archived=_b("The archived ones instead."),
                  order=_s(f"{', '.join(ORDERS)}; prefix - for descending (default name)."),
                  limit=dict(NUMBER, description="At most this many; none: every one."), offset={"type": "integer", "minimum": 0}),
@@ -99,6 +104,17 @@ SCHEMAS = {
                      version=VERSION, branch=BRANCH, file=PATH, overwrite=_b("Replace files there that differ; refused unless true.")),
     "check": _obj([], library=LIB, full=_b("In place: read every file again, not only those whose size or date changed."),
                   accept=_b("In place: catalog changed files as they are now, and drop missing ones.")),
+    "transfer": _obj(["id", "library"], id=ID, library=_s("The library it goes to: name, id or moniker."), copy=_b("Leave the work where it is, and make another of it there."),
+                     name=_s("The copy's name (default: the same)."), reason=_s("Why; a copy keeps it with its first version.")),
+    "link": _obj(["id", "to"], id=ID, to=_s("Another work (id, moniker or name), or an inventory item (id or moniker)."), inventory=_b("`to` is an inventory item."),
+                 **{"as": _s("What it is to this work, such as \"cover of\" or \"printed for\".")}, remove=_b("Take the link away."), branch=BRANCH, reason=WHY),
+    "preview": _obj(["id"], id=ID, file=_s("The file (default: the main one, or else the first that has one)."), version=VERSION, branch=BRANCH,
+                    size={"type": "integer", "minimum": 16, "description": "Its longest side at most, in pixels (default 512)."}),
+    "collections": _obj([], id=dict(COLL, description="One collection, with its works in order (default: a list of all)."), archived=_b("The archived ones instead.")),
+    "collection": _obj(["name"], name=_s("What to call it."), note=_s("What it is."), works=dict(WORKS, description="Its works, in order.")),
+    "collect": _obj(["id"], id=COLL, add=dict(WORKS, description="Works to put in; one that is in it already is moved."), at=dict(NUMBER, description="The place they get, 1 the first (default: the end)."),
+                    remove=dict(WORKS, description="Works to take out; the works themselves stay."), works=dict(WORKS, description="All of its works, in their new order."),
+                    name=_s("A new name."), note={"type": ["string", "null"]}, archived=_b("Put the collection away, or bring it back.")),
     "archive": _obj(["id"], id=ID, branch=_s("Only this branch of the work."), restore=_b("Bring it back.")),
     "branch": _obj(["id", "name", "reason"], id=ID, name=_s("The branch's name, one word."), reason=_s("What this way of going on is for."),
                    version=dict(NUMBER, description="The version it starts from (default: the newest)."), **{"from": _s("The branch whose newest it starts from (default: main).")}),
@@ -133,6 +149,12 @@ DOCS = {
     "open": "Where a version's files can be read: a path on the library's worker for file.read, file.bytes or file.send.",
     "checkout": "Put a work's files, of any version, into a folder on any worker.",
     "check": "Look a library over: what is damaged, missing or changed; brings the catalog in line with the files.",
+    "transfer": "Move a work, or copy it, to another library with all its versions and branches, on the same worker or another.",
+    "link": "Say that a work belongs with another work or an inventory item; both works show it.",
+    "preview": "A small picture (JPEG) of a work's file: its path on the library's worker, to read with file.bytes.",
+    "collections": "The collections (ordered lists of works from any library), or one of them with its works.",
+    "collection": "Make a collection: an album, a series, the works for one project.",
+    "collect": "Change a collection: put works in, take them out, order them, rename it, or put it away.",
     "archive": "Put a work, or one branch of it, away (or restore=true to bring it back); nothing is deleted.",
     "branch": "Go on with a work in another way beside main, from its newest or an older version; saves can then name the branch.",
     "branches": "The branches of a work: the newest version of each, and how many versions it has that main lacks.",
@@ -235,6 +257,7 @@ class Catalog:
             self.records[rec["body"]["id"]] = rec["guid"]
         for rec in call.search(WORK, limit=-1):
             self._keep(dict(rec["body"], moniker=rec["moniker"]), rec["guid"])
+        self.collections = {rec["guid"]: dict(rec["body"], id=rec["guid"], moniker=rec["moniker"], name=rec["title"]) for rec in call.search(COLLECTION, limit=-1)}
         self.loaded = True
 
     def _keep(self, work, record):
@@ -273,6 +296,28 @@ class Catalog:
             call.update(self.records[lib["id"]], title=lib["name"], body=body)
         self.libraries[lib["id"]] = lib
         return lib
+
+    # ---- collections
+
+    def collection(self, ref):
+        found = [c for c in self.collections.values() if ref in (c["id"], c["moniker"])] or [c for c in self.collections.values() if _same(c["name"], ref)]
+        found = [c for c in found if not c["archived"]] or found
+        if not found:
+            raise Error("unknown_collection", f"There is no collection {ref}.", "library.collections lists them; library.collection makes one.")
+        return found[0]
+
+    def keep_collection(self, call, col):
+        twin = next((c for c in self.collections.values() if _same(c["name"], col["name"]) and c["id"] != col.get("id") and not c["archived"]), None)
+        if twin and not col["archived"]:
+            raise Error("duplicate", f"There is a collection called {twin['name']} already.", "Change that one with library.collect, or give another name.")
+        body = {k: col[k] for k in ("note", "works", "archived")}
+        if col.get("id") is None:
+            rec = call.create(COLLECTION, col["name"], body=body)
+            col = dict(col, id=rec["guid"], moniker=rec["moniker"])
+        else:
+            call.update(col["id"], title=col["name"], body=body)
+        self.collections[col["id"]] = col
+        return col
 
     # ---- works
 
@@ -351,6 +396,14 @@ def full(cat, work):
     lib = cat.libraries[work["library"]]
     out = {**short(cat, work), "worker": lib["worker_name"], "folder": lib["folder"] if lib["in_place"] else f"{lib['folder']}/{work['folder']}",
            **{k: work.get(k) for k in ("note", "fields", "origin", "files", "saved_by", "reason", "creator")}, "created": _time(work.get("created"))}
+    links = [_link(cat, x) for x in work.get("links") or []]
+    links += [{**({"as": f"{x['as']} (said there)"} if x.get("as") else {}), "to": w["id"], "work": w["name"]} for w in cat.works.values()
+              for x in w.get("links") or [] if x["to"] == work["id"] and w["id"] not in [y["to"] for y in work.get("links") or []]]
+    if links:
+        out["links"] = links
+    into = [c["name"] for c in cat.collections.values() if work["id"] in c["works"] and not c["archived"]]
+    if into:
+        out["collections"] = sorted(into)
     if lib["in_place"]:
         out["about_in_place"] = "These files are cataloged where they are. The library keeps no copy and no versions of them."
     else:
@@ -360,6 +413,12 @@ def full(cat, work):
         if work.get("archived_branches"):
             out["archived_branches"] = work["archived_branches"]
     return out
+
+
+def _link(cat, link):
+    """A link as it is shown: a work by the name it has now."""
+    there = cat.works.get(link["to"])
+    return {**link, **({"work": there["name"], **({"archived": True} if there["archived"] else {})} if there else {})}
 
 
 # ------------------------------------------------------------------ asking the library's worker
@@ -630,6 +689,12 @@ def list_(cat, call, args):
              and (lib is None or w["library"] == lib["id"]) and (lib is not None or not cat.libraries[w["library"]]["archived"])
              and (tag is None or any(_same(t, tag) for t in w["tags"])) and (kind is None or w["kind"] == kind)
              and (field is None or any(_same(k, field) and (value is None or _same(v, value)) for k, v in w["fields"].items()))]
+    if args.get("collection"):
+        place = {i: n for n, i in enumerate(cat.collection(args["collection"])["works"])}
+        found = sorted((w for w in found if w["id"] in place), key=lambda w: place[w["id"]])
+        if not args.get("order"):
+            found = found[args.get("offset") or 0:]
+            return [short(cat, w) for w in found[:args.get("limit")]]
     found = [short(cat, w) for w in sorted(found, key=lambda w: w["id"])]
     if col == "created":
         found.sort(key=lambda w: cat.works[w["id"]]["created"], reverse=order[0] == "-")
@@ -725,14 +790,26 @@ async def checkout(cat, call, args):
 async def sync(cat, call, lib):
     """Look a stored library over, and bring the catalog in line with it."""
     mine = {w["id"]: w for w in cat.of(lib)}
-    said = await ask(call, lib, "check", _why("library.check", lib["name"]), works=list(mine))
+    said, elsewhere = await ask(call, lib, "check", _why("library.check", lib["name"]), works=list(mine)), []
+    for work in list(said["works"]):            # one that the catalog has in another library: a move that was cut off, or a folder copied by hand
+        other = cat.works.get(work["id"])
+        if other and other["library"] != lib["id"]:
+            home = cat.libraries[other["library"]]
+            try:
+                await ask(call, home, "get", _why("library.check", f"is {other['name']} still in {home['name']}?"), **_about(other))
+            except Error as e:
+                if e.message["code"] == "work_missing":
+                    continue                    # it is here and not there: it is here
+            said["works"].remove(work)
+            elsewhere.append({"name": other["name"], "library": home["name"], "folder": work["folder"]})
     new = [w["name"] for w in said["works"] if w["id"] not in mine]
     late = [w["name"] for w in said["works"] if w["id"] in mine and w["turn"] > mine[w["id"]]["turn"]]
     for work in said["works"]:
         cat.write(call, lib, {k: v for k, v in work.items() if k != "edited"})
     out = {"works": len(said["works"]), "missing": [{"id": i, "name": mine[i]["name"]} for i in said["missing"]], "damaged": said["problems"],
            "edited": [{"id": w["id"], "name": w["name"], "files": w["edited"]} for w in said["works"] if w.get("edited")]}
-    return {**out, **({"new_in_catalog": new} if new else {}), **({"brought_up_to_date": late} if late else {})}
+    return {**out, **({"left_out": elsewhere, "next": "The catalog has those works in another library, so these folders were left alone. Move them out by hand if they are not wanted."} if elsewhere else {}),
+            **({"new_in_catalog": new} if new else {}), **({"brought_up_to_date": late} if late else {})}
 
 
 async def check_(cat, call, args):
@@ -799,6 +876,137 @@ async def make_main(cat, call, args):
             "note": f"main goes on from {args['branch']}, which is no longer a branch of its own. What was main is the branch {said['old_main']}."}
 
 
+async def transfer(cat, call, args):
+    work, dst, copy = cat.need(args["id"]), cat.library(args["library"]), bool(args.get("copy"))
+    src = cat.libraries[work["library"]]
+    if src["in_place"]:
+        raise Error("in_place", f"The library {src['name']} catalogs files where they are and keeps no versions, so there is no history to take along.",
+                    f"library.add with library={dst['name']} makes a work of its files there.")
+    _stored(dst, "take a work with its versions")
+    if args.get("name") and not copy:
+        raise Error("bad_args", "Only a copy gets another name on the way.", "Rename the work with library.update, or give copy=true.")
+    if src["id"] == dst["id"] and not copy:
+        raise Error("bad_args", f"{work['name']} is in {dst['name']} already.", "Give another library, or copy=true with a name for a second one.")
+    name = args.get("name") or work["name"]
+    twin = next((w for w in cat.of(dst) if _same(w["name"], name)), None)
+    if twin:
+        raise Error("duplicate", f"{dst['name']} has a work called {twin['name']} already.", "Rename one of them with library.update" + (", or give the copy a name." if copy else "."))
+    stay, new = uuid.uuid4().hex, str(uuid.uuid4()) if copy else work["id"]
+    why = _why("library.transfer", f"{work['name']} from {src['name']} to {dst['name']}")
+    came = None
+    try:
+        packed = await ask(call, src, "pack", why, **_about(work), stay=stay, whole=not copy, near=src["worker"] == dst["worker"])
+        path = packed["path"]
+        if src["worker"] != dst["worker"]:
+            path = f"{dst['folder']}/.cache/incoming/{stay}/work.bundle"
+            try:
+                await call.call("hub", "file.send", {"worker": src["worker"], "path": packed["path"], "to_worker": dst["worker"], "to": path, "create_parents": True}, why)
+            except Error as e:
+                raise _away(dst, e) from None           # the other one has just answered
+        said = await ask(call, dst, "unpack", why, work=new, path=path, who=actor(call), **{k: packed[k] for k in ("heads", "archived", "turn")},
+                         **({"copy": True, "name": name, "reason": args.get("reason") or f"Copied from {work['name']}, version {work['version']}, in {src['name']}"} if copy else {}))
+        if not copy:
+            came = said["work"]
+            left = await ask(call, src, "aside", why, **_about(work), heads=packed["heads"])
+            came = None
+    except Error as e:
+        if came and e.message["code"] in ("moved", "edited"):           # it changed on its way, so it stays where it was, and what came of it here goes again
+            await ask(call, dst, "aside", why, work=new, folder=came["folder"], heads=packed["heads"], drop=True)
+        raise
+    finally:
+        for lib in (src, dst):
+            with contextlib.suppress(Error):        # one that has gone away meanwhile: library.check clears it later
+                await forget(call, lib, stay)
+    kept = cat.write(call, dst, said["work"])
+    if copy:
+        return {"work": full(cat, kept), "copied_from": work["id"]}
+    return {"work": full(cat, kept), "left_at": left["left_at"],
+            "note": f"The folder it had on {src['worker_name']} was put aside, whole, at {left['left_at']}. Nothing uses it any more; a person can delete it."}
+
+
+async def link(cat, call, args):
+    work, remove = cat.need(args["id"]), bool(args.get("remove"))
+    lib = cat.libraries[work["library"]]
+    if args.get("inventory"):
+        item = next((x for x in work.get("links") or [] if remove and args["to"] in (x["to"], x.get("inventory"))), None)
+        if item is None:
+            item = (await call.call("hub", "inventory.get", {"id": args["to"]}, _why("library.link", args["to"])))
+        to = {"to": item["to"], "inventory": item["inventory"]} if "to" in item else {"to": item["id"], "inventory": item["name"]}
+        other = to["inventory"]
+    else:
+        there = cat.need(args["to"])
+        if there["id"] == work["id"]:
+            raise Error("bad_args", "A work cannot be linked to itself.", "Give another one.")
+        to, other = {"to": there["id"]}, there["name"]
+        if remove and to["to"] not in [x["to"] for x in work.get("links") or []] and work["id"] in [x["to"] for x in there.get("links") or []]:
+            work, to, lib = there, {"to": work["id"]}, cat.libraries[there["library"]]       # the link is the other one's: it is one link, seen from both
+    if args.get("as"):
+        to["as"] = args["as"]
+    reason = args.get("reason") or (f"No longer linked to {other}" if remove else f"Linked to {other}")
+    if lib["in_place"]:
+        links = [x for x in work.get("links") or [] if x["to"] != to["to"]] + ([] if remove else [to])
+        kept = cat.write(call, lib, dict(work, links=links))
+        return {"work": full(cat, kept)}
+    return await _write(cat, call, "library.link", work, "update", reason, changes={"unlink": to["to"]} if remove else {"link": to}, reason=reason, branch=args.get("branch"))
+
+
+async def preview(cat, call, args):
+    work = cat.need(args["id"])
+    lib = cat.libraries[work["library"]]
+    if args.get("version") is not None or args.get("branch") is not None:
+        _stored(lib, "show an older version")
+    said = await ask(call, lib, "preview", _why("library.preview", work["name"]), **_about(work), version=args.get("version"), branch=args.get("branch"), file=args.get("file"),
+                     size=args.get("size") or 512, main=work["main"], **({"files": work["files"]} if lib["in_place"] else {}))
+    return {"id": work["id"], "name": work["name"], "worker": lib["worker_name"], **said, **({"in_place": True} if lib["in_place"] else {})}
+
+
+# ---- collections
+
+def _col(cat, col, whole=False):
+    works = [cat.works[i] for i in col["works"] if i in cat.works]
+    return {**{k: col[k] for k in ("id", "moniker", "name", "note")}, "works": [short(cat, w) for w in works] if whole else len(works),
+            **({"archived": _time(col["archived"])} if col["archived"] else {})}
+
+
+def _ids(cat, refs):
+    return list(dict.fromkeys(cat.need(ref)["id"] for ref in refs or ()))
+
+
+def collections(cat, call, args):
+    if args.get("id"):
+        return _col(cat, cat.collection(args["id"]), whole=True)
+    return [_col(cat, c) for c in sorted(cat.collections.values(), key=lambda c: c["name"].casefold()) if bool(c["archived"]) == bool(args.get("archived"))]
+
+
+def collection(cat, call, args):
+    return _col(cat, cat.keep_collection(call, {"name": args["name"], "note": args.get("note"), "works": _ids(cat, args.get("works")), "archived": None}), whole=True)
+
+
+def collect(cat, call, args):
+    col = dict(cat.collection(args["id"]))
+    if args.get("works") is not None:
+        works = _ids(cat, args["works"])
+        lost = [cat.works[i]["name"] for i in col["works"] if i in cat.works and i not in works]
+        if lost:
+            raise Error("bad_args", f"That order leaves out {', '.join(lost)}.", "Give all of its works in `works`; take one out with `remove`.")
+        col["works"] = works
+    if args.get("remove"):
+        gone = _ids(cat, args["remove"])
+        col["works"] = [i for i in col["works"] if i not in gone]
+    if args.get("add"):
+        new = _ids(cat, args["add"])
+        rest = [i for i in col["works"] if i not in new]
+        at = min(args["at"] - 1, len(rest)) if args.get("at") else len(rest)
+        col["works"] = [*rest[:at], *new, *rest[at:]]
+    if args.get("name"):
+        col["name"] = args["name"]
+    if "note" in args:
+        col["note"] = args["note"] or None
+    if args.get("archived") is not None:
+        col["archived"] = (col["archived"] or time.time()) if args["archived"] else None
+    return _col(cat, cat.keep_collection(call, col), whole=True)
+
+
 async def archive(cat, call, args):
     work = cat.need(args["id"])
     back = bool(args.get("restore"))
@@ -839,12 +1047,14 @@ async def import_(cat, call, args):
 
 VERBS = {"create": create, "libraries": libraries, "change": change, "add": add, "save": save, "update": update, "get": get, "list": list_, "search": search,
          "history": history, "compare": compare, "restore": restore, "open": open_, "checkout": checkout, "check": check_, "archive": archive, "import": import_,
-         "branch": branch, "branches": branches, "merge": merge, "make-main": make_main}
+         "branch": branch, "branches": branches, "merge": merge, "make-main": make_main,
+         "transfer": transfer, "link": link, "preview": preview, "collections": collections, "collection": collection, "collect": collect}
 
 
 def setup(plugin):
     plugin.record_type(LIBRARY)
     plugin.record_type(WORK)
+    plugin.record_type(COLLECTION)
     plugin.skill("library", "skills/library.md")
     cat = Catalog()
 

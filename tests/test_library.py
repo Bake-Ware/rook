@@ -21,8 +21,9 @@ from test_default_plugins import until
 from test_file_pieces import Two
 
 PLUGIN = pathlib.Path(__file__).resolve().parent.parent / "plugins" / "library"
-CAPS = ["add", "archive", "branch", "branches", "change", "check", "checkout", "compare", "create", "get", "history", "import",
-        "libraries", "list", "make-main", "merge", "open", "restore", "save", "search", "update"]
+CAPS = ["add", "archive", "branch", "branches", "change", "check", "checkout", "collect", "collection", "collections", "compare",
+        "create", "get", "history", "import", "libraries", "link", "list", "make-main", "merge", "open", "preview", "restore", "save", "search",
+        "transfer", "update"]
 
 
 class Shelf(Two):
@@ -593,6 +594,169 @@ def test_a_merge_broken_off_anywhere_changes_nothing_or_all(op, tmp_path, monkey
         raise AssertionError("it never came to the end")
 
 
+def test_a_work_goes_to_another_library_with_its_history(tmp_path):
+    async def body(shelf):
+        far, near = shelf.top / "far", shelf.top / "main"
+        await shelf.do("create", name="Far", worker=shelf.guid2, folder=str(far))
+        await shelf.do("create", name="Beside", worker=shelf.guid, folder=str(shelf.top / "beside"))
+        films = shelf.files("films", f__mkv=b"\1")
+        await shelf.do("create", name="Films", worker=shelf.guid, folder=str(films), in_place=True)
+        await shelf.do("import", library="Films", path=str(films), every="file")
+        src = shelf.files("src", tale__md="Once a heron.\n", pic__xyz=bytes(range(256)) * 50)
+        work = (await shelf.do("add", name="Tale", files=[str(src)], tags=["t"], reason="first"))["work"]
+        await shelf.do("branch", id="Tale", name="sad", reason="another end")
+        await shelf.do("save", id="Tale", branch="sad", files=[str(shelf.files("sad", tale__md="Once a heron died.\n"))], reason="sad")
+        await shelf.do("save", id="Tale", files=[str(shelf.files("two", tale__md="Once two herons.\n"))], reason="two")
+        await shelf.do("archive", id="Tale", branch="sad")
+        before = [{k: v[k] for k in ("version", "why", "who", "at", "commit", "from")} for v in (await shelf.do("history", id="Tale"))["versions"]]
+        twin = (await shelf.do("add", name="Twin", library="Far", files=[str(src)], worker=shelf.guid))["work"]
+
+        # What it refuses.
+        assert "library.add with library=Main" in (await shelf.no("transfer", "in_place", id="f", library="Main"))["next"]
+        await shelf.no("transfer", "in_place", id="Tale", library="Films")
+        await shelf.no("transfer", "bad_args", id="Tale", library="Main")
+        await shelf.no("transfer", "duplicate", id="Tale", library="Far", copy=True, name="twin")
+        (near / "Tale" / "tale.md").write_text("edited")
+        assert "library.save" in (await shelf.no("transfer", "edited", id="Tale", library="Far"))["next"]
+        assert not list(far.glob("Tale*")) and not list((near / ".cache").glob("outgoing/*"))
+        await shelf.do("restore", id="Tale", version=1, reason="x")     # an edited file is never written over
+        (near / "Tale" / "tale.md").write_text("Once a heron.\n")
+        before = [{k: v[k] for k in ("version", "why", "who", "at", "commit", "from")} for v in (await shelf.do("history", id="Tale"))["versions"]]
+
+        # To another worker: the same work, by its id, with every version, branch and maker; the old folder is put aside whole.
+        said = await shelf.do("transfer", id="Tale", library="Far")
+        assert said["work"]["id"] == work["id"] and said["work"]["library"] == "Far" and said["work"]["archived_branches"] == ["sad"]
+        after = [{k: v[k] for k in ("version", "why", "who", "at", "commit", "from")} for v in (await shelf.do("history", id="Tale"))["versions"]]
+        assert after == before and (far / "Tale" / "tale.md").read_text() == "Once a heron.\n" and not (near / "Tale").exists()
+        aside = pathlib.Path(said["left_at"])
+        assert aside.parent == near / ".moved" and git(aside, "tag").split() == git(far / "Tale", "tag").split() == ["v1", "v2", "v3", "v4", "v5"]
+        assert "died" in pathlib.Path((await shelf.do("open", id="Tale", branch="sad", file="tale.md"))["files"][0]["path"]).read_text()
+        assert sorted(w["name"] for w in (await shelf.do("search", query="heron", library="Far"))["works"]) == ["Tale", "Twin"]
+        assert (await shelf.do("search", query="heron", library="Main"))["works"] == [] and git(far / "Tale", "status", "--short") == ""
+        for lib in ("Main", "Far"):
+            assert (await shelf.do("check", library=lib)) == {"library": lib, "works": 2 if lib == "Far" else 0, "missing": [], "damaged": [], "edited": []}
+        assert not list((far / ".cache" / "incoming").iterdir()) and not list((near / ".cache" / "outgoing").iterdir())
+        assert (await shelf.do("save", id="Tale", worker=shelf.guid, files=[str(src)], only=True, reason="on"))["saved"] is False
+
+        # A copy is another work, which says where it is from; and it lives apart from the first.
+        copy = await shelf.do("transfer", id="Tale", library="Beside", copy=True, name="Tale, mine")
+        mine = copy["work"]
+        assert mine["id"] != work["id"] and mine["version"] == 6 and mine["reason"] == "Copied from Tale, version 5, in Far" and copy["copied_from"] == work["id"]
+        assert len((await shelf.do("history", id="Tale, mine"))["versions"]) == 6
+        await shelf.do("archive", id=mine["id"], branch="sad", restore=True)
+        await shelf.do("make-main", id=mine["id"], branch="sad", reason="sad it is")
+        assert (await shelf.do("get", id="Tale, mine", live=True))["version"] == 7 and (await shelf.do("get", id="Tale"))["version"] == 5
+        assert (await shelf.do("check", library="Beside"))["works"] == 1
+        # One folder copied by hand into another library is left out, and it says so.
+        shutil.copytree(far / "Twin", near / "Twin", symlinks=True)
+        checked = await shelf.do("check", library="Main")
+        assert checked["works"] == 0 and checked["left_out"] == [{"name": "Twin", "library": "Far", "folder": "Twin"}]
+        assert (await shelf.do("get", id="Twin"))["library"] == "Far"
+        # A move cut off when the folder was here and no longer there: checking finishes it.
+        shutil.rmtree(far / "Twin")
+        assert (await shelf.do("check", library="Main"))["new_in_catalog"] == ["Twin"] and (await shelf.do("get", id=twin["id"]))["library"] == "Main"
+
+        shelf.other.stop()
+        await asyncio.wait_for(asyncio.gather(shelf.task2, return_exceptions=True), 5)
+        await until(lambda: not shelf.hub.get_worker(shelf.guid2)["online"])
+        assert "Far" in (await shelf.no("transfer", "worker_offline", id="Twin", library="Far"))["message"]
+        assert (await shelf.do("get", id="Twin"))["library"] == "Main" and (near / "Twin").exists()
+    run(body, tmp_path)
+
+
+def test_a_work_that_changes_on_its_way_stays_where_it_is(tmp_path):
+    part, other = Part(tmp_path), Part(tmp_path)
+    other.where = {"library": "two", "folder_of_library": str(tmp_path / "lib2")}
+    part.do("open"), other.do("open")
+    (tmp_path / "a.md").write_text("one")
+    part.do("add", work="w", name="W", files=[str(tmp_path / "a.md")])
+    work = {"work": "w", "folder": "W"}
+    packed = part.do("pack", **work, stay="s", whole=True)
+    given = {k: packed[k] for k in ("path", "heads", "archived", "turn")}
+    for _ in range(2):                  # once more after a break: the same
+        assert other.do("unpack", work="w", **given)["work"]["heads"] == packed["heads"]
+    (tmp_path / "a.md").write_text("two")
+    part.do("save", **work, files=[str(tmp_path / "a.md")])
+    said = part.space["_work"]({**part.where, "do": "aside", **work, "heads": packed["heads"]})
+    assert said["refused"]["code"] == "moved" and (tmp_path / "lib" / "W" / "a.md").read_text() == "two"
+    other.do("aside", **work, heads=packed["heads"], drop=True)
+    assert not (tmp_path / "lib2" / "W").exists() and not (tmp_path / "lib2" / ".moved").exists()
+    # A file that was damaged on its way is no work.
+    bundle = pathlib.Path(packed["path"])
+    data = bytearray(bundle.read_bytes())
+    data[-30] ^= 1
+    bundle.write_bytes(data)
+    with pytest.raises(RuntimeError):
+        other.do("unpack", work="w", **given)
+    assert not (tmp_path / "lib2" / "W").exists() and not list((tmp_path / "lib2" / ".cache" / "making").iterdir())
+
+
+def test_collections_and_links(tmp_path):
+    async def body(shelf):
+        src = shelf.files("src", a__md="a", b__md="b", c__md="c")
+        films = shelf.files("films", f__mkv=b"\1")
+        await shelf.do("create", name="Films", worker=shelf.guid2, folder=str(films), in_place=True)
+        await shelf.do("import", library="Films", path=str(films), every="file")
+        ids = {n: (await shelf.do("add", name=n, files=[str(src / f"{n}.md")]))["work"]["id"] for n in "abc"}
+
+        def names(col):
+            return [w["name"] for w in col["works"]]
+        made = await shelf.do("collection", name="Summer", note="for the wall", works=["b", "a"])
+        assert names(made) == ["b", "a"] and made["note"] == "for the wall"
+        await shelf.no("collection", "duplicate", name="summer")
+        assert names(await shelf.do("collect", id="Summer", add=["f", "c"], at=2)) == ["b", "f", "c", "a"]      # of two libraries
+        assert names(await shelf.do("collect", id="Summer", add=["a"], at=1)) == ["a", "b", "f", "c"]
+        assert "leaves out c" in (await shelf.no("collect", "bad_args", id="Summer", works=["f", "a", "b"]))["message"]
+        assert names(await shelf.do("collect", id="Summer", works=["f", "a", "b", "c"])) == ["f", "a", "b", "c"]
+        assert names(await shelf.do("collect", id="Summer", remove=["b"], name="Autumn")) == ["f", "a", "c"]
+        assert [w["name"] for w in await shelf.do("list", collection="Autumn")] == ["f", "a", "c"]
+        assert [w["name"] for w in await shelf.do("list", collection="Autumn", order="-name")] == ["f", "c", "a"]
+        assert [w["name"] for w in await shelf.do("list", collection="Autumn", limit=1, offset=1)] == ["a"]
+        assert (await shelf.do("get", id="a"))["collections"] == ["Autumn"] and "collections" not in await shelf.do("get", id="b")
+        await shelf.no("collect", "unknown_collection", id="Winter", add=["a"])
+        await shelf.no("collect", "unknown_work", id="Autumn", add=["z"])
+
+        # Links are seen from both sides, are of the work's versions, and follow a new name.
+        await shelf.do("link", id="a", to="b", **{"as": "cover of"})
+        assert (await shelf.do("get", id="a"))["links"] == [{"to": ids["b"], "as": "cover of", "work": "b"}]
+        assert (await shelf.do("get", id="b"))["links"] == [{"to": ids["a"], "as": "cover of (said there)", "work": "a"}]
+        await shelf.do("link", id="f", to="a")
+        await shelf.do("update", id="a", name="A new name")
+        assert (await shelf.do("get", id="f"))["links"] == [{"to": ids["a"], "work": "A new name"}]
+        assert (await shelf.do("history", id="b"))["versions"][0]["version"] == 1
+        assert [v["why"] for v in (await shelf.do("history", id=ids["a"]))["versions"]][1] == "Linked to b"
+        assert (await shelf.do("link", id=ids["a"], to="b", **{"as": "cover of"}))["saved"] is False
+        await shelf.do("link", id="b", to=ids["a"], remove=True)         # from the other side
+        assert "links" not in await shelf.do("get", id="b")
+        await shelf.no("link", "bad_args", id="b", to="b")
+        # On a branch, and merged: each link by itself.
+        await shelf.do("branch", id="b", name="x", reason="x")
+        await shelf.do("link", id="b", to="c", branch="x")
+        await shelf.do("link", id="b", to=ids["a"])
+        await shelf.do("merge", id="b", branch="x", reason="both")
+        assert sorted(x["work"] for x in (await shelf.do("get", id="b"))["links"]) == ["A new name", "c"]
+
+        # An inventory item, when that plugin is there.
+        assert (await shelf.reply("link", id="c", to="Spool", inventory=True))["type"] == "error"
+        shelf.hub.plugins.install(PLUGIN.parent / "inventory", {"user": shelf.alice, "token": None})
+        said = await shelf.hub.call("hub", "inventory.add", {"name": "Spool", "quantity": 1}, "a test", user=shelf.alice)
+        item = shelf.hub.joined(said)
+        item = item.get("item", item)
+        await shelf.do("link", id="c", to=item["id"], inventory=True, **{"as": "made from"})
+        assert {"to": item["id"], "inventory": "Spool", "as": "made from"} in (await shelf.do("get", id="c"))["links"]
+        await shelf.do("link", id="c", to="Spool", inventory=True, remove=True)
+        assert [x["work"] for x in (await shelf.do("get", id="c"))["links"]] == ["b"]
+
+        # Put away, and all of it still there for a hub that starts again.
+        await shelf.do("collect", id="Autumn", archived=True)
+        assert await shelf.do("collections") == [] and (await shelf.do("collections", archived=True))[0]["works"] == 3
+        shelf.hub.plugins.install(PLUGIN, {"user": shelf.alice, "token": None})
+        await until(lambda: all("library.work" in {c["name"] for c in shelf.hub.get_worker(g)["caps"]} for g in (shelf.guid, shelf.guid2)))
+        await shelf.do("collect", id="Autumn", archived=False)
+        assert names(await shelf.do("collections", id="Autumn")) == ["f", "A new name", "c"]
+    run(body, tmp_path)
+
+
 # ------------------------------------------------------------------ the worker part alone
 
 class Part:
@@ -756,6 +920,52 @@ def test_a_missing_tool_keeps_the_file_and_is_named(tmp_path, monkeypatch):
     monkeypatch.setattr(shutil, "which", which)
     if which("pdfinfo"):
         assert "unreadable" in part.do("check")["works"][0]["files"][0]["details"]      # read once the tool is there
+
+
+def test_previews(tmp_path, monkeypatch):
+    if not all(map(shutil.which, ("magick", "ffmpeg", "pdftoppm"))):
+        pytest.skip("ImageMagick, ffmpeg and poppler are not all here")
+    part = Part(tmp_path)
+    part.do("open")
+    src = tmp_path / "src"
+    src.mkdir()
+    (src / "big %w [1].png").write_bytes(_png(300, 100))
+    (src / "page.md").write_text("words")
+    subprocess.run(["magick", "-size", "200x300", "xc:red", str(src / "doc.pdf")], check=True)
+    subprocess.run(["ffmpeg", "-v", "error", "-f", "lavfi", "-i", "testsrc=size=64x48:duration=1:rate=5", str(src / "film.mp4")], check=True)
+    subprocess.run(["ffmpeg", "-v", "error", "-f", "lavfi", "-i", "sine=duration=1", str(src / "bare.mp3")], check=True)
+    subprocess.run(["ffmpeg", "-v", "error", "-i", str(src / "bare.mp3"), "-i", str(src / "big %w [1].png"), "-map", "0", "-map", "1", "-disposition:v", "attached_pic",
+                    str(src / "song.mp3")], check=True)
+    _zip(src / "plain.3mf", x="y")
+    with zipfile.ZipFile(src / "part.3mf", "w") as z:
+        z.writestr("Metadata/thumbnail.png", _png(200, 200))
+    part.do("add", work="w", name="W", files=[str(src)])
+    work = {"work": "w", "folder": "W"}
+
+    def size(said):
+        assert said["media_type"] == "image/jpeg" and str(tmp_path / "lib" / ".cache") in said["path"]
+        return tuple(map(int, subprocess.run(["magick", "identify", "-format", "%w %h", said["path"]], capture_output=True, check=True, text=True).stdout.split()))
+    for name, want in (("big %w [1].png", (120, 40)), ("film.mp4", (64, 48)), ("song.mp3", (120, 40)), ("part.3mf", (120, 120))):
+        assert size(part.do("preview", **work, file=name, size=120)) == want, name
+    assert max(size(part.do("preview", **work, file="doc.pdf", size=120))) == 120
+    first = part.do("preview", **work, size=120, main="page.md")
+    assert first["file"] == "big %w [1].png"            # the main file has none, so the first that has
+    monkeypatch.setitem(part.space["PICTURES"], "png", None)
+    assert part.do("preview", **work, size=120, main="page.md") == first       # made once
+    monkeypatch.undo()
+    for name, says in (("page.md", "No preview"), ("bare.mp3", "bare.mp3"), ("plain.3mf", "no picture in it")):
+        refused = part.space["_work"]({**part.where, "do": "preview", **work, "file": name, "size": 120})["refused"]
+        assert refused[0 if isinstance(refused, tuple) else "code"] == "no_preview" and says in refused["message"]
+    (src / "big %w [1].png").write_bytes(_png(100, 100))
+    part.do("save", **work, files=[str(src / "big %w [1].png")])
+    assert size(part.do("preview", **work, file="big %w [1].png", size=120)) == (100, 100)
+    assert size(part.do("preview", **work, file="big %w [1].png", size=120, version=1)) == (120, 40)
+    # In place: made beside the hub's part of the worker, never in the folder.
+    placed = Part(tmp_path)
+    placed.where = {"library": "films", "folder_of_library": str(src), "in_place": True}
+    files = placed.do("add", work="p", name="P", files=[str(src / "film.mp4")])["work"]["files"]
+    before = sorted(os.listdir(src))
+    assert str(tmp_path / "data") in placed.do("preview", work="p", files=files, size=50)["path"] and sorted(os.listdir(src)) == before
 
 
 def test_no_caps_on_a_phone_or_without_git(tmp_path, monkeypatch):

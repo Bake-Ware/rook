@@ -10,7 +10,8 @@ A stored library is a folder with one folder in it for each work:
                          .rook-library.json   its id, name, kind, tags, note and fields, versioned with the files
                          .git        every version: a commit each, tagged v1, v2, ... (gitattributes: bytes as they are),
                                      and its branches; versions are numbered across them, so a number always names one
-    <library>/.cache/                old versions laid out for reading, by hash, and the index: safe to delete
+    <library>/.cache/                old versions laid out for reading, by hash, previews, and the index: safe to delete
+    <library>/.moved/                the folders of works that were moved to another library, each as it was
 
 It is plain Git: a person can use it without Rook, and a clone of a work's folder has all of it.
 
@@ -61,7 +62,7 @@ META = ".rook-library.json"       # in each work: what it is called and is, vers
 HERE = ".library.json"            # in a stored library's folder: its id
 CACHE = ".cache"
 MAIN = "main"
-WHAT = ("name", "kind", "tags", "note", "fields", "main", "origin", "position")     # what META holds beside the id
+WHAT = ("name", "kind", "tags", "note", "fields", "main", "origin", "position", "links")     # what META holds beside the id
 WORKER = globals().get("WORKER")
 
 
@@ -735,7 +736,8 @@ class Library:
 def _meta(repo, commit):
     done = repo.git("cat-file", "blob", f"{commit}:{META}", check=False)
     found = json.loads(done.stdout) if done.returncode == 0 else {}
-    return {"name": repo.folder.name, "tags": [], "fields": {}, **found}
+    # The id is the repository's: a copy of a work has the versions of the one it was copied from, with that one's id in them.
+    return {"name": repo.folder.name, "tags": [], "fields": {}, **found, "id": repo.ours("id")}
 
 
 def _meta_text(meta):
@@ -842,7 +844,7 @@ def describe(lib, repo, db=None, branch=MAIN):
             if f["details"].pop("position", None):
                 f["details"]["has_position"] = True
     return {"id": meta["id"], "name": meta["name"], "folder": repo.folder.name, "kind": kind, "kind_set": bool(meta.get("kind")),
-            "tags": meta["tags"], "note": meta.get("note"), "fields": meta["fields"], "origin": meta.get("origin"),
+            "tags": meta["tags"], "note": meta.get("note"), "fields": meta["fields"], "origin": meta.get("origin"), "links": meta.get("links") or [],
             "position": bool(meta.get("position")), "files": files,
             "main": meta["main"] if meta.get("main") in names else main_of(names, kind, meta["name"]),
             "version": versions[commit], "versions": max(versions.values()), "turn": int(repo.ours("turn") or 0),
@@ -1066,7 +1068,7 @@ def _wrote(lib, repo, number, left=(), branch=MAIN, skipped=()):
 
 
 def do_update(lib, args):
-    """Name, kind, tags, note, fields, main file: a version too, so that they have a history and merge."""
+    """Name, kind, tags, note, fields, links, main file: a version too, so that they have a history and merge."""
     changes, branch = args["changes"], args.get("branch") or MAIN
     with locked(lib.root / CACHE / "lock"), at_work(lib, args) as (repo, state):
         commit = pick(repo, state, {"branch": writable(repo, branch)})
@@ -1075,6 +1077,9 @@ def do_update(lib, args):
         for key, value in changes.items():
             if key == "fields":
                 meta["fields"] = {k: v for k, v in {**meta["fields"], **(value or {})}.items() if v is not None}
+            elif key in ("link", "unlink"):
+                to = value["to"] if key == "link" else value
+                meta["links"] = [x for x in meta.get("links") or [] if x["to"] != to] + ([value] if key == "link" else [])
             elif key == "main" and value is not None:
                 meta["main"] = _among(value, entries)
             else:
@@ -1276,6 +1281,9 @@ def do_promote(lib, args):
         new, old = pick(repo, state, {"branch": writable(repo, branch)}), branches[MAIN]
         keep = branch_name(args.get("keep_as") or f"main-until-v{versions[old]}", {**branches, branch: None})
         meta, called = _meta(repo, new), _meta(repo, old)["name"]
+        base = repo.git("merge-base", old, new, check=False).stdout.decode().strip()
+        if base and meta["name"] == _meta(repo, base)["name"]:
+            meta["name"] = called           # the work was renamed since they parted, and the branch was not: the name stays
         _free(lib, args["work"], meta["name"], called)
         number, left = version(lib, repo, MAIN, repo.entries(new), meta, args["reason"], args["who"], state, parents=[new],
                                more=f"create refs/heads/{keep} {old}\ndelete refs/heads/{branch} {new}\n")
@@ -1386,15 +1394,16 @@ def merge_about(questions, before, this, that):
     """Name, kind, note, tags, fields: each by the same rule."""
     out = dict(this)
     for key in WHAT:
-        if key in ("tags", "fields"):
+        if key in ("tags", "fields", "links"):
             continue
         b, o, t = (side.get(key) or None for side in (before, this, that))
         out[key] = questions.value(f"about:{key}", *_three(b, o, t), o, t, b, *(
             (lambda v: v is None or v == "other" or v in KINDS, "one of the kinds, or null to tell it from the files") if key == "kind" else
             (lambda v: isinstance(v, str) and v.strip(), "a name") if key == "name" else
             (lambda v: v is None or isinstance(v, str), "text, or null")))
-    b, o, t = (side["tags"] for side in (before, this, that))
-    out["tags"] = [x for x in o if x in t or x not in b] + [x for x in t if x not in o and x not in b]
+    for key in ("tags", "links"):       # each by itself: there when a side put it there and the other did not take it away
+        b, o, t = (side.get(key) or [] for side in (before, this, that))
+        out[key] = [x for x in o if x in t or x not in b] + [x for x in t if x not in o and x not in b]
     out["fields"] = {}
     for key in dict.fromkeys([*this["fields"], *that["fields"]]):
         b, o, t = (side["fields"].get(key) for side in (before, this, that))
@@ -1511,6 +1520,160 @@ def do_merge(lib, args):
         return dict(_wrote(lib, _renamed(lib, repo, into, called, meta["name"]), number, left, into), merged=True, **{"from": [now["this"], now["that"]]})
 
 
+# ---- a work to another library, with its whole history
+
+def do_pack(lib, args):
+    """All of a work's versions and branches in one file, for the other library's worker."""
+    with at_work(lib, args) as (repo, (branches, versions)):
+        edited = sorted(n for n in edits(repo) if n != META)
+        if edited and args.get("whole"):
+            raise Refused("edited", f"In {repo.folder} there are edits that no version has: {', '.join(edited)}.", "Make a version of them with library.save (no files), then move the work.")
+        path = lib.state / "outgoing" / args["stay"] / "work.bundle"
+        path.parent.mkdir(parents=True, exist_ok=True)
+        # Between two machines it pays to look for what files have in common; on one it only takes time.
+        repo.git("bundle", "create", "-q", str(path), "--branches", "--tags", settings=("core.bigFileThreshold=1m", "core.compression=0")
+                 if args.get("near") else ("core.bigFileThreshold=50m",))
+        return {"path": str(path), "heads": branches, "versions": len(versions), "archived": put_away(repo), "turn": int(repo.ours("turn") or 0)}
+
+
+def do_unpack(lib, args):
+    """A work made from what `pack` wrote: the same work, or a copy with an id of its own. Git checks every byte by its hash."""
+    work, parent = args["work"], lib.root / CACHE / "making"
+    shutil.rmtree(parent / work, ignore_errors=True)
+    parent.mkdir(parents=True, exist_ok=True)
+    try:
+        repo = Repo.make(parent / work, work)
+        repo.git("fetch", "-q", "--update-head-ok", "--no-write-fetch-head", args["path"], "refs/heads/*:refs/heads/*", "refs/tags/*:refs/tags/*")
+        repo.ours("archived", json.dumps(args["archived"]))
+        repo.ours("turn", str(args["turn"] + 1))
+        with locked(lib.root / CACHE / "lock"):
+            state = settle(repo)
+            if state[0] != args["heads"]:
+                raise RuntimeError("the work that came is not the one that was sent")
+            there = lib.works().get(work)
+            if there:                   # a move that was cut off after this step
+                if Repo(lib.root / there).refs()[0] != args["heads"]:
+                    raise Refused("duplicate", f"{lib.root / there} on {_me()} is this work too, at other versions.", "Look at both folders; put one of them somewhere else.")
+                shutil.rmtree(parent / work)
+                repo = Repo(lib.root / there)
+            else:
+                name = args.get("name") or _meta(repo, MAIN)["name"]
+                if name.casefold() in lib.names():
+                    raise _taken(name, "The library")
+                if args.get("copy"):
+                    version(lib, repo, MAIN, repo.entries(MAIN), dict(_meta(repo, MAIN), name=name), args["reason"], args["who"], state)
+                folder, n = folder_name(name), 1
+                while (lib.root / folder).exists():
+                    n += 1
+                    folder = f"{folder_name(name)} ({n})"
+                os.rename(repo.folder, lib.root / folder)
+                repo = Repo(lib.root / folder)
+            with lib.index() as db:
+                reindex(repo, db, work)
+            return {"work": describe(lib, repo)}
+    except BaseException:
+        shutil.rmtree(parent / work, ignore_errors=True)
+        raise
+
+
+def do_aside(lib, args):
+    """The last step of a move: the folder the work leaves is put in .moved, whole, unless it has changed since it was packed.
+    With `drop`, the other way: what `unpack` just made is taken away again, as the work stays where it was."""
+    with locked(lib.root / CACHE / "lock"), at_work(lib, args) as (repo, (branches, _)):
+        if branches != args["heads"]:
+            raise Refused("moved", "The work got a new version while it was on its way.", "Nothing was moved. Call library.transfer again.")
+        if args.get("drop"):
+            to = lib.root / CACHE / "making" / args["work"]
+        else:
+            to = lib.root / ".moved" / f"{repo.folder.name} {time.strftime('%Y-%m-%d %H%M%S')}"
+            if [n for n in edits(repo) if n != META]:
+                raise Refused("edited", f"Files in {repo.folder} were edited while the work was on its way.", "Nothing was moved. Make a version of them with library.save, then call library.transfer again.")
+        to.parent.mkdir(exist_ok=True)
+        os.rename(repo.folder, to)
+        with lib.index() as db:
+            db.execute("DELETE FROM words WHERE work = ?", (args["work"],))
+        if args.get("drop"):
+            shutil.rmtree(to)
+        return {"left_at": str(to)}
+
+
+# ---- previews: a small picture of a file, made once and kept in the cache by the file's hash
+
+def picture_image(path, size, out):
+    _magick(f"{path}[0]", size, out)
+
+
+def _magick(source, size, out):
+    _run("magick" if shutil.which("magick") else "convert", source, "-auto-orient", "-thumbnail", f"{size}x{size}>", "-background", "white", "-flatten", "-quality", "82", str(out))
+
+
+def picture_video(path, size, out):
+    fit = f"scale='min({size},iw)':'min({size},ih)':force_original_aspect_ratio=decrease"
+    _run("ffmpeg", "-v", "error", "-i", str(path), "-map", "0:v:0", "-vf", f"thumbnail,{fit}", "-frames:v", "1", "-q:v", "4", "-y", str(out))
+
+
+def picture_audio(path, size, out):
+    """The cover inside it, when it has one."""
+    _run("ffmpeg", "-v", "error", "-i", str(path), "-map", "0:v:0", "-vf", f"scale='min({size},iw)':-2", "-frames:v", "1", "-q:v", "4", "-y", str(out))
+
+
+def picture_pdf(path, size, out):
+    _run("pdftoppm", "-f", "1", "-singlefile", "-scale-to", str(size), "-jpeg", str(path), str(out.with_suffix("")))
+
+
+def picture_packed(path, size, out):
+    """The small picture the program that wrote it put in: 3MF and the office formats have a place for one."""
+    with zipfile.ZipFile(path) as z:
+        inside = [i for i in z.infolist() if re.search(r"(^|/)thumbnails?[^/]*\.(png|jpe?g)$", i.filename, re.I) or re.match(r"Metadata/(plate_1|top_1)\.png$", i.filename)]
+        if not inside:
+            raise ValueError("it has no picture in it")
+        found = out.with_name("inside" + PurePosixPath(inside[0].filename).suffix.lower())
+        found.write_bytes(z.read(inside[0]))
+    _magick(str(found), size, out)
+
+
+# Which of them makes one, by the file's type; a type that is not here has none yet.
+PICTURES = {**dict.fromkeys("psd xcf png jpg jpeg webp gif tif tiff heic heif avif bmp dng cr2 cr3 nef arw".split(), picture_image),
+            **dict.fromkeys(set(KINDS["video"].split()), picture_video), **dict.fromkeys("flac mp3 m4a ogg opus".split(), picture_audio),
+            "pdf": picture_pdf, **dict.fromkeys("3mf docx pptx xlsx odt odp ods".split(), picture_packed)}
+
+
+def do_preview(lib, args):
+    """A JPEG no larger than `size` each way: of `file`, or of the main file or else the first that has one."""
+    if lib.in_place:
+        names = [f["name"] for f in args["files"]]
+    else:
+        with at_work(lib, args) as (repo, state):
+            names = [n for n in repo.entries(pick(repo, state, args)) if n != META]
+    if args.get("file"):
+        names = [_among(args["file"], names)]
+    can, said = sorted((n for n in names if ext_of(n) in PICTURES), key=lambda n: (n != args.get("main"), n)), None
+    for name in can:
+        [found] = do_path(lib, dict(args, file=name))["files"]
+        sha256 = _sha256(found["path"]) if found.get("changed_since_cataloged") else found["sha256"]
+        kept = lib.state / "previews" / sha256[:2] / f"{sha256}-{args['size']}.jpg"
+        if not kept.is_file():
+            with tempfile.TemporaryDirectory() as folder:
+                link, out = Path(folder) / f"file.{ext_of(name)}", Path(folder) / "out.jpg"
+                os.symlink(os.path.abspath(found["path"]), link)
+                try:
+                    PICTURES[ext_of(name)](link, args["size"], out)
+                    if not out.is_file():
+                        raise ValueError("nothing came of it")
+                except NoTool as e:
+                    said = f"{name}: {_me()} does not have {e}."
+                    continue
+                except Exception as e:          # noqa: BLE001 - whatever is wrong with the file, it has no preview
+                    said = f"{name}: {e}"[:300]
+                    continue
+                kept.parent.mkdir(parents=True, exist_ok=True)
+                part = kept.with_name(f"{kept.name}.{uuid.uuid4().hex}")
+                shutil.copyfile(out, part)
+                os.replace(part, kept)
+        return {"file": name, "path": str(kept), "media_type": "image/jpeg", "size": kept.stat().st_size, "of": sha256}
+    raise Refused("no_preview", said or f"No preview can be made of {args.get('file') or 'any file of this work'} yet.", "library.open gives the paths of the files themselves.")
+
+
 def do_find(lib, args):
     """Which works' writing holds every word, with the passage."""
     with lib.index() as db:
@@ -1544,7 +1707,7 @@ def do_check(lib, args):
                 out["works"].append(dict(said, **({"edited": changed} if changed else {})))
         except Exception as e:      # noqa: BLE001 - one broken work does not hide the others
             out["problems"].append({"work": work, "folder": folder, "says": str(e)[:2000]})
-    for name in ("making", "incoming", "reading"):          # left by something that was cut off
+    for name in ("making", "incoming", "outgoing", "reading"):          # left by something that was cut off
         for left in (lib.state / name).glob("*") if not args.get("only") else ():
             if time.time() - left.stat().st_mtime > 86_400:
                 shutil.rmtree(left, ignore_errors=True)
@@ -1553,9 +1716,10 @@ def do_check(lib, args):
 
 def do_forget(lib, args):
     """The staging folder of files that came from another worker, done with."""
-    folder = lib.state / "incoming" / args["incoming"]
-    if folder.parent == lib.state / "incoming":
-        shutil.rmtree(folder, ignore_errors=True)
+    for where in ("incoming", "outgoing"):
+        folder = lib.state / where / args["incoming"]
+        if folder.parent == lib.state / where:
+            shutil.rmtree(folder, ignore_errors=True)
     return {}
 
 
@@ -1728,6 +1892,7 @@ def _check_placed(lib, args):
 OPERATIONS = {"open": do_open, "add": do_add, "save": do_save, "update": do_update, "restore": do_restore, "get": do_get,
               "history": do_history, "compare": do_compare, "path": do_path, "checkout": do_checkout, "find": do_find,
               "branch": do_branch, "branches": do_branches, "promote": do_promote, "archive_branch": do_archive_branch, "merge": do_merge,
+              "pack": do_pack, "unpack": do_unpack, "aside": do_aside, "preview": do_preview,
               "check": do_check, "import": do_import, "forget": do_forget}
 
 
