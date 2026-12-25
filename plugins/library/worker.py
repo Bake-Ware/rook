@@ -8,7 +8,8 @@ A stored library is a folder with one folder in it for each work:
 
     <library>/<Work name>/           the work's current files (branch main), as ordinary files
                          .rook-library.json   its id, name, kind, tags, note and fields, versioned with the files
-                         .git        every version: a commit each, tagged v1, v2, ... (gitattributes: bytes as they are)
+                         .git        every version: a commit each, tagged v1, v2, ... (gitattributes: bytes as they are),
+                                     and its branches; versions are numbered across them, so a number always names one
     <library>/.cache/                old versions laid out for reading, by hash, and the index: safe to delete
 
 It is plain Git: a person can use it without Rook, and a clone of a work's folder has all of it.
@@ -603,12 +604,12 @@ class Repo:
         return self.text("commit-tree", tree, *(x for p in parents for x in ("-p", p)), "-F", "-", env=env,
                          stdin=reason.encode("utf-8", "replace"))
 
-    def publish(self, branch, commit, before):
-        """The one step in which a version comes to be: its number and its branch, both or neither."""
+    def publish(self, branch, commit, before, more=""):
+        """The one step in which a version comes to be: its number and its branch (and `more`), all or nothing."""
         number = max(self.refs()[1].values(), default=0) + 1
         zero = "0" * len(commit)
         self.git("update-ref", "--stdin", stdin=f"start\ncreate refs/tags/v{number} {commit}\n"
-                 f"update refs/heads/{branch} {commit} {before or zero}\nprepare\ncommit\n".encode())
+                 f"update refs/heads/{branch} {commit} {before or zero}\n{more}prepare\ncommit\n".encode())
         return number
 
     def log(self, *which):
@@ -846,7 +847,7 @@ def describe(lib, repo, db=None, branch=MAIN):
             "main": meta["main"] if meta.get("main") in names else main_of(names, kind, meta["name"]),
             "version": versions[commit], "versions": max(versions.values()), "turn": int(repo.ours("turn") or 0),
             "saved": last["at"], "saved_by": last["who"], "reason": last["reason"], "created": first["at"], "creator": first["who"],
-            "branches": {n: versions[c] for n, c in branches.items()}, "heads": branches,
+            "branches": {n: versions[c] for n, c in branches.items()}, "heads": branches, "archived_branches": put_away(repo),
             **({"tools_missing": sorted(lacked - {None})} if lacked - {None} else {})}
 
 
@@ -881,9 +882,21 @@ def reindex(repo, db, work):
     db.execute("COMMIT")
 
 
-def version(lib, repo, branch, entries, meta, reason, who, state, parents=None):
+def put_away(repo):
+    """The branches that are archived."""
+    return json.loads(repo.ours("archived") or "[]")
+
+
+def writable(repo, branch):
+    if branch in put_away(repo):
+        raise Refused("archived", f"The branch {branch} is archived.", f"Bring it back with library.archive branch={branch} restore=true, or use another.")
+    return branch
+
+
+def version(lib, repo, branch, entries, meta, reason, who, state, parents=None, more=""):
     """Make a version of `entries` ({name: (mode, object)}) with `meta` on `branch`, unless nothing differs. Returns
-    (the number or None, the names left alone in the folder)."""
+    (the number or None, the names left alone in the folder). `parents` are given for a branch, which starts as the version
+    it comes from is, and for a merge; `more` are changes of branches that belong to the same step."""
     branches, _ = state
     note = repo.text("hash-object", "-w", "--stdin", stdin=_meta_text(meta).encode("utf-8"))
     tree = repo.tree({**{n: e for n, e in entries.items() if n != META}, META: ("100644", note)})
@@ -891,7 +904,7 @@ def version(lib, repo, branch, entries, meta, reason, who, state, parents=None):
     if before and parents is None and tree == repo.text("rev-parse", f"{before}^{{tree}}"):
         return None, []
     commit = repo.commit(tree, parents or ([before] if before else []), reason, who)
-    number = repo.publish(branch, commit, before)
+    number = repo.publish(branch, commit, before, more)
     repo.ours("turn", str(int(repo.ours("turn") or 0) + 1))
     left = lay(repo, commit) if branch == MAIN else []
     with lib.index() as db:
@@ -995,6 +1008,12 @@ def _taken(name, where):
                    "To add a version to it, use library.save; for another work, give another name.")
 
 
+def _free(lib, work, name, old):
+    """Refuse a new name that another work of the library has."""
+    if name.casefold() != old.casefold() and lib.names().get(name.casefold(), work) != work:
+        raise _taken(name, "The library")
+
+
 def do_add(lib, args):
     if lib.in_place:
         return _place(lib, args)
@@ -1013,7 +1032,7 @@ def do_save(lib, args):
     branch, given = args.get("branch") or MAIN, args.get("files")
     files, skipped = gather(given) if given else ({}, [])
     with at_work(lib, args) as (repo, state):
-        commit = pick(repo, state, {"branch": branch})
+        commit = pick(repo, state, {"branch": writable(repo, branch)})
         entries, meta = repo.entries(commit), _meta(repo, commit)
         if given or args.get("remove"):
             for name in args.get("remove") or ():
@@ -1050,7 +1069,7 @@ def do_update(lib, args):
     """Name, kind, tags, note, fields, main file: a version too, so that they have a history and merge."""
     changes, branch = args["changes"], args.get("branch") or MAIN
     with locked(lib.root / CACHE / "lock"), at_work(lib, args) as (repo, state):
-        commit = pick(repo, state, {"branch": branch})
+        commit = pick(repo, state, {"branch": writable(repo, branch)})
         entries, meta = repo.entries(commit), _meta(repo, commit)
         old = meta["name"]
         for key, value in changes.items():
@@ -1061,19 +1080,24 @@ def do_update(lib, args):
             else:
                 meta[key] = value
         meta["tags"] = meta["tags"] or []
-        if meta["name"].casefold() != old.casefold() and lib.names().get(meta["name"].casefold(), args["work"]) != args["work"]:
-            raise _taken(meta["name"], "The library")
+        _free(lib, args["work"], meta["name"], old)
         number, left = version(lib, repo, branch, entries, meta, args["reason"], args["who"], state)
-        if branch == MAIN and meta["name"] != old and not (lib.root / folder_name(meta["name"])).exists():
-            os.rename(repo.folder, lib.root / folder_name(meta["name"]))
-            repo = Repo(lib.root / folder_name(meta["name"]))
-        return _wrote(lib, repo, number, left, branch)
+        return _wrote(lib, _renamed(lib, repo, branch, old, meta["name"]), number, left, branch)
+
+
+def _renamed(lib, repo, branch, old, name):
+    """The work, its folder named after it as well when main has given it another name and that folder is free."""
+    folder = lib.root / folder_name(name)
+    if branch != MAIN or name == old or folder.exists():
+        return repo
+    os.rename(repo.folder, folder)
+    return Repo(folder)
 
 
 def do_restore(lib, args):
     branch = args.get("branch") or MAIN
     with at_work(lib, args) as (repo, state):
-        old, now = pick(repo, state, {"version": args["version"]}), pick(repo, state, {"branch": branch})
+        old, now = pick(repo, state, {"version": args["version"]}), pick(repo, state, {"branch": writable(repo, branch)})
         number, left = version(lib, repo, branch, repo.entries(old), _meta(repo, now), args["reason"], args["who"], state)
         return dict(_wrote(lib, repo, number, left, branch), restored=args["version"])
 
@@ -1086,6 +1110,8 @@ def do_get(lib, args):
         if commit != state[0][MAIN]:
             said["files"] = _files(lib, repo, commit)
             said["version"] = state[1][commit]
+            meta = _meta(repo, commit)
+            said["about"] = {k: meta.get(k) for k in ("name", "tags", "note", "fields")}
         return said
 
 
@@ -1130,8 +1156,9 @@ def _differ(a, b):
 def do_compare(lib, args):
     with at_work(lib, args) as (repo, state):
         sides = []
-        for end in ("from", "to"):
-            commit = pick(repo, state, {"version": args.get(end), "branch": args.get(f"{end}_branch")})
+        for end in ("from", "to"):          # a version's number, or a branch's name for its newest
+            which = args.get(end)
+            commit = pick(repo, state, {"branch": which} if isinstance(which, str) and not which.isdigit() else {"version": which and int(which)})
             sides.append((commit, repo.entries(commit), _meta(repo, commit)))
         (a, old, meta_a), (b, new, meta_b) = sides
         if args.get("file"):
@@ -1204,6 +1231,284 @@ def do_checkout(lib, args):
             part.unlink(missing_ok=True)
     return {"version": found["version"], "to": str(to), "files": [f["name"] for f in found["files"]],
             "size": sum(f["size"] for f in found["files"])}
+
+
+# ---- branches: a work may go on in more than one way
+
+def branch_name(name, branches):
+    """A new branch's name, checked: Git's rules, and nothing that could be taken for a version's number or a folder."""
+    if not re.fullmatch(r"(?![-.@])(?!.*\.\.)(?!.*@\{)[^\s/~^:?*\[\\\x00-\x1f\x7f]+(?<!\.lock)(?<!\.)", name) or name.isdigit():
+        raise Refused("bad_name", f"{name!r} is not a name a branch can have.", "Give one word, such as night or lower-voice: no spaces and no /, and not a number.")
+    twin = next((b for b in branches if b.casefold() == name.casefold()), None)     # two names a Mac's disk would take for one
+    if twin:
+        raise Refused("duplicate", f"The work has a branch {twin} already.", "Save to it, or give another name.")
+    return name
+
+
+def do_branch(lib, args):
+    """A new branch, starting as the version it is made from. Its first version keeps who made it and why."""
+    with at_work(lib, args) as (repo, state):
+        start, name = pick(repo, state, args), branch_name(args["name"], state[0])
+        number, _ = version(lib, repo, name, repo.entries(start), _meta(repo, start), args["reason"], args["who"], state, parents=[start])
+        return dict(_wrote(lib, repo, number, branch=name), made_from=state[1][start])
+
+
+def do_branches(lib, args):
+    with at_work(lib, args) as (repo, (branches, versions)):
+        out, away = [], put_away(repo)
+        for name in sorted(branches, key=lambda n: (n != MAIN, n)):
+            [last] = repo.log("-1", branches[name])
+            one = {"branch": name, "version": versions[branches[name]], "at": last["at"], "who": last["who"], "why": last["reason"]}
+            if name != MAIN:        # what a merge would bring, one way and the other
+                missing, new = repo.text("rev-list", "--left-right", "--count", f"{branches[MAIN]}...{branches[name]}").split()
+                one.update(not_in_main=int(new), only_in_main=int(missing))
+            out.append(dict(one, archived=True) if name in away else one)
+        return {"branches": out}
+
+
+def do_promote(lib, args):
+    """Make a branch the main one: main goes on from it, and what was main stays as a branch of its own."""
+    branch = args["branch"]
+    with locked(lib.root / CACHE / "lock"), at_work(lib, args) as (repo, state):
+        branches, versions = state
+        if branch == MAIN:
+            raise Refused("is_main", "That branch is main already.", "Name another; library.branches lists them.")
+        new, old = pick(repo, state, {"branch": writable(repo, branch)}), branches[MAIN]
+        keep = branch_name(args.get("keep_as") or f"main-until-v{versions[old]}", {**branches, branch: None})
+        meta, called = _meta(repo, new), _meta(repo, old)["name"]
+        _free(lib, args["work"], meta["name"], called)
+        number, left = version(lib, repo, MAIN, repo.entries(new), meta, args["reason"], args["who"], state, parents=[new],
+                               more=f"create refs/heads/{keep} {old}\ndelete refs/heads/{branch} {new}\n")
+        return dict(_wrote(lib, _renamed(lib, repo, MAIN, called, meta["name"]), number, left), old_main=keep)
+
+
+def do_archive_branch(lib, args):
+    branch, back = args["branch"], args.get("restore")
+    with at_work(lib, args) as (repo, state):
+        pick(repo, state, {"branch": branch})
+        if branch == MAIN:
+            raise Refused("is_main", "main cannot be archived.", "Archive the work itself, or make another branch main first with library.make-main.")
+        away = {*put_away(repo)} - {branch} | (set() if back else {branch})
+        repo.ours("archived", json.dumps(sorted(away)))
+        repo.ours("turn", str(int(repo.ours("turn") or 0) + 1))
+        return {"work": describe(lib, repo)}
+
+
+# ---- merging: what one side alone changed is taken; what both changed is merged when it can be, else asked
+
+def merge_text(before, this, that):
+    """Two readings of a text that began as `before`: a list of str, and of (this, before, that) where both changed the same
+    passage. None when they are not text."""
+    try:
+        for side in (before, this, that):
+            side.decode("utf-8")
+    except UnicodeDecodeError:
+        return None
+    size = 20
+    while any(mark * size in side for side in (before, this, that) for mark in (b"<", b"|", b"=", b">")):
+        size *= 2
+    with tempfile.TemporaryDirectory() as folder:
+        for name, side in (("this", this), ("before", before), ("that", that)):
+            (Path(folder) / name).write_bytes(side)
+        done = subprocess.run(["git", "merge-file", "-p", "--diff3", f"--marker-size={size}", "-L", "this", "-L", "before", "-L", "that", "this", "before", "that"],
+                              cwd=folder, capture_output=True, env={k: v for k, v in os.environ.items() if not k.startswith("GIT_")} | ENV)
+    if done.returncode > 127:
+        return None                 # Git takes it for binary: a NUL in it
+    marks, out, inside = [m * size for m in (b"<", b"|", b"=", b">")], [b""], None
+    for line in done.stdout.splitlines(keepends=True):
+        at = next((n for n, m in enumerate(marks) if line.startswith(m)), None)
+        if at is None:
+            if inside is None:
+                out[-1] += line
+            else:
+                out[-1][inside] += line
+        elif at == 0:
+            out.append([b"", b"", b""])
+            inside = 0
+        elif at == 3:
+            out[-1], inside = tuple(out[-1]), None
+            out.append(b"")
+        else:
+            inside = at
+    return [tuple(p.decode("utf-8") for p in part) if isinstance(part, tuple) else part.decode("utf-8") for part in out if part != b""]
+
+
+# How two changed readings of a file are merged, by its type; a type that is not here is chosen whole.
+MERGERS = dict.fromkeys(TEXT - {"svg", "dxf", "xml", "gcode"}, merge_text)
+
+
+class Questions:
+    """What a merge cannot tell by itself, and the caller's answers. Each question has an id that stays the same as long as
+    neither branch moves: file:<name>, file:<name>#<passage>, field:<name>, about:<what>."""
+
+    def __init__(self, answers):
+        self.answers, self.used, self.open = answers, set(), []
+
+    def ask(self, id, choices, **about):
+        """The answer to one, or None when it has none yet (it is then among the open ones)."""
+        self.used.add(id)
+        answer = self.answers.get(id)
+        kind = answer if isinstance(answer, str) else next(iter(answer), None) if isinstance(answer, dict) and len(answer) == 1 else None
+        if answer is None:
+            self.open.append({"id": id, **about, "answers": choices})
+        elif kind not in choices:
+            raise Refused("bad_answer", f"{answer!r} is no answer to {id}.", "Answer with " + ", ".join(
+                c if c in ("this", "that", "both") else "{\"%s\": ...}" % c for c in choices) + ".")
+        elif kind in ("both_as", "text", "file") and not isinstance(answer[kind], str):
+            raise Refused("bad_answer", f"{kind} of {id} is not text.", f"Give {{\"{kind}\": \"...\"}}.")
+        return answer
+
+    def value(self, id, settled, value, this, that, before, fits, what):
+        """A value both sides have: the settled one, or the answer's. `fits` says whether one the caller made up will do."""
+        if settled:
+            return value
+        answer = self.ask(id, ["this", "that", "value"], this=this, that=that, before=before)
+        if not isinstance(answer, dict):
+            return {"this": this, "that": that}.get(answer)
+        if not fits(answer["value"]):
+            raise Refused("bad_answer", f"{answer['value']!r} will not do for {id}.", f"Give {{\"value\": {what}}}.")
+        return answer["value"]
+
+    def done(self):
+        extra = sorted(set(self.answers) - self.used)
+        if extra:
+            raise Refused("bad_answer", f"There is no question {', '.join(extra)}.", "The questions: " + (", ".join(sorted(self.used)) or "none") + ".")
+
+
+def _three(before, this, that):
+    """The side to take when at most one changed it: (True, the value), or (False, None) when both did."""
+    if this == that or that == before:
+        return True, this
+    return (True, that) if this == before else (False, None)
+
+
+def merge_about(questions, before, this, that):
+    """Name, kind, note, tags, fields: each by the same rule."""
+    out = dict(this)
+    for key in WHAT:
+        if key in ("tags", "fields"):
+            continue
+        b, o, t = (side.get(key) or None for side in (before, this, that))
+        out[key] = questions.value(f"about:{key}", *_three(b, o, t), o, t, b, *(
+            (lambda v: v is None or v == "other" or v in KINDS, "one of the kinds, or null to tell it from the files") if key == "kind" else
+            (lambda v: isinstance(v, str) and v.strip(), "a name") if key == "name" else
+            (lambda v: v is None or isinstance(v, str), "text, or null")))
+    b, o, t = (side["tags"] for side in (before, this, that))
+    out["tags"] = [x for x in o if x in t or x not in b] + [x for x in t if x not in o and x not in b]
+    out["fields"] = {}
+    for key in dict.fromkeys([*this["fields"], *that["fields"]]):
+        b, o, t = (side["fields"].get(key) for side in (before, this, that))
+        value = questions.value(f"field:{key}", *_three(b, o, t), o, t, b, lambda v: v is None or isinstance(v, (str, int, float)), "text, a number, or null for none")
+        if value is not None:
+            out["fields"][key] = value
+    return out
+
+
+def merge_files(lib, repo, questions, before, this, that, from_branch):
+    """The files of a merge: {name: (mode, object)}."""
+    out, names = {}, {*before, *this, *that} - {META}
+    with lib.index() as db:
+        def look(name, entry):
+            if entry is None:
+                return "removed"
+            facts = known(lib, repo, db, name, *entry)
+            return {"size": facts["size"], "sha256": facts["sha256"], "details": {k: v for k, v in facts["details"].items() if k != "position"}}
+
+        def blob(text, mode):
+            return mode, repo.text("hash-object", "-w", "--stdin", stdin=text.encode("utf-8"))
+
+        for name in sorted(names):
+            b, o, t = before.get(name), this.get(name), that.get(name)
+            settled, entry = _three(b, o, t)
+            if not settled and o and t and o[1] == t[1]:
+                settled, entry = True, o                    # the same bytes; only whether it may be run differs
+            whole = f"file:{name}"
+            if not settled and whole not in questions.answers and o and t and ext_of(name) in MERGERS:
+                parts = MERGERS[ext_of(name)](repo.cat(b[1]) if b else b"", repo.cat(o[1]), repo.cat(t[1]))
+                if parts is not None:
+                    text = _passages(questions, name, parts, repo.cat(o[1]).decode("utf-8"), repo.cat(t[1]).decode("utf-8"))
+                    if text is not None:
+                        out[name] = blob(text, t[0] if b and b[0] == o[0] else o[0])
+                    continue
+            if not settled:
+                both = o is not None and t is not None
+                answer = questions.ask(whole, ["this", "that", *(["both", "both_as"] if both else []), "file", *(["text"] if ext_of(name) in TEXT else [])],
+                                       this=look(name, o), that=look(name, t), before=look(name, b) if b else None)
+                if answer is None:
+                    continue
+                if answer == "this" or answer == "that":
+                    entry = o if answer == "this" else t
+                elif answer == "both" or "both_as" in answer:
+                    path, entry = PurePosixPath(name), o
+                    other = file_name(answer["both_as"]) if isinstance(answer, dict) else str(path.with_name(f"{path.stem} ({from_branch}){path.suffix}"))
+                    if other in names or other in out:
+                        raise Refused("same_name", f"There is a file {other} in the work already.", f"Answer {whole} with {{\"both_as\": another name}}.")
+                    out[other] = t
+                elif "file" in answer:
+                    path = os.path.expanduser(answer["file"])
+                    if not os.path.isfile(path):
+                        raise Refused("not_found", f"There is no file {path} on {_me()}.", "Give the whole path of the file to use.")
+                    entry = repo.store({name: path})[name]
+                else:
+                    entry = blob(answer["text"], (o or t)[0])
+            if entry is not None:
+                out[name] = entry
+    return out
+
+
+def _passages(questions, name, parts, this, that):
+    """A text put together from what was merged and the answers to its passages, or None while one is open."""
+    text, count, open_ones = "", 0, False
+    for n, part in enumerate(parts):
+        if isinstance(part, str):
+            text += part
+            continue
+        count += 1
+        o, b, t = part
+        above = next((line for line in reversed(text.splitlines()) if line.strip()), None)
+        answer = questions.ask(f"file:{name}#{count}", ["this", "that", "both", "text"], file=name, after=above, before=b, this=o, that=t)
+        if answer is None:
+            open_ones = True
+            text += o
+            continue
+        chosen = {"this": o, "that": t, "both": o + t}[answer] if isinstance(answer, str) else answer["text"]
+        if chosen and not chosen.endswith("\n"):
+            chosen += "\n"
+        side = that if answer in ("that", "both") else this
+        if n == len(parts) - 1 and not side.endswith("\n"):
+            chosen = chosen.removesuffix("\n").removesuffix("\r")      # that text ends without one, and Git put one in
+        text += chosen
+    return None if open_ones else text
+
+
+def do_merge(lib, args):
+    """What one branch has made since they parted, into another, as a version that remembers both. Until every question
+    is answered nothing is changed, and nothing is held: a branch may move meanwhile, and then this says so."""
+    from_branch, into = args["branch"], args.get("into") or MAIN
+    with locked(lib.root / CACHE / "lock"), at_work(lib, args) as (repo, state):
+        a, b = pick(repo, state, {"branch": writable(repo, into)}), pick(repo, state, {"branch": from_branch})
+        if from_branch == into:
+            raise Refused("same_branch", f"{into} cannot be merged into itself.", "Name two branches; library.branches lists them.")
+        now, answers = {"this": state[1][a], "that": state[1][b]}, args.get("answers") or {}
+        if answers and not args.get("seen"):
+            raise Refused("bad_args", "Answers need `seen`: the versions the questions were about.", "Pass back `seen` as the questions came with it.")
+        if args.get("seen") not in (None, now):
+            seen = args["seen"]
+            raise Refused("moved", f"A branch has a newer version since those questions: {into} is at version {now['this']} (they were about {seen.get('this')}), "
+                          f"{from_branch} at {now['that']} (about {seen.get('that')}). Nothing was changed.", "Call library.merge again without answers for the questions as they are now.")
+        base = repo.git("merge-base", a, b, check=False).stdout.decode().strip()
+        if base == b:
+            return dict(_wrote(lib, repo, None, branch=into), merged=True, note=f"{into} has all of {from_branch} already, so there is nothing to merge.")
+        questions, before = Questions(answers), repo.entries(base) if base else {}
+        meta = merge_about(questions, _meta(repo, base) if base else {"tags": [], "fields": {}}, _meta(repo, a), _meta(repo, b))
+        entries = merge_files(lib, repo, questions, before, repo.entries(a), repo.entries(b), from_branch)
+        questions.done()
+        if questions.open:
+            return {"merged": False, "questions": questions.open, "seen": now}
+        called = _meta(repo, a)["name"]
+        _free(lib, args["work"], meta["name"], called)
+        number, left = version(lib, repo, into, entries, meta, args["reason"], args["who"], state, parents=[a, b])
+        return dict(_wrote(lib, _renamed(lib, repo, into, called, meta["name"]), number, left, into), merged=True, **{"from": [now["this"], now["that"]]})
 
 
 def do_find(lib, args):
@@ -1422,6 +1727,7 @@ def _check_placed(lib, args):
 
 OPERATIONS = {"open": do_open, "add": do_add, "save": do_save, "update": do_update, "restore": do_restore, "get": do_get,
               "history": do_history, "compare": do_compare, "path": do_path, "checkout": do_checkout, "find": do_find,
+              "branch": do_branch, "branches": do_branches, "promote": do_promote, "archive_branch": do_archive_branch, "merge": do_merge,
               "check": do_check, "import": do_import, "forget": do_forget}
 
 

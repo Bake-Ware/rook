@@ -3,8 +3,9 @@ history"): writing, image, cad, audio, video, document, dataset, other. Rook's f
 library adds what files alone do not have: a catalog, details, and every version of a work with who made it and why.
 
 Caps (worker "hub"): library.create, .libraries, .change; .add, .save, .update, .get, .list, .search, .history, .compare,
-.restore, .open, .checkout, .check, .archive, .import. A work is named by its id, its moniker (G1), or its name when only one
-work has it; a library by its name, id or moniker.
+.restore, .open, .checkout, .check, .archive, .import; and .branch, .branches, .merge, .make-main. A work is named by its id, its
+moniker (G1), or its name when only one work has it; a library by its name, id or moniker. A branch belongs to one work; the
+catalog, and so a list or a search, has what is on `main`.
 
 A library is a name and a location: a worker and a folder there. Several may be; one is the default. Two sorts:
 - stored: the library keeps the files and all their versions, one plain Git repository for each work (worker.py says how);
@@ -52,7 +53,9 @@ ID = _s("The work's id or moniker, or its name when only one work has it.")
 LIB = _s("The library: its name, id or moniker (default: the default library).")
 IN = _s("Only this library (default: all of them).")
 NUMBER = {"type": "integer", "minimum": 1}
+EITHER = {"type": ["integer", "string"]}
 VERSION = dict(NUMBER, description="A version number (default: the newest).")
+BRANCH = _s("A branch of the work (default: main).")
 WHY = _s("Why, in a sentence: kept with the version.")
 TAGS = {"type": "array", "items": {"type": "string"}, "description": "Anything to group by."}
 FIELDS = {"type": "object", "description": "Any fields of your own, name to text or number, such as {\"author\": \"Bake\", \"scale\": 0.5}."}
@@ -77,25 +80,35 @@ SCHEMAS = {
     "save": _obj(["id", "reason"], id=ID, reason=WHY, files=dict(FILES, description=FILES["description"] + " They are laid over the work's files. None: "
                  "save what was edited in the work's own folder."), only=_b("The new version has just these files, not the earlier ones beside them."),
                  remove={"type": "array", "items": {"type": "string"}, "description": "Files to leave out of the new version, by their names in the work."},
-                 worker=FROM),
-    "update": _obj(["id"], id=ID, name=_s(), kind=dict(KIND, description="What it is; null: guess it from its files."), **WHAT,
+                 worker=FROM, branch=dict(BRANCH, description="The branch the version goes on (default: main); any other needs files.")),
+    "update": _obj(["id"], id=ID, branch=BRANCH, name=_s(), kind=dict(KIND, description="What it is; null: guess it from its files."), **WHAT,
                    reason=_s("Why (default: what changed).")),
-    "get": _obj(["id"], id=ID, version=VERSION, live=_b("Ask the library's worker, not the catalog: also says what was edited in its folder and not saved.")),
+    "get": _obj(["id"], id=ID, version=VERSION, branch=BRANCH, live=_b("Ask the library's worker, not the catalog: also says what was edited in its folder and not saved.")),
     "list": _obj([], library=IN, kind=_s(enum=list(KINDS)), tag=_s("Only works with this tag."), field=_s("Only works that have this field."),
                  value=_s("Only works whose `field` is this."), archived=_b("The archived ones instead."),
                  order=_s(f"{', '.join(ORDERS)}; prefix - for descending (default name)."),
                  limit=dict(NUMBER, description="At most this many; none: every one."), offset={"type": "integer", "minimum": 0}),
     "search": _obj(["query"], query=_s("Words to find, all of them: in names, tags, notes, fields, file names, details, and inside writing."),
                    library=IN, kind=_s(enum=list(KINDS)), limit=dict(NUMBER, description="At most this many; none: every match.")),
-    "history": _obj(["id"], id=ID),
-    "compare": _obj(["id", "from"], id=ID, **{"from": dict(NUMBER, description="The earlier version.")}, to=VERSION, file=PATH),
-    "restore": _obj(["id", "version", "reason"], id=ID, version=dict(NUMBER, description="The version whose files to bring back."), reason=WHY),
-    "open": _obj(["id"], id=ID, version=VERSION, file=_s("One file, by its name in the work (default: all of them).")),
+    "history": _obj(["id"], id=ID, branch=_s("Only the versions this branch has (default: every one).")),
+    "compare": _obj(["id", "from"], id=ID, **{"from": dict(EITHER, description="The earlier: a version's number, or a branch for its newest.")},
+                    to=dict(EITHER, description="The later (default: main's newest)."), file=PATH),
+    "restore": _obj(["id", "version", "reason"], id=ID, branch=BRANCH, version=dict(NUMBER, description="The version whose files to bring back."), reason=WHY),
+    "open": _obj(["id"], id=ID, version=VERSION, branch=BRANCH, file=_s("One file, by its name in the work (default: all of them).")),
     "checkout": _obj(["id", "to"], id=ID, to=_s("The folder they go into, a whole path."), worker=_s("The worker that folder is on (default: the library's own)."),
-                     version=VERSION, file=PATH, overwrite=_b("Replace files there that differ; refused unless true.")),
+                     version=VERSION, branch=BRANCH, file=PATH, overwrite=_b("Replace files there that differ; refused unless true.")),
     "check": _obj([], library=LIB, full=_b("In place: read every file again, not only those whose size or date changed."),
                   accept=_b("In place: catalog changed files as they are now, and drop missing ones.")),
-    "archive": _obj(["id"], id=ID, restore=_b("Bring an archived work back.")),
+    "archive": _obj(["id"], id=ID, branch=_s("Only this branch of the work."), restore=_b("Bring it back.")),
+    "branch": _obj(["id", "name", "reason"], id=ID, name=_s("The branch's name, one word."), reason=_s("What this way of going on is for."),
+                   version=dict(NUMBER, description="The version it starts from (default: the newest)."), **{"from": _s("The branch whose newest it starts from (default: main).")}),
+    "branches": _obj(["id"], id=ID),
+    "merge": _obj(["id", "branch", "reason"], id=ID, branch=_s("The branch to take from."), into=_s("The branch that gets a new version (default: main)."), reason=WHY,
+                  answers={"type": "object", "description": "The answer to each question, by its id: \"this\" (into's), \"that\" (branch's), \"both\" (a file under two names; for a "
+                           "passage, one after the other), {\"both_as\": name for that one}, {\"text\": ...}, {\"file\": path}, or {\"value\": ...} for a field."},
+                  seen={"type": "object", "description": "`seen` as it came with the questions."}, worker=_s("The worker that files in answers are on (default: the library's own).")),
+    "make-main": _obj(["id", "branch", "reason"], id=ID, branch=_s("The branch to go on with as main."), reason=WHY,
+                      keep_as=_s("What to call the branch that was main (default: main-until-v<its version>).")),
     "import": _obj(["path"], path=_s("The folder to import from."), library=LIB, worker=FROM,
                    every=_s("What makes a work: each folder that has files (the default), each file, or each name (files side by side called alike, such "
                             "as Case.step and Case.stl).", enum=["folder", "file", "name"]),
@@ -120,7 +133,11 @@ DOCS = {
     "open": "Where a version's files can be read: a path on the library's worker for file.read, file.bytes or file.send.",
     "checkout": "Put a work's files, of any version, into a folder on any worker.",
     "check": "Look a library over: what is damaged, missing or changed; brings the catalog in line with the files.",
-    "archive": "Put a work away (or restore=true to bring it back); nothing is deleted.",
+    "archive": "Put a work, or one branch of it, away (or restore=true to bring it back); nothing is deleted.",
+    "branch": "Go on with a work in another way beside main, from its newest or an older version; saves can then name the branch.",
+    "branches": "The branches of a work: the newest version of each, and how many versions it has that main lacks.",
+    "merge": "Bring a branch into another as one new version. What both changed comes back as questions, and nothing changes until they are answered.",
+    "make-main": "Go on with a branch as main; what was main stays, as a branch of its own.",
     "import": "Add many works from a folder in one call; safe to run again: works that are there already are left as they are.",
 }
 
@@ -340,6 +357,8 @@ def full(cat, work):
         out["versions"] = work["versions"]
         if len(work["branches"]) > 1:
             out["branches"] = work["branches"]
+        if work.get("archived_branches"):
+            out["archived_branches"] = work["archived_branches"]
     return out
 
 
@@ -536,7 +555,8 @@ async def _write(cat, call, cap, work, do, why, stay=None, **args):
     finally:
         await forget(call, lib, stay)
     kept = cat.write(call, lib, said["work"])
-    out = {"saved": said["saved"], "version": said["version"], **({"branch": said["branch"]} if said["branch"] != "main" else {}), "work": short(cat, kept), **_notes(said)}
+    out = {"saved": said["saved"], "version": said["version"], **({"branch": said["branch"]} if said["branch"] != "main" else {}),
+           **({"made_from": said["made_from"]} if "made_from" in said else {}), "work": short(cat, kept), **_notes(said)}
     if not said["saved"]:
         out["note"] = f"Nothing differs from version {said['version']}, so no version was made."
     return out
@@ -548,7 +568,7 @@ async def save(cat, call, args):
     _stored(lib, "save a version")
     files, stay = await fetch(call, lib, _files(args.get("files")) or [], args.get("worker"))
     return await _write(cat, call, "library.save", work, "save", args["reason"], stay, reason=args["reason"], files=files,
-                        remove=args.get("remove") or [], only=bool(args.get("only")))
+                        remove=args.get("remove") or [], only=bool(args.get("only")), branch=args.get("branch"))
 
 
 async def update(cat, call, args):
@@ -560,7 +580,7 @@ async def update(cat, call, args):
     if any(_same(w["name"], changes.get("name", "")) and w["id"] != work["id"] for w in cat.of(lib)) and "name" in changes:
         raise Error("duplicate", f"{lib['name']} has a work called {changes['name']} already.", "Give another name.")
     if not lib["in_place"]:
-        return await _write(cat, call, "library.update", work, "update", f"{work['name']}: {', '.join(changes)}", changes=changes,
+        return await _write(cat, call, "library.update", work, "update", f"{work['name']}: {', '.join(changes)}", changes=changes, branch=args.get("branch"),
                             reason=args.get("reason") or f"Changed {', '.join(changes)}")
     new = dict(work, **{k: v for k, v in changes.items() if k in ("name", "note")})
     if "tags" in changes:
@@ -589,12 +609,12 @@ async def _again(call, lib, work, cap, files=None):
 async def get(cat, call, args):
     work = cat.need(args["id"])
     lib = cat.libraries[work["library"]]
-    if args.get("version") is None and not args.get("live"):
+    if args.get("version") is None and not args.get("live") and args.get("branch") in (None, "main"):
         return full(cat, work)
     _stored(lib, "show a version")
-    said = await ask(call, lib, "get", _why("library.get", work["name"]), **_about(work), version=args.get("version"))
+    said = await ask(call, lib, "get", _why("library.get", work["name"]), **_about(work), version=args.get("version"), branch=args.get("branch"))
     out = {**full(cat, cat.write(call, lib, said["work"])), **_notes(said)}
-    return {**out, "shown": said["version"], "files": said["files"]} if "files" in said else out
+    return {**out, **said["about"], "shown": said["version"], "files": said["files"]} if "files" in said else out
 
 
 def list_(cat, call, args):
@@ -649,7 +669,7 @@ async def _read(cat, call, cap, args, do, **more):
 
 
 async def history(cat, call, args):
-    work, said = await _read(cat, call, "library.history", args, "history")
+    work, said = await _read(cat, call, "library.history", args, "history", branch=args.get("branch"))
     return {"id": work["id"], "name": work["name"], "versions": [{**v, "at": _time(v["at"])} for v in said["versions"]]}
 
 
@@ -661,16 +681,16 @@ async def compare(cat, call, args):
 async def restore(cat, call, args):
     work = cat.need(args["id"])
     _stored(cat.libraries[work["library"]], "restore a version")
-    return await _write(cat, call, "library.restore", work, "restore", args["reason"], version=args["version"], reason=args["reason"])
+    return await _write(cat, call, "library.restore", work, "restore", args["reason"], version=args["version"], reason=args["reason"], branch=args.get("branch"))
 
 
 async def _paths(cat, call, cap, args):
     """(the work, its library, its files of a version with a path to read each at on the library's worker)."""
     work = cat.need(args["id"])
     lib = cat.libraries[work["library"]]
-    if args.get("version") is not None:
+    if args.get("version") is not None or args.get("branch") is not None:
         _stored(lib, "give an older version")
-    return work, lib, await ask(call, lib, "path", _why(cap, work["name"]), **_about(work), version=args.get("version"), file=args.get("file"),
+    return work, lib, await ask(call, lib, "path", _why(cap, work["name"]), **_about(work), version=args.get("version"), branch=args.get("branch"), file=args.get("file"),
                                 **({"files": work["files"]} if lib["in_place"] else {}))
 
 
@@ -686,10 +706,10 @@ async def checkout(cat, call, args):
     lib = cat.libraries[work["library"]]
     to = machine(call, args["worker"]) if args.get("worker") else None
     if to is None or to["guid"] == lib["worker"]:
-        if args.get("version") is not None:
+        if args.get("version") is not None or args.get("branch") is not None:
             _stored(lib, "give an older version")
         said = await ask(call, lib, "checkout", _why("library.checkout", f"{work['name']} to {args['to']}"), **_about(work), to=args["to"],
-                         version=args.get("version"), file=args.get("file"), overwrite=bool(args.get("overwrite")),
+                         version=args.get("version"), branch=args.get("branch"), file=args.get("file"), overwrite=bool(args.get("overwrite")),
                          **({"files": work["files"]} if lib["in_place"] else {}))
         return {"id": work["id"], "name": work["name"], "worker": lib["worker_name"], **said}
     work, lib, said = await _paths(cat, call, "library.checkout", args)
@@ -735,9 +755,58 @@ async def check_(cat, call, args):
     return out
 
 
-def archive(cat, call, args):
+async def branch(cat, call, args):
+    work = cat.need(args["id"])
+    _stored(cat.libraries[work["library"]], "make a branch")
+    return await _write(cat, call, "library.branch", work, "branch", f"{args['name']} of {work['name']}", name=args["name"], reason=args["reason"],
+                        version=args.get("version"), branch=args.get("from"))
+
+
+async def branches(cat, call, args):
+    work = cat.need(args["id"])
+    lib = cat.libraries[work["library"]]
+    _stored(lib, "have branches")
+    said = await ask(call, lib, "branches", _why("library.branches", work["name"]), **_about(work))
+    return {"id": work["id"], "name": work["name"], "branches": [{**b, "at": _time(b["at"])} for b in said["branches"]]}
+
+
+async def merge(cat, call, args):
+    work, answers = cat.need(args["id"]), dict(args.get("answers") or {})
+    lib = cat.libraries[work["library"]]
+    _stored(lib, "merge")
+    files = [(k, v["file"]) for k, v in answers.items() if isinstance(v, dict) and isinstance(v.get("file"), str)]
+    there, stay = await fetch(call, lib, [path for _, path in files], args.get("worker")) if files else ([], None)
+    answers.update({k: {"file": f if isinstance(f, str) else f["path"]} for (k, _), f in zip(files, there)})
+    try:
+        said = await ask(call, lib, "merge", _why("library.merge", args["reason"]), **_about(work), branch=args["branch"], into=args.get("into"),
+                         reason=args["reason"], who=actor(call), answers=answers, seen=args.get("seen"))
+    finally:
+        await forget(call, lib, stay)
+    if not said["merged"]:
+        return {**said, "this": args.get("into") or "main", "that": args["branch"],
+                "next": "Nothing has changed. Answer each question by its id and call library.merge again with these answers and this `seen`."}
+    kept = cat.write(call, lib, said["work"])
+    return {**{k: said[k] for k in ("merged", "saved", "version", "branch", "from", "note") if k in said}, "work": short(cat, kept), **_notes(said)}
+
+
+async def make_main(cat, call, args):
+    work = cat.need(args["id"])
+    lib = cat.libraries[work["library"]]
+    _stored(lib, "have branches")
+    said = await ask(call, lib, "promote", _why("library.make-main", args["reason"]), **_about(work), branch=args["branch"], reason=args["reason"],
+                     keep_as=args.get("keep_as"), who=actor(call))
+    return {"version": said["version"], "old_main": said["old_main"], "work": short(cat, cat.write(call, lib, said["work"])), **_notes(said),
+            "note": f"main goes on from {args['branch']}, which is no longer a branch of its own. What was main is the branch {said['old_main']}."}
+
+
+async def archive(cat, call, args):
     work = cat.need(args["id"])
     back = bool(args.get("restore"))
+    if args.get("branch"):
+        lib = cat.libraries[work["library"]]
+        _stored(lib, "have branches")
+        said = await ask(call, lib, "archive_branch", _why("library.archive", f"{args['branch']} of {work['name']}"), **_about(work), branch=args["branch"], restore=back)
+        return {"work": full(cat, cat.write(call, lib, said["work"]))}
     return {"work": short(cat, cat.write(call, cat.libraries[work["library"]], work, archived=None if back else work["archived"] or time.time()))}
 
 
@@ -769,7 +838,8 @@ async def import_(cat, call, args):
 
 
 VERBS = {"create": create, "libraries": libraries, "change": change, "add": add, "save": save, "update": update, "get": get, "list": list_, "search": search,
-         "history": history, "compare": compare, "restore": restore, "open": open_, "checkout": checkout, "check": check_, "archive": archive, "import": import_}
+         "history": history, "compare": compare, "restore": restore, "open": open_, "checkout": checkout, "check": check_, "archive": archive, "import": import_,
+         "branch": branch, "branches": branches, "merge": merge, "make-main": make_main}
 
 
 def setup(plugin):

@@ -21,8 +21,8 @@ from test_default_plugins import until
 from test_file_pieces import Two
 
 PLUGIN = pathlib.Path(__file__).resolve().parent.parent / "plugins" / "library"
-CAPS = ["add", "archive", "change", "check", "checkout", "compare", "create", "get", "history", "import", "libraries",
-        "list", "open", "restore", "save", "search", "update"]
+CAPS = ["add", "archive", "branch", "branches", "change", "check", "checkout", "compare", "create", "get", "history", "import",
+        "libraries", "list", "make-main", "merge", "open", "restore", "save", "search", "update"]
 
 
 class Shelf(Two):
@@ -333,7 +333,9 @@ def test_in_place(tmp_path):
         await shelf.do("update", id="One", tags=["seen"], fields={"year": 1999})
         opened = await shelf.do("open", id="One", file="One/one.mkv")
         assert opened["in_place"] and opened["files"][0]["path"] == str(films / "One" / "one.mkv")
-        for cap, more in (("save", {"reason": "x"}), ("history", {}), ("compare", {"from": 1}), ("restore", {"version": 1, "reason": "x"}), ("get", {"version": 1})):
+        for cap, more in (("save", {"reason": "x"}), ("history", {}), ("compare", {"from": 1}), ("restore", {"version": 1, "reason": "x"}), ("get", {"version": 1}),
+                          ("branch", {"name": "b", "reason": "x"}), ("branches", {}), ("merge", {"branch": "b", "reason": "x"}),
+                          ("make-main", {"branch": "b", "reason": "x"}), ("archive", {"branch": "b"})):
             assert "stored library" in (await shelf.no(cap, "in_place", id="One", **more))["next"]
         await shelf.no("add", "bad_path", library="Films", name="Else", files=[str(shelf.files("src", a__md="x"))])
         assert (await shelf.do("check", library="Films"))["same"] == 3
@@ -352,6 +354,243 @@ def test_in_place(tmp_path):
         # To keep one with versions, it is copied into a stored library.
         assert (await shelf.do("add", name="One, kept", files=[str(films / "One")]))["work"]["version"] == 1
     run(body, tmp_path)
+
+
+def test_branches(tmp_path):
+    async def body(shelf):
+        src = shelf.files("src", poem__md="# Rain\n\nIt rains.\n", cover__xyz=b"\1")
+        work = (await shelf.do("add", name="Rain", files=[str(src)], tags=["poem"], reason="first"))["work"]
+        two = shelf.files("two", poem__md="# Rain\n\nIt pours.\n")
+        await shelf.do("save", id="Rain", files=[str(two)], reason="harder")
+        folder = pathlib.Path((await shelf.do("get", id="Rain"))["folder"])
+
+        # One from an old version, and one from the newest: each begins with a version that says what it is for.
+        made = await shelf.do("branch", id="Rain", name="night", version=1, reason="the first, at night")
+        assert (made["version"], made["branch"], made["made_from"]) == (3, "night", 1)
+        assert (await shelf.do("branch", id="Rain", name="Łódź", reason="for a friend"))["made_from"] == 2
+        for bad in ("a b", "a/b", "-x", "7", "x.lock", "a..b", ".x", "@", "a:b", "x."):
+            await shelf.no("branch", "bad_name", id="Rain", name=bad, reason="x")
+        for twin in ("main", "Night"):
+            await shelf.no("branch", "duplicate", id="Rain", name=twin, reason="x")
+
+        # Two branches saved at once, and neither touches the other, main, or the work's folder.
+        night, far = shelf.files("night", poem__md="# Rain\n\nIt rains at night.\n"), shelf.files("far", poem__md="# Deszcz\n")
+        said = await asyncio.gather(shelf.do("save", id="Rain", branch="night", files=[str(night)], reason="dark"),
+                                    shelf.do("save", id="Rain", branch="Łódź", files=[str(far)], reason="in Polish"))
+        assert sorted(s["version"] for s in said) == [5, 6] and [s["branch"] for s in said] == ["night", "Łódź"]
+        assert "pours" in (folder / "poem.md").read_text() and git(folder, "status", "--short") == ""
+        assert (await shelf.do("get", id="Rain"))["version"] == 2
+        await shelf.no("save", "no_files", id="Rain", branch="night", reason="nothing given")
+        assert (await shelf.do("save", id="Rain", branch="night", files=[str(night)], reason="again"))["saved"] is False
+        await shelf.do("update", id="Rain", branch="night", tags=["poem", "dark"], note="late")
+
+        # Everything that takes a version takes a branch.
+        at_night = await shelf.do("get", id="Rain", branch="night")
+        assert at_night["tags"] == ["poem", "dark"] and at_night["note"] == "late" and at_night["shown"] == 7
+        assert (await shelf.do("get", id="Rain"))["tags"] == ["poem"]
+        [one] = (await shelf.do("open", id="Rain", branch="night", file="poem.md"))["files"]
+        assert "at night" in pathlib.Path(one["path"]).read_text()
+        assert (await shelf.do("checkout", id="Rain", branch="Łódź", to=str(tmp_path / "out")))["files"] == ["cover.xyz", "poem.md"]
+        assert (tmp_path / "out" / "poem.md").read_text() == "# Deszcz\n"
+        apart = await shelf.do("compare", id="Rain", **{"from": "main"}, to="night")
+        assert (apart["from"], apart["to"], apart["about"]["note"]) == (2, 7, [None, "late"]) and "night" in apart["changed"][0]["text"]
+        assert (await shelf.do("compare", id="Rain", **{"from": "1"}, to=2))["changed"][0]["file"] == "poem.md"
+        assert [v["version"] for v in (await shelf.do("history", id="Rain", branch="night"))["versions"]] == [7, 5 if said[0]["version"] == 5 else 6, 3, 1]
+        assert (await shelf.do("restore", id="Rain", version=1, branch="Łódź", reason="as it was"))["branch"] == "Łódź"
+        assert "main, night, Łódź" in (await shelf.no("open", "unknown_branch", id="Rain", branch="day"))["next"]
+        there = {b["branch"]: b for b in (await shelf.do("branches", id="Rain"))["branches"]}
+        assert list(there) == ["main", "night", "Łódź"] and (there["night"]["version"], there["night"]["not_in_main"], there["night"]["only_in_main"]) == (7, 3, 1)
+
+        # Put away: it is left out of nothing it holds, but takes no more versions until it is back.
+        put = (await shelf.do("archive", id="Rain", branch="Łódź"))["work"]
+        assert put["archived_branches"] == ["Łódź"] and not put.get("archived")
+        await shelf.no("save", "archived", id="Rain", branch="Łódź", files=[str(far)], reason="x")
+        assert (await shelf.do("get", id="Rain", branch="Łódź"))["shown"] == 8
+        await shelf.do("archive", id="Rain", branch="Łódź", restore=True)
+        await shelf.do("save", id="Rain", branch="Łódź", files=[str(far)], reason="back")
+        await shelf.no("archive", "is_main", id="Rain", branch="main")
+
+        # The night one becomes main, and the old main is still there, whole.
+        main = await shelf.do("make-main", id="Rain", branch="night", reason="this is the one")
+        assert (main["version"], main["old_main"]) == (10, "main-until-v2") and "at night" in (folder / "poem.md").read_text()
+        now = await shelf.do("get", id="Rain")
+        assert now["tags"] == ["poem", "dark"] and now["branches"] == {"main": 10, "main-until-v2": 2, "Łódź": 9}
+        assert "pours" in pathlib.Path((await shelf.do("open", id="Rain", branch="main-until-v2", file="poem.md"))["files"][0]["path"]).read_text()
+        await shelf.no("make-main", "is_main", id="Rain", branch="main", reason="x")
+        assert (await shelf.do("search", query="night"))["works"][0]["name"] == "Rain" and git(folder, "status", "--short") == ""
+        assert (await shelf.do("check"))["damaged"] == [] and work["id"] == now["id"]
+    run(body, tmp_path)
+
+
+def test_merging(tmp_path):
+    lines = [f"Line {n}.\n" for n in range(1, 13)]
+
+    def text(**changed):
+        return "".join(changed.get(f"l{n}", line) for n, line in enumerate(lines, 1))
+
+    async def body(shelf):
+        src = shelf.files("src", poem__md=text(), cover__png=_png(4, 4), old__txt="old")
+        await shelf.do("add", name="Book", files=[str(src)], tags=["a", "b"], fields={"year": 1998, "scale": 1}, reason="first")
+        await shelf.do("branch", id="Book", name="other", reason="another way")
+        await shelf.do("save", id="Book", files=[str(shelf.files("m1", poem__md=text(l2="Line two.\n")))], remove=["old.txt"], reason="on main")
+        await shelf.do("update", id="Book", tags=["a", "c"], fields={"year": 1999})
+        await shelf.do("save", id="Book", branch="other", files=[str(shelf.files("o1", poem__md=text(l11="Line eleven.\n"), new__txt="new"))], reason="on the other")
+        await shelf.do("update", id="Book", branch="other", tags=["a", "b", "d"], fields={"scale": 2}, note="noted")
+        folder = pathlib.Path((await shelf.do("get", id="Book"))["folder"])
+
+        # Nothing changed twice: merged at once, with both sides' changes, and it remembers both.
+        said = await shelf.do("merge", id="Book", branch="other", reason="the best of both")
+        assert said["merged"] and said["from"] == [4, 6] and said["version"] == 7
+        assert (folder / "poem.md").read_text() == text(l2="Line two.\n", l11="Line eleven.\n")
+        book = await shelf.do("get", id="Book")
+        assert sorted(f["name"] for f in book["files"]) == ["cover.png", "new.txt", "poem.md"]
+        assert (book["tags"], book["fields"], book["note"]) == (["a", "c", "d"], {"year": 1999, "scale": 2}, "noted")
+        last = (await shelf.do("history", id="Book"))["versions"][0]
+        assert (last["from"], last["why"], last["who"]) == ([4, 6], "the best of both", "person:Alice")
+        assert (await shelf.do("merge", id="Book", branch="other", reason="again"))["saved"] is False
+        # The other way it is up to date in one step.
+        assert (await shelf.do("merge", id="Book", branch="main", into="other", reason="catch up"))["version"] == 8
+        await shelf.no("merge", "same_branch", id="Book", branch="main", reason="x")
+
+        # The same passage, a picture and a field changed on both: questions, and nothing has changed.
+        await shelf.do("save", id="Book", files=[str(shelf.files("m2", poem__md=text(l2="Two, here.\n", l11="Line eleven.\n", l6="Six.\n"), cover__png=_png(5, 5)))], reason="m2")
+        await shelf.do("save", id="Book", branch="other", files=[str(shelf.files("o2", poem__md=text(l2="Two, there.\n", l11="Line eleven.\n"), cover__png=_png(6, 6)))], reason="o2")
+        await shelf.do("update", id="Book", fields={"year": 2000})
+        await shelf.do("update", id="Book", branch="other", fields={"year": 2001})
+        asked = await shelf.do("merge", id="Book", branch="other", reason="again")
+        assert asked["merged"] is False and asked["seen"] == {"this": 11, "that": 12} and (asked["this"], asked["that"]) == ("main", "other")
+        q = {x["id"]: x for x in asked["questions"]}
+        assert sorted(q) == ["field:year", "file:cover.png", "file:poem.md#1"] and "<<<" not in json.dumps(asked)
+        passage = q["file:poem.md#1"]
+        assert (passage["after"], passage["before"], passage["this"], passage["that"]) == ("Line 1.", "Line two.\n", "Two, here.\n", "Two, there.\n")
+        if shutil.which("identify") or shutil.which("magick"):
+            assert q["file:cover.png"]["that"]["details"]["width"] == 6
+        assert (q["field:year"]["this"], q["field:year"]["that"], q["field:year"]["before"]) == (2000, 2001, 1999)
+        assert (await shelf.do("get", id="Book", live=True))["version"] == 11
+
+        # Some answered: only the others are asked. Wrong ones, and answers to what was not seen, are refused.
+        some = {"field:year": "that", "file:cover.png": "both"}
+        left = await shelf.do("merge", id="Book", branch="other", reason="r", answers=some, seen=asked["seen"])
+        assert [x["id"] for x in left["questions"]] == ["file:poem.md#1"]
+        await shelf.no("merge", "bad_args", id="Book", branch="other", reason="r", answers=some)
+        for wrong in ({"file:cover.png": "neither"}, {"file:cover.png": {"text": "x"}}, {"field:nope": "this"}, {"field:year": {"value": [1]}}, {"file:poem.md#1": {"text": 7}}):
+            await shelf.no("merge", "bad_answer", id="Book", branch="other", reason="r", answers=wrong, seen=asked["seen"])
+        every = {**some, "file:poem.md#1": {"text": "Two, everywhere."}}
+        await shelf.do("update", id="Book", branch="other", note="moved on")
+        moved = await shelf.no("merge", "moved", id="Book", branch="other", reason="r", answers=every, seen=asked["seen"])
+        assert "other at 13" in moved["message"]
+        again = await shelf.do("merge", id="Book", branch="other", reason="r")
+        done = await shelf.do("merge", id="Book", branch="other", reason="settled", answers=every, seen=again["seen"])
+        assert done["merged"] and done["version"] == 14
+        assert (folder / "poem.md").read_text() == text(l2="Two, everywhere.\n", l11="Line eleven.\n", l6="Six.\n")
+        assert (folder / "cover.png").read_bytes() == _png(5, 5) and (folder / "cover (other).png").read_bytes() == _png(6, 6)
+        assert (await shelf.do("get", id="Book"))["fields"]["year"] == 2001 and git(folder, "status", "--short") == ""
+    run(body, tmp_path)
+
+
+def test_each_answer_to_a_picture_and_to_a_text(tmp_path):
+    part = Part(tmp_path)
+    part.do("open")
+
+    def files(folder, **what):
+        (tmp_path / folder).mkdir(exist_ok=True)
+        for name, data in what.items():
+            (tmp_path / folder / name.replace("__", ".")).write_bytes(data)
+        return [str(tmp_path / folder)]
+    new = tmp_path / "third.png"
+    new.write_bytes(_png(9, 9))
+    cases = [("this", {"p.png": 2}), ("that", {"p.png": 3}), ("both", {"p.png": 2, "p (b).png": 3}), ({"both_as": "q.png"}, {"p.png": 2, "q.png": 3}),
+             ({"file": str(new)}, {"p.png": 9})]
+    for n, (answer, want) in enumerate(cases):
+        work = {"work": f"p{n}", "folder": f"P{n}"}
+        part.do("add", work=work["work"], name=f"P{n}", files=files("a", p__png=_png(1, 1)))
+        part.do("branch", **work, name="b")
+        part.do("save", **work, files=files("b", p__png=_png(2, 2)))
+        part.do("save", **work, branch="b", files=files("c", p__png=_png(3, 3)))
+        seen = part.do("merge", **work, branch="b")["seen"]
+        assert part.do("merge", **work, branch="b", answers={"file:p.png": answer}, seen=seen)["merged"]
+        folder = tmp_path / "lib" / f"P{n}"
+        assert {p.name: p.read_bytes() for p in folder.glob("*.png")} == {k: _png(v, v) for k, v in want.items()}
+
+    # A text that ends without a line's end, with Windows' line ends, with marks like Git's own in it, and two passages.
+    base = "<<<<<<<<<<<<<<<<<<<<<<<< x\r\none\r\nkeep\r\nkeep 2\r\nkeep 3\r\nkeep 4\r\nlast"
+    here, there = (base.replace("one", f"one {w}").replace("last", f"last {w}") for w in ("here", "there"))
+    cases = [({"#1": "this", "#2": "that"}, here.replace("last here", "last there")),
+             ({"#1": "both", "#2": "both"}, here.replace("one here\r\n", "one here\r\none there\r\n") + "\r\nlast there"),
+             ({"#1": "that", "#2": {"text": "the end"}}, there.replace("last there", "the end")), ({"": "that"}, there), ({"": {"text": "all new"}}, "all new")]
+    for n, (answers, want) in enumerate(cases):
+        work = {"work": f"t{n}", "folder": f"T{n}"}
+        part.do("add", work=work["work"], name=f"T{n}", files=files("t", t__md=base.encode()))
+        part.do("branch", **work, name="b")
+        part.do("save", **work, files=files("t", t__md=here.encode()))
+        part.do("save", **work, branch="b", files=files("t", t__md=there.encode()))
+        asked = part.do("merge", **work, branch="b")
+        assert [q["id"] for q in asked["questions"]] == ["file:t.md#1", "file:t.md#2"] and asked["questions"][1]["this"].rstrip() == "last here"
+        assert part.do("merge", **work, branch="b", answers={f"file:t.md{k}": v for k, v in answers.items()}, seen=asked["seen"])["merged"]
+        assert (tmp_path / "lib" / f"T{n}" / "t.md").read_bytes().decode() == want
+
+    # Taken away on one side, changed on the other; and a name both changed, which the folder follows.
+    work = {"work": "d", "folder": "D"}
+    part.do("add", work="d", name="D", files=files("d", x__md=b"x", y__md=b"y"))
+    part.do("branch", **work, name="b")
+    part.do("save", **work, remove=["x.md"])
+    part.do("save", **work, branch="b", files=files("e", x__md=b"x2"))
+    work["folder"] = part.do("update", **work, changes={"name": "D here"})["work"]["folder"]
+    part.do("update", **work, branch="b", changes={"name": "D there"})
+    asked = part.do("merge", **work, branch="b")
+    assert {q["id"]: q["this"] for q in asked["questions"]} == {"about:name": "D here", "file:x.md": "removed"} and work["folder"] == "D here"
+    said = part.do("merge", **work, branch="b", answers={"about:name": "that", "file:x.md": "that"}, seen=asked["seen"])
+    assert said["work"]["folder"] == "D there" and (tmp_path / "lib" / "D there" / "x.md").read_text() == "x2"
+
+
+@pytest.mark.parametrize("op", ["merge", "promote"])
+def test_a_merge_broken_off_anywhere_changes_nothing_or_all(op, tmp_path, monkeypatch):
+    part = Part(tmp_path)
+    part.do("open")
+    one = tmp_path / "one"
+    one.mkdir()
+    repo_class, real = part.space["Repo"], part.space["Repo"].git
+
+    class Died(BaseException):
+        pass
+    for step in range(1, 60):
+        work = {"work": f"{op}{step}", "folder": f"{op}{step}"}
+        (one / "a.md").write_text("a\n")
+        (one / "b.md").write_text("b\n")
+        part.do("add", work=work["work"], name=work["folder"], files=[str(one)])
+        part.do("branch", **work, name="b")
+        (one / "a.md").write_text("a here\n")
+        part.do("save", **work, files=[str(one)])
+        (one / "a.md").write_text("a\n")
+        (one / "b.md").write_text("b there\n")
+        part.do("save", **work, branch="b", files=[str(one)])
+        steps = [0]
+
+        def dying(self, *args, **more):
+            steps[0] += 1
+            if steps[0] == step:
+                raise Died
+            return real(self, *args, **more)
+        monkeypatch.setattr(repo_class, "git", dying)
+        try:
+            part.do(op, **work, branch="b")
+            finished = True
+        except Died:
+            finished = False
+        monkeypatch.setattr(repo_class, "git", real)
+        now, folder = part.do("get", **work)["work"], tmp_path / "lib" / work["folder"]
+        texts = ((folder / "a.md").read_text(), (folder / "b.md").read_text())
+        if now["version"] == 3:
+            assert texts == ("a here\n", "b\n") and now["branches"] == {"main": 3, "b": 4}
+        elif op == "merge":
+            assert texts == ("a here\n", "b there\n") and now["branches"] == {"main": 5, "b": 4}
+        else:
+            assert texts == ("a\n", "b there\n") and now["branches"] == {"main": 5, "main-until-v3": 3}
+        assert git(folder, "status", "--short") == ""
+        if finished:
+            break
+    else:
+        raise AssertionError("it never came to the end")
 
 
 # ------------------------------------------------------------------ the worker part alone

@@ -27,6 +27,18 @@ only one work has it.
   then `library.save` with that folder.
 - Tags, a note and any `fields` of your own (`{"author": "...", "year":
   1998}`) go with a work: `library.update`.
+- **To go on in two ways**: `library.branch id=... name=... reason=...`
+  starts a branch, from the newest version or an older one (`version`).
+  Name it in `library.save`, and in every cap that takes a version;
+  without it they mean `main`. The work's own folder, lists and searches
+  have `main` only.
+- **To bring them together**: `library.merge id=... branch=... reason=...`
+  makes one new version. If both changed the same passage, picture or
+  field, you get `questions` instead, and nothing has changed. Each shows
+  both readings. Call again with `answers` ({the question's id: `"this"`,
+  `"that"`, `"both"`, `{"text": ...}` ...}) and the `seen` that came with
+  them. Which picture or wording is better is the person's to say: ask.
+  To go on with a branch instead of `main`: `library.make-main`.
 - Many at once: `library.import path=<folder> every=folder|file|name`.
   Safe to run again.
 
