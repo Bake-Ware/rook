@@ -155,13 +155,17 @@ async def read(args):
             raise ValueError(f"unknown encoding: {encoding}; give a Python codec such as utf-8 or latin-1, "
                              "or base64 for bytes") from None
     cut = asyncio.get_running_loop().create_future()      # whether max_bytes cut it: known at the end
-    content = _content(f, path, most, cut, None if encoding == "base64" else decoder)
-    return {"content": Text(content), "encoding": encoding, "size": info.st_size, "truncated": cut}
+    whole = asyncio.get_running_loop().create_future()    # the file's hash, when all of it was read
+    content = _content(f, path, most, cut, None if encoding == "base64" else decoder, None if offset else whole)
+    if offset:
+        whole.set_result(LEFT_OUT)
+    return {"content": Text(content), "encoding": encoding, "size": info.st_size, "truncated": cut, "sha256": whole}
 
 
-async def _content(f, path, most, cut, decoder):
-    """The file's content as text, or base64 when `decoder` is None, a piece at a time."""
-    got, carry, truncated = 0, b"", False
+async def _content(f, path, most, cut, decoder, hashed=None):
+    """The file's content as text, or base64 when `decoder` is None, a piece at a time. `hashed` is
+    given the hash of what was read, if nothing was cut."""
+    got, carry, truncated, digest = 0, b"", False, hashlib.sha256()
     try:
         while True:
             chunk = await asyncio.to_thread(f.read, PIECE if most is None else min(PIECE, most + 1 - got))
@@ -170,6 +174,8 @@ async def _content(f, path, most, cut, decoder):
             got += len(chunk)
             if most is not None and got > most:
                 chunk, truncated = chunk[:len(chunk) - (got - most)], True
+            if hashed is not None:
+                await asyncio.to_thread(digest.update, chunk)
             if decoder is not None:
                 yield decoder.decode(chunk)
             else:
@@ -186,6 +192,8 @@ async def _content(f, path, most, cut, decoder):
         f.close()
         if not cut.done():
             cut.set_result(True if truncated else LEFT_OUT)
+        if hashed is not None and not hashed.done():
+            hashed.set_result(LEFT_OUT if truncated else digest.hexdigest())
 
 
 def write(args):
@@ -538,7 +546,7 @@ _FROM_TO = {"type": "object", "required": ["path", "to"], "additionalProperties"
 
 CAPS = {
     "file.read": Cap(
-        "A file's content: text in encoding, or base64 (encoding base64) for bytes; gives content, size, encoding, and truncated when max_bytes cut it.",
+        "A file's content: text in encoding, or base64 (encoding base64) for bytes; gives content, size, encoding, sha256 when all of it was read, and truncated when max_bytes cut it.",
         {"type": "object", "required": ["path"], "additionalProperties": False, "properties": {
             "path": _PATH, "encoding": _ENCODING,
             "offset": {"type": "integer", "minimum": 0, "description": "Start at this byte; the first unless given."},

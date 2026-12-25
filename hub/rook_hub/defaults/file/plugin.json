@@ -1,6 +1,7 @@
 {
   "name": "file",
-  "version": "0.3.0",
+  "version": "0.3.1",
   "hub": {"module": "hub.py"},
-  "worker": {"python": {"module": "worker.py"}}
+  "worker": {"python": {"module": "worker.py"}},
+  "unkept": {"file.read": "content", "file.bytes": "data"}
 }

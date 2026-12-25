@@ -26,7 +26,7 @@ from nacl.signing import SigningKey
 
 from rook_protocol import MAX_MESSAGE, PROTOCOL, ProtocolError, decode, encode, verify_link_key
 
-from . import bands, caps, config, devices, history, jobs, library, link, plugins, records, scrub, site, streams, updates, vault, web
+from . import bands, caps, config, devices, history, jobs, library, link, plugins, records, scrub, site, streams, unkept, updates, vault, web
 from .auth import Auth
 from .events import Events
 from .errors import HubError, error
@@ -298,6 +298,7 @@ class Hub:
         self._take_over()
         self._stopping = asyncio.Event()
         await self.carrier.start()
+        self.streams.passing.empty()     # file contents an earlier run held for callers that are gone
         self._runner, address = await web.serve(self, host, port)
         self._calls_cut_short()
         self.events.start()
@@ -761,7 +762,7 @@ class Hub:
         running = self._running[call_id] = {"actor": actor, "worker": None, "entry": entry, "reply": None,
                                             "cap": cap, "why": why, "stream": None, "pieces": asyncio.Event(),
                                             "task": asyncio.current_task(), "job": job, "run": run,
-                                            "ended": asyncio.Event()}
+                                            "ended": asyncio.Event(), "unkept": self.plugins.unkept(cap), "read": None}
         try:
             request = encode({"type": "call", "id": call_id, "cap": cap, "args": args})
             if worker == caps.HUB:      # the hub's own caps (caps.py)
@@ -841,13 +842,21 @@ class Hub:
             self._running.pop(call_id, None)
             if not running["left"]:
                 with self._lock, self._db:
-                    kept = self._kept(guid, reply)       # a qualified name: the cap that ran, and what was called (C1)
+                    whole = kept = self._kept(guid, reply)
+                    if running["unkept"] is not None:    # file contents: the entry says how long they were (unkept.py)
+                        read = running["read"]
+                        kept = unkept.kept(whole, running["unkept"], read and scrub.scrub(read.others(), self.vault),
+                                           read and read.count)
+                    # A qualified name: the cap that ran, and what was called (C1).
                     self._db.execute("UPDATE journal SET worker = ?, cap = ?, result = ? WHERE id = ? "
                                      "AND json_extract(result, '$.type') = 'running'",
                                      (guid, cap, json.dumps(dict(kept, called=running["called"]) if "called" in running
                                                             else kept), entry))
                 if running["stream"] is not None:   # its stream ends with its reply (left running: the next start ends it)
-                    self.streams.call_ended(running["stream"]["guid"], self._kept(guid, reply))
+                    self.streams.call_ended(running["stream"]["guid"], kept,
+                                            whole if whole is not kept and running["job"] is None else None)
+                    if running["unkept"] is not None and reply["type"] == "error":      # half a file is of no use
+                        self.streams.passing.drop(running["stream"]["guid"])
             if self._stops.get(running["task"], (None,))[0] == call_id:    # a stop that came as it ended
                 del self._stops[running["task"]]
             running["ended"].set()
@@ -899,7 +908,12 @@ class Hub:
         L4 is a reducer), and a client still waiting for the call is answered "running" at once."""
         running = self._running.get(call_id)
         if running is not None:
-            self.streams.piece(self._follow(call_id, running)["guid"], scrub.scrub_text(data, self.vault))
+            keep = running["unkept"] is None
+            if not keep:                # file contents (unkept.py): held for the caller; a job's run has none
+                running["read"] = running["read"] or unkept.Pieces(running["unkept"])
+                running["read"].add(data)
+            self.streams.piece(self._follow(call_id, running)["guid"], scrub.scrub_text(data, self.vault), keep,
+                               hold=running["job"] is None)
             running["pieces"].set()
 
     def joined(self, reply):

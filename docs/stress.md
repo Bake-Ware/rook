@@ -218,6 +218,12 @@ One line each, with the steps to see it again. None is fixed here.
 
 - **The hub's CPU is the limit**: it is busy the whole time, taking each frame off one link and putting it on another. The live hub is a small cloud VM with a fraction of one of these cores, and there each byte also comes in from the house and goes back out to it, so expect it to be several times slower: hours for the folder.
 - **It holds no file in memory**: two chunks (720,000 bytes each) at a time, whatever the size.
-- **The journal keeps what was read.** It keeps every call's result, and base64 is a third bigger than the bytes. It keeps no arguments, so what is written to a worker leaves nothing.
+- **`hub.db` grew by more than was sent**, since the journal then kept every call's result, and base64 is a third bigger than the bytes. It no longer keeps file contents (`docs/journal.md`, "File contents"). Two shorter rounds after that change, side by side, load average about 4:
+
+| Sent | Time | Speed | Hub CPU | Hub memory, at its most | `hub.db` grew by | Slowest small call meanwhile |
+|---|---|---|---|---|---|---|
+| a folder, 100 files, 100 MB | 45 s | 2.2 MB/s | 41 s | 73 MB | 2.2 MB | 0.24 s |
+| one file, 160 MB | 64 s | 2.5 MB/s | 63 s | 73 MB | 2.0 MB | 0.39 s |
+
 - **For much, use the LAN**: `rsync` between the two machines with `shell.exec`, then work from the local folder. `file.send` is for the odd file, and for machines that cannot reach each other.
 
