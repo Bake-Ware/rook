@@ -127,6 +127,11 @@ def read_manifest(folder):
     skill = manifest.get("skill")
     if skill is not None and (not isinstance(skill, str) or not (folder / skill).is_file()):
         raise HubError("bad_manifest", f"{path}: skill must name a file in the folder; it is {skill!r}.", fix)
+    unkept = manifest.get("unkept", {})      # the caps whose results are file contents (unkept.py)
+    if not isinstance(unkept, dict) or not all(cap.startswith(f"{name}.") and isinstance(field, str) and field
+                                               for cap, field in unkept.items()):
+        raise HubError("bad_manifest", f"{path}: unkept must be an object of the plugin's own caps, each {name}.<something>, "
+                                       f"with the name of the result's field that holds file contents; it is {unkept!r}.", fix)
     read_site(folder, manifest, path, fix)
     guidance.check(manifest, path, fix)      # brief F1: the guidance section, if any
     return manifest
@@ -172,6 +177,7 @@ class Plugins:
         """Import the plugin's hub module and run its setup(). Returns the declared Plugin."""
         from . import owner_only     # __init__.py imports this module first
         declared = Plugin(name, folder, self.hub.state_dir / "plugin-data" / name)
+        declared.unkept = manifest.get("unkept", {})
         if "hub" not in manifest:
             guidance.declare(declared, manifest)     # its guidance texts are its settings (brief F1)
             return declared, None
@@ -267,6 +273,14 @@ class Plugins:
         self.paths = paths
         self.declared[declared.name] = declared
         self.loaded.add(declared.name)
+
+    def unkept(self, cap):
+        """The field of `cap`'s result that holds file contents, when the plugin the cap is named
+        after lists it (unkept.py); None for every other cap, which is kept whole. `cap` may be
+        given as <plugin>.<cap> too, as a call may (C1)."""
+        plugin, _, short = cap.partition(".") if isinstance(cap, str) else ("", "", "")
+        declared = self.declared.get(plugin)
+        return None if declared is None else declared.unkept.get(cap) or declared.unkept.get(short)
 
     def _loaded(self, declared):
         """Run what the plugin asked to run once it is loaded (Plugin.on_load), as the system owner."""
@@ -383,6 +397,7 @@ class Plugins:
                 "drivers": sorted(d for d, entry in self.drivers.items() if entry[0] == row["name"]),
                 "worker": "worker" in manifest, "site": "site" in manifest, "skill": "skill" in manifest,
                 "worker_config": worker_config(manifest), "loaded_on": loaded, "failed_on": failed,
+                **({"unkept": sorted(manifest["unkept"])} if manifest.get("unkept") else {}),
                 **({"guidance": shown} if (shown := guidance.listing(self.hub, row["name"])) else {})}
 
     def list(self):

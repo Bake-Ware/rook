@@ -6,6 +6,7 @@ entries are listed, 150 matches are found, a 2,000-character line is given whole
 
 import asyncio
 import base64
+import hashlib
 import os
 import time
 
@@ -55,7 +56,8 @@ async def files(tmp_path):
         assert await rig.ok("file.write", path=str(note), content="hello\nworld\n", create_parents=True) == \
             {"path": str(note), "written": 12}
         assert await rig.ok("file.read", path=str(note)) == \
-            {"content": "hello\nworld\n", "size": 12, "encoding": "utf-8"}
+            {"content": "hello\nworld\n", "size": 12, "encoding": "utf-8",
+             "sha256": hashlib.sha256(b"hello\nworld\n").hexdigest()}
         assert await rig.ok("file.read", path=str(note), max_bytes=5) == \
             {"content": "hello", "size": 12, "encoding": "utf-8", "truncated": True}
         assert await rig.ok("file.write", path=str(note), content="again\n", append=True) == \
@@ -121,7 +123,8 @@ async def files(tmp_path):
             with open(fifo, "w") as f:
                 f.write("through a fifo\n")
         await asyncio.to_thread(writer)
-        assert await reading == {"content": "through a fifo\n", "size": 0, "encoding": "utf-8"}
+        assert await reading == {"content": "through a fifo\n", "size": 0, "encoding": "utf-8",
+                                 "sha256": hashlib.sha256(b"through a fifo\n").hexdigest()}
 
         # Refusals, each with a reason and a next step (C3).
         for cap, args, said in [

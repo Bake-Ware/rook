@@ -9,8 +9,8 @@ matches (file.write in pieces); until then what was at that path stays. A send t
 by calling again: files that are there already are left, and of an unfinished one only the chunks it lacks,
 or has wrong, are sent. The hub holds two chunks at a time, never a file.
 
-The chunks are results of file.bytes, and the hub's journal keeps every call's result: what a send reads
-stays in hub.db. What it writes does not, since the journal keeps no arguments."""
+The hub keeps none of what is sent (Bake, 25 Dec 2026): plugin.json lists file.bytes under `unkept`, so the
+journal's entry for each chunk says how long it was and not what it was, and no call's arguments are kept."""
 
 import asyncio
 import base64

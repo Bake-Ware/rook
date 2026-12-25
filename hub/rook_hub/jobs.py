@@ -436,7 +436,7 @@ async def run(hub, job, event, run_id=None, why=None):
                       "Read the hub's log (logger rook_hub.jobs) for the details; the job itself is unchanged.")
     outcome = "job.fail" if reply["type"] == "error" else "job.success"
     hub.events.emit(outcome, {"job": job["guid"], "job_moniker": job["moniker"], "run": run_id, "result": reply},
-                    user=job["owner"])
+                    user=job["owner"], unkept=hub.plugins.unkept(job["cap"]))
     return outcome
 
 

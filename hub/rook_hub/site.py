@@ -517,7 +517,8 @@ def add_routes(app, hub):
         except ValueError:
             raise HubError("bad_message", "from must be a whole number and wait a number of seconds.",
                            "Read from the position the last read gave as next.") from None
-        return await hub.streams.read(request.match_info["stream"], position, wait, STREAM_READ_LIMIT, raw=True)
+        return await hub.streams.read(request.match_info["stream"], position, wait, STREAM_READ_LIMIT, raw=True,
+                                      token=token)
 
     @logged_in
     async def stream_input(request, token, user):
