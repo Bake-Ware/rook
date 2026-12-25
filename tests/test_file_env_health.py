@@ -11,7 +11,8 @@ import time
 
 from test_default_plugins import Rig, default_module, until
 
-NEW = {"file": ["file.list", "file.read", "file.search", "file.stat", "file.write"],
+NEW = {"file": ["file.bytes", "file.chunks", "file.copy", "file.list", "file.mkdir", "file.move", "file.read", "file.search",
+                "file.stat", "file.write"],
        "worker": ["worker.ping"], "battery": ["battery.status"]}
 
 
