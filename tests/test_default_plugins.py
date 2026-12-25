@@ -107,13 +107,15 @@ def test_a_new_hub_has_the_default_plugins_and_a_restart_keeps_them(tmp_path):
     bridges = {p["name"]: p for p in listed if p["name"] in ("notify", "telegram", "discord")}
     signin = next(p for p in listed if p["name"] == "signin")
     browser = next(p for p in listed if p["name"] == "browser")
+    files = next(p for p in listed if p["name"] == "file")
     assert all(p["worker"] and p["caps"] == [] and not p["site"] for p in listed
-               if p not in (runs, firmware, tasks, knowledge, signin, browser, *tvs.values(), *workbench, *bridges.values()))    # worker parts only
+               if p not in (runs, firmware, tasks, knowledge, signin, browser, files, *tvs.values(), *workbench, *bridges.values()))    # worker parts only
     assert not runs["worker"] and not runs["site"] and runs["caps"] == ["agent.follow", "agent.report", "agent.runs",
                                                                          "agent.send", "agent.skill", "agent.start",
                                                                          "agent.stop"]   # F1, F2; agent.skill from the house agent's plugin
     assert not any(p["name"] in ("agents", "attention", "speech", "remote-voice") for p in listed)   # Rookie's (the Rookie repo)
     assert browser["worker"] and browser["caps"] == ["browser.watch.keep"] and not browser["site"]   # a standing watch (cutover B3)
+    assert files["worker"] and files["caps"] == ["file.send"] and not files["site"]    # from one worker to another (25 Dec)
     assert not signin["worker"] and signin["caps"] == [] and not signin["site"]        # signin: HTTP paths alone (O1)
     assert hub.plugins.paths["/token"][0] == "signin" and "/.well-known/oauth-protected-resource" in hub.plugins.paths
     assert not any(p["worker"] or p["site"] for p in bridges.values())                  # but the bridges: the hub's (P4)
@@ -151,7 +153,7 @@ def test_a_plugin_a_person_installed_in_a_defaults_place_is_kept(tmp_path):
                                                                      "app-android": "0.2.1", "appliance": "0.1.2", "battery": "0.3.0", "browser": "0.4.1",
                                                                      "calendar": "0.1.1", "call": "0.1.1",
                                                                      "clipboard-android": "0.1.0", "clock": "0.1.0",
-                                                                     "contact": "0.1.1", "discord": "0.2.0", "file": "0.2.1", "firmware": "0.1.0",
+                                                                     "contact": "0.1.1", "discord": "0.2.0", "file": "0.3.0", "firmware": "0.1.0",
                                                                      "hid-android": "0.1.0", "hid-desktop": "0.1.0", "huddle": "0.1.1",
                                                                      "knowledge": "0.1.0", "location": "0.1.0",
                                                                      "media-android": "0.1.0", "net": "0.1.0", "notification-android": "0.2.0",
@@ -573,7 +575,8 @@ RECORDED = {
                 "0.1.1": "9cdd4237d5d481388465bfa9fd7df17cce1755917e8d4d91f80b2a1fdcfe11e1"},   # says so before the first unlock (AP8)
     "file": {"0.1.0": "fabb70ed8cd611a826a9eae004f255cf3c282f7e20fb6853990780182655d216",
              "0.2.0": "be10d9d7242587b70941b096d90b21b8ea498ca0befa0c1f873dd5ec8b770bca",
-             "0.2.1": "66be639ea10e4c21cdf6bd5d47f0e478ac8f9600e1046e429c63f0c6d9590b5b"},   # /sdcard before the phone's first unlock (AP8)
+             "0.2.1": "66be639ea10e4c21cdf6bd5d47f0e478ac8f9600e1046e429c63f0c6d9590b5b",   # /sdcard before the phone's first unlock (AP8)
+             "0.3.0": "cf451c2613f803dbbd4739a893b3cac8eb52d07979d03d55e2812ca4e23aba88"},   # pieces, hash, copy, move, mkdir, and file.send at the hub
     "discord": {"0.1.0": "5b67dfad59d07c53e596a19e2c98fe86aa373a13b62527771adf944d5ed8c290",   # the band's Discord bot, a notify channel (cutover P4)
                 "0.2.0": "ecf317cf9b6687f2e8a2b359a0e72eeb401aeaddf7d06c31f20916a905e0a8fa"},   # chat_agent blank by default: no house agent in core (the Rookie repo)
     "firmware": {"0.1.0": "91faad3eac30395d2275757396129f1d6cddde36a5b1b9e28cf23584a103ae3a"},   # the firmware feed (parity E1)
