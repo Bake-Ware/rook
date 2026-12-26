@@ -5,19 +5,39 @@ The cat's own bridge program runs on one machine and has a small HTTP door on th
 with a key of its own. This driver asks for the network primitive net.http (D3) by a route pinned to that
 machine (D4). The device's config holds port and key, the key as secret:<name> in the vault (D7, X2).
 
-One direction only: Rook calls the cat. Nothing here gives him, his bridge or his model a way into Rook.
+One direction only: Rook calls the cat. Nothing here gives him, his bridge or his model a way into Rook,
+with one exception (Bake, 26 December 2026): when somebody tells him that they want to die, are being hurt
+or are in danger, his bridge sends an alert to ALERT, one path of the hub, and the hub's owner gets it on
+the phone, loud, at any hour. The body is sealed (SecretBox) with a key that is good for this and nothing
+else: no token, no user, no cap. Whoever has it can make that one phone ring with a text under this plugin's
+own titles. The words go through and are not kept: they are arguments of notification.post, which the
+journal does not hold, and are in no answer, event, log or error here. The bridge keeps an alert until the
+phone has it and asks again; the hub holds only how many pieces of which alert the phone has, in memory.
+
 The rules for the children's sake (word filter, length, quiet hours, his turn to speak, muted) are the
 bridge's own and stay there; this driver passes its answers on.
 
-lucky.pair, a hub cap, makes the key: it goes into the vault and from there into a file on the machine
+lucky.pair, a hub cap, makes either key: it goes into the vault and from there into a file on the machine
 the bridge runs on, and is shown nowhere."""
 
+import asyncio
 import json
 import secrets
+import time
 
-from rook_hub.library import Error
+from nacl.exceptions import CryptoError
+from nacl.secret import SecretBox
+
+from rook_hub.library import Error, Settings
 
 SECRET = "lucky-door"
+KEYS = {"door": SECRET, "alert": "lucky-alert"}
+ALERT = "/lucky/alert"
+TITLES = {False: "Lucky: please check on the kids now", True: "Lucky: what was said after that"}
+NO_WORDS = "Lucky has an urgent message about the kids, please open Rook or call home."
+LARGEST, MOST, LONGEST = 64 * 1024, 20, 4000   # bytes of a request, pieces of an alert, characters of a piece
+STALE = 3600                                    # seconds; an old request caught on its way is worth nothing
+PATIENCE = 25                                   # seconds for the phone; the bridge asks again
 NEXT = {
     "offline": "lucky.find makes him call out as soon as he is back; lucky.status says since when he is away.",
     "muted": "Ask someone near him to tap him.",
@@ -82,8 +102,71 @@ CAPS = {
 }
 
 
+def _opened(call, body):
+    """The alert in a sealed request, or None: not sealed with the key, or no key was ever made."""
+    try:
+        key = call._hub.vault.substitute(f"secret:{KEYS['alert']}", "hub")
+        got = json.loads(SecretBox(bytes.fromhex(key)).decrypt(body))
+        parts = got["parts"]
+        good = (isinstance(parts, list) and 0 < len(parts) <= MOST
+                and all(isinstance(p, str) and 0 < len(p) <= LONGEST for p in parts) and isinstance(got["id"], str)
+                and type(got["from"]) is int and 0 <= got["from"] < len(parts)
+                and isinstance(got["sent"], (int, float)))
+        return got if good else None
+    except (Error, CryptoError, ValueError, KeyError, TypeError):
+        return None
+
+
+async def _tell(call, there, got):
+    """The pieces the phone doesn't have yet, the first one loud. Raises what was in the way."""
+    worker = Settings(call._hub, "notify", call.user)["phone"]
+    if not worker:
+        raise Error("no_phone", "The hub's owner has set no phone (notify's phone setting).", "")
+    title = ("TEST " if got.get("test") else "") + TITLES[bool(got.get("after"))]
+    parts, key = got["parts"], got["id"]
+    for n in range(max(got["from"], there.get(key, 0)), len(parts)):
+        await call.call(worker, "notification.post", {
+            "title": title + (f" ({n + 1} of {len(parts)})" if len(parts) > 1 else ""), "text": parts[n],
+            "channel": "digest" if n else "urgent"}, "An alert from Lucky, the talking cat, for the phone.")
+        there[key] = n + 1
+        while len(there) > 200:
+            del there[next(iter(there))]
+
+
 def setup(plugin):
     lucky = plugin.driver("lucky")
+    there = {}                                  # alert: how many of its pieces the phone has
+
+    @plugin.http(ALERT)
+    async def alert(call, request):
+        """Any other request than a sealed alert is answered as if there were nothing here."""
+        right = request["method"] == "POST" and len(request["body"]) <= LARGEST
+        got = _opened(call, request["body"]) if right else None
+        if got is None:
+            return 404, {"why": "not found"}, {}
+        if abs(time.time() - got["sent"]) > STALE:
+            return 409, {"why": "stale"}, {}
+        owner = next((u for u in call._hub.auth.list_users() if not u.get("revoked_at")), None)
+        if owner is None:
+            return 503, {"why": "nobody"}, {}
+        call, why, telegram = call.as_caller(owner["guid"]), None, False
+        try:
+            async with asyncio.timeout(PATIENCE):
+                await _tell(call, there, got)
+        except TimeoutError:
+            why = "timeout"
+        except Error as e:
+            why = e.message["code"]             # its text could hold anything the phone said
+        if why and got.get("telegram") is True:
+            try:
+                async with asyncio.timeout(10):
+                    await call.call("hub", "notify.send", {
+                        "text": ("TEST. " if got.get("test") else "") + NO_WORDS, "channel": "telegram"},
+                        "Lucky has an alert and the phone can't be reached.")
+                telegram = True
+            except (TimeoutError, Error):
+                pass
+        return 200, {"posted": there.get(got["id"], 0), "telegram": telegram, "why": why}, {}
 
     def serve(cap, path, description, schema):
         @lucky.cap(cap, description, schema)
@@ -102,20 +185,23 @@ def setup(plugin):
     async def status(device):
         return await _ask(device, "/status")
 
-    @plugin.cap("lucky.pair", "Make a new key for the cat's door: into the vault as " + SECRET + ", and from there into "
-                              "the key file of his bridge. Shown nowhere.",
+    @plugin.cap("lucky.pair", "Make a new key, for the cat's door (the hub to him) or for his alerts (his one message "
+                              "to the owner's phone): into the vault as " + " or ".join(KEYS.values()) + ", and from "
+                              "there into a key file of his bridge. Shown nowhere.",
                 _args(["worker", "file"],
                       worker={"type": "string", "description": "The Linux worker his bridge runs on."},
-                      file={"type": "string", "description": "The bridge's key file there, by its whole path."}))
+                      file={"type": "string", "description": "The bridge's key file there, by its whole path."},
+                      which={"type": "string", "enum": list(KEYS), "description": "door unless given."}))
     async def pair(call, args):
-        why = "Pair the cat's door: a new key, from the vault into his bridge's key file."
-        await call.call("hub", "secret.set", {"scope": "hub", "name": SECRET, "value": secrets.token_hex(32)}, why)
+        name = KEYS[args.get("which", "door")]
+        why = f"Pair the cat ({name}): a new key, from the vault into his bridge's key file."
+        await call.call("hub", "secret.set", {"scope": "hub", "name": name, "value": secrets.token_hex(32)}, why)
         done = await call.call(args["worker"], "shell.exec",
                                {"argv": ["sh", "-c", 'umask 077 && cat > "$1.new" && mv "$1.new" "$1"', "sh", args["file"]],
-                                "stdin": f"secret:{SECRET}"}, why)
+                                "stdin": f"secret:{name}"}, why)
         if not done.get("ok"):
             raise Error("pair_failed", f"The key is in the vault, but {args['file']} was not written (exit code "
                                        f"{done.get('code')}).", "Check the path and the worker, then call lucky.pair again.")
-        return {"paired": True, "key": f"secret:{SECRET}", "file": args["file"]}
+        return {"paired": True, "key": f"secret:{name}", "file": args["file"]}
 
     plugin.skill("lucky", "skills/lucky.md")
