@@ -131,6 +131,33 @@ and the Nunchuk (0x52); `device.info` says which answer on the bus. Not driven y
 LED, an I2S microphone and amplifier, an IR LED. The microSD slot is never opened, so a card in it
 is left as it is.
 
+The second is the Waveshare ESP32-S3-Touch-AMOLED-1.32 (ESP32-S3-PICO-1-N8R8: 8 MB flash, 8 MB octal PSRAM; a round
+466x466 AMOLED, CST820 touch, ES8311 codec, battery sense; no IMU, no SD), kind `mote-waveshare-s3-amoled-132`,
+env `waveshare-s3-amoled-132`. Two 3.2 MB firmware slots (`default_8MB.csv`). Its pins are from Waveshare's demo and
+schematic, named in its profile. What differs from the 1.47B:
+
+- **The screen** is a CO5300 on QSPI, driven by `src/co5300.cpp` through ESP-IDF's SPI master (no library). The
+  picture is 233x233, half the glass across, and each of its pixels goes out as a 2x2 block: its text is as large on
+  the glass as the 1.47B's (this glass has 1.4 times as many pixels a millimetre). The turn (`rot`) is done on the
+  way out, so `screen.shot` is the picture, upright, at 233x233. `device.info`'s `screen.glass` gives the glass.
+- **Round.** `ROOK_BOARD_ROUND` keeps the interface inside the circle (`Ui::span`: each band of rows is as wide as
+  the circle is there). The bar becomes two pills, the time at the top and the rook, Wi-Fi, bolt and battery at the
+  bottom; the strip is under the time; list rows follow the curve. `screen.text` keeps to the square inside the
+  circle: 13 characters by 8 lines at size 2.
+- **Touch** (CST820 at 0x15, read every 20 ms): let go, a touch is a gesture. A swipe left or right is `next` or
+  `prev` (the tab), up or down is `down` or `up` (the row), a press held 0.7 s is `back`, and a tap opens the tab
+  under it in the strip, chooses the row under it in a list (on the chosen row: `ok`), and is `ok` anywhere else.
+  `device.info`'s `screen.touch` counts touches and names the last gesture and where it was.
+- **Keys.** BOOT as on the 1.47B (a press: the next tab; held: down the list). PWR: a press is `back`; held three
+  seconds it lets go of the latch (GPIO18) that keeps the board on on battery, so it is off when PWR is let go; on
+  USB power the board stays on and takes the latch again. PWR held when the board starts is the press that switched
+  it on and is not a key.
+- **Battery.** The cell through a divide-by-two into GPIO4; `battery.status` as on the 1.47B. The charger's STAT pin
+  drives only its LED, so charging is still worked out from the voltage and USB.
+- **Audio.** The ES8311 codec (0x18), its microphone and the speaker amplifier (PA on GPIO46, held off) are fitted;
+  this firmware has no voice path, so they are only named: `device.info` `audio` and the `audio` part, served false.
+- **J1**, the 12-pin plug: GND, VSYS, 3V3, GPIO0, GPIO1, GPIO2, SCL 48, SDA 47, USB D-, D+, U0TXD 43, U0RXD 44.
+
 | | |
 |---|---|
 | `worker.ping` | `{pong: true, at, uptime}`; `at` is 0 until the mote has the time from the network (SNTP). |
@@ -148,9 +175,22 @@ the clock is set), a rook for the hub (steady when linked, blinking on its way, 
 there), the Wi-Fi's strength in four bars, a bolt when on power, and the battery filled as far as it is charged. Under
 it the remote's four tabs with its sliding highlight: **Devices** (the board's parts, each on the bus or not: the
 mote controls nothing until it has buttons), **Assistant** (Rookie, the moniker in a frame, the link's state, the
-version), **Games** (none: the remote's need buttons) and **Settings** (name, moniker, link, hub, Wi-Fi, IP, signal,
+version), **Games** (Tetris, below) and **Settings** (name, moniker, link, hub, Wi-Fi, IP, signal,
 battery volts and percent, power, version, kind, slot, screen, Rookie, memory). An update takes the body with a card
 and a bar. It opens on Assistant.
+
+**Tetris** (`src/tetris.cpp`) is on the Games tab: `ok` (or a tap) starts it, and it then has the whole screen.
+The rules are the bridge's (`firmware/bridge/src/tetris.cpp`: a 10 x 20 well, a bag of seven, a held piece, the
+landing place in outline); the drawing is the mote's. On a round screen the well (cells of 10, 100 x 200) stands in
+the circle's middle with the score, level and lines at its left and the next and held pieces at its right; on the
+1.47B the numbers and pieces go above a well of 13-pixel cells. Keys, so it can be played through `screen.key`:
+`prev` and `next` move the piece, `up` turns it, `down` drops it, `ok` holds it (paused: goes on; over: starts
+again), `back` leaves the game; the Games tab then shows the last and best score (since the mote started).
+With a touch panel, one-handed: drag a finger sideways and the piece goes with it (a cell every 12 pixels of the
+picture, as the finger moves); tap left of the well or right of it for one step that way (a dim arrow marks each
+side), tap on the well to turn; swipe down to drop, swipe up to hold; press and hold 0.7 s to pause, and once paused
+tap to go on or hold again to leave. `screen.key`'s `showing` gives the well as text (`#` settled, `@` the piece,
+`+` where it will land).
 
 **Rookie** is not core's: he lives in the Rookie repo, https://github.com/Bake-Ware/rookie. In his pixel style, `node scripts/gen_rookie.js <Rookie checkout>` runs
 that checkout's `plugins/agents/shell/rookie.js` under node and writes every frame of every state (175 frames of 32 x 25
@@ -190,6 +230,25 @@ the hub; `screen.key` went round the four tabs and down the lists; `screen.text`
 talking the mote drew 10 pictures a second, about 300 pixels each. **Not verified:** the glass itself (the pictures
 are what the panel was sent), the BOOT button (nobody pressed it), a screen held sideways (`rot 1` or `3`: the
 layout allows for it, nobody tried it), the update card, and what 0.1.1 left unverified above.
+
+**Proof of the round AMOLED (18 December 2026).** One Waveshare ESP32-S3-Touch-AMOLED-1.32 was flashed over USB with
+0.2.0, set up with `mote_setup.py` (Wi-Fi, time zone, hub, then a join token), and linked as a worker. Through the hub:
+`device.info` (board, kind, 8 MB flash and PSRAM, the glass started, touch started, the touch panel and the codec
+both present on the bus), `screen.text` (wrapped inside the circle), `screen.key` (round the tabs; a key puts the
+text away), `screen.shot` of every tab, looked at under a circle. 0.2.1 went to the feed with `firmware.add`
+and `firmware.want`; the feed sent it, the mote came back on app1 with its trial kept, and `firmware.status`
+and `firmware.list` say up to date. **Not verified:** the glass itself (nobody looked; the pictures are what the
+panel was sent, and the colours and the 6-column offset are Waveshare's), touch by a finger (the panel answers
+and reads without errors, but nobody touched it, so the gesture directions and the mirroring are Waveshare's
+mapping, untested), BOOT and PWR, power off on battery, and a restart without USB power.
+
+**Proof of Tetris (18 December 2026).** 0.2.2 and then 0.2.3 (the game no longer redrew every loop once the minute
+changed) went to the round mote through the feed, and it kept each. Through the hub, `screen.key` started a game,
+moved pieces left and right, turned one, held one and dropped several; `showing` followed every move and the score
+counted the drops; `back` left it and the Games tab gave last and best. `screen.shot` of a game in progress was
+looked at (the well inside the circle, the numbers and pieces either side). During play the mote drew about two
+pictures a second. **Not verified:** the touch controls by a finger (drag, taps either side, swipes, the hold to
+pause) and the game on the 1.47B (built, not flashed).
 
 ## The firmware feed (built-in plugin `firmware`)
 
