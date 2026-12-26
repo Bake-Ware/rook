@@ -1,7 +1,9 @@
 #include "ui.h"
 #include <Adafruit_GFX.h>
+#include "tetris.h"
 #include <algorithm>
 #include <cstdio>
+#include <cmath>
 #include <cstdlib>
 #include <cstring>
 #include <time.h>
@@ -20,6 +22,9 @@ constexpr uint16_t BG = C(0x0F0E17), INK = C(0xECE8F6), DIM = C(0x8F88A8), PANEL
 
 const int MX = 4, MY = 6;                       // the panel's corners are rounded
 const int BAR_H = 22, STRIP_Y = MY + BAR_H + 6, STRIP_H = 22;
+// On a round screen (233 across, the 1.32" AMOLED's picture): the clock in a pill at the top,
+// the rook, Wi-Fi and battery in one at the bottom, the strip under the clock, the body between.
+const int R_TOP_Y = 14, R_PILL_H = 20, R_STRIP_Y = 40, R_FOOT = 37;
 
 // The remote's 8x8 pictures (firmware-remote/src/ui.cpp), drawn here two pixels a dot.
 const uint8_t IC_TV[] = {0x7E, 0x81, 0x81, 0x81, 0x81, 0x7E, 0x18, 0x3C};
@@ -107,7 +112,41 @@ int Ui::rows_of(int t) const {
     return 0;
 }
 
+void Ui::play(uint16_t keys, int times) {
+    if (!playing_) return;
+    for (int i = 0; i < times; i++) {         // pressed, then let go, at the same moment
+        tetris::tick(now_, keys);
+        tetris::tick(now_, 0);
+    }
+    dirty_ = true;
+}
+
+void Ui::stop_game() {
+    if (!playing_) return;
+    playing_ = false;
+    last_score_ = tetris::score();
+    best_ = std::max(best_, last_score_);
+    dirty_ = true;
+}
+
 void Ui::key(Key k) {
+    if (playing_) {
+        switch (k) {
+            case KEY_PREV: play(tetris::LEFT); break;
+            case KEY_NEXT: play(tetris::RIGHT); break;
+            case KEY_UP: play(tetris::ROTATE); break;
+            case KEY_DOWN: play(tetris::DROP); break;
+            case KEY_OK: play(tetris::paused() ? tetris::PAUSE : tetris::over() ? tetris::DROP : tetris::HOLD); break;
+            case KEY_BACK: stop_game(); break;
+        }
+        return;
+    }
+    if (k == KEY_OK && tab_ == 2 && f_.update.empty()) {
+        tetris::start(now_);
+        playing_ = true;
+        dirty_ = true;
+        return;
+    }
     int n = rows_of(tab_);
     switch (k) {
         case KEY_NEXT: tab(tab_ + 1); break;
@@ -119,6 +158,47 @@ void Ui::key(Key k) {
     }
     scroll_t0_ = drawn_at_;
     dirty_ = true;
+}
+
+void Ui::tap(int x, int y) {
+    if (playing_) {                           // left of the well, right of it, or on it: turn
+        tetris::Well w = tetris::well();
+        if (tetris::over()) play(tetris::DROP);
+        else if (tetris::paused()) play(tetris::PAUSE);
+        else if (x < w.x) play(tetris::LEFT);
+        else if (x >= w.x + w.w) play(tetris::RIGHT);
+        else play(tetris::ROTATE);
+        (void)y;
+        return;
+    }
+    if (y >= strip_y_ && y < strip_y_ + STRIP_H) {
+        for (int i = 0; i < TABS; i++)
+            if (x >= tab_l_[i] && x < tab_r_[i]) { tab(i); return; }
+        return;
+    }
+    int n = rows_of(tab_);
+    if (n && list_row_ && y >= list_y_ && y < list_y_ + list_rows_ * list_row_) {
+        int row = first_[tab_] + (y - list_y_) / list_row_;
+        if (row < n && row != sel_[tab_]) {
+            sel_[tab_] = row;
+            scroll_t0_ = drawn_at_;
+            dirty_ = true;
+            return;
+        }
+    }
+    key(KEY_OK);
+}
+
+// Where a band of rows (y to y + h) may be drawn, from l to r: the whole width less the margins
+// on a rectangle; on a round screen the circle's chord at the band's edge further from the
+// middle, less the margin, so the band's corners stay on the glass.
+void Ui::span(int y, int h, int& l, int& r) const {
+    if (!round_) { l = MX; r = W_ - MX; return; }
+    float c = W_ / 2.0f, R = c - 1, m = H_ / 2.0f;
+    float dy = std::max(std::fabs(y - m), std::fabs(y + h - m));
+    float half = dy >= R ? 0 : std::sqrt(R * R - dy * dy);
+    l = (int)std::ceil(c - half) + MX;
+    r = std::max(l, (int)(c + half) - MX);
 }
 
 bool Ui::mood(const std::string& state, uint32_t seconds, uint32_t now) {
@@ -166,7 +246,9 @@ std::string Ui::clock() const {
 }
 
 bool Ui::due(uint32_t now) {
+    now_ = now;
     follow(now);
+    if (playing_ && f_.update.empty() && tetris::tick(now, 0)) dirty_ = true;
     bool rookie_on = tab_ == 1 || !f_.update.empty();
     if (rookie_on && rookie.tick(now)) dirty_ = true;
     if (anim_ && now - drawn_at_ >= 40) dirty_ = true;
@@ -198,7 +280,22 @@ std::string Ui::window(const std::string& s, int fit, uint32_t now) {
 void Ui::bar(Adafruit_GFX& g, uint32_t now) {
     int W = g.width(), x0 = MX, w = W - 2 * MX, y = MY;
     g.fillRoundRect(x0, y, w, BAR_H, 5, INK);
-    int x = x0 + w - 6;
+    int x = icons(g, x0 + w - 6, y, now);
+    clock_drawn_ = clock();
+    int room = x - (x0 + 6);
+    if (!clock_drawn_.empty() && (int)clock_drawn_.size() * 12 <= room) {
+        text(g, clock_drawn_, x0 + 6, y + 4, 2, BG);
+    } else {
+        std::string name = f_.wifi ? f_.ssid : f_.wifi_set ? "no Wi-Fi" : "set up Wi-Fi";
+        text(g, window(name, room / 6, now), x0 + 6, y + 7, 1, BG);
+    }
+}
+
+int Ui::icons_width() const { return (f_.battery ? 28 + (f_.charging ? 14 : 0) : 0) + 21 + 20; }
+
+// The bar's pictures, right to left from x, on an INK band from y: the battery, the bolt, the
+// Wi-Fi's bars and the rook. Answers where they end on the left.
+int Ui::icons(Adafruit_GFX& g, int x, int y, uint32_t now) {
     if (f_.battery) {
         g.drawRoundRect(x - 24, y + 5, 22, 12, 2, BG);
         g.fillRect(x - 2, y + 8, 2, 6, BG);
@@ -222,29 +319,48 @@ void Ui::bar(Adafruit_GFX& g, uint32_t now) {
     if (f_.link == LINK_ON) pic(g, x - 16, y + 3, IC_ROOK, 2, BG);
     else if (f_.link == LINK_OFF) pic(g, x - 16, y + 3, IC_ROOK_X, 2, DARK_RED);
     else if ((now / 500) & 1) pic(g, x - 16, y + 3, IC_ROOK, 2, BG);
-    x -= 20;
+    return x - 20;
+}
+
+// The bar on a round screen, in two pills: the time (or the Wi-Fi network) at the top, the
+// pictures at the bottom, each as wide as the circle lets it be there.
+void Ui::bar_round(Adafruit_GFX& g, uint32_t now) {
+    int l, r;
+    span(R_TOP_Y, R_PILL_H, l, r);
+    g.fillRoundRect(l, R_TOP_Y, r - l, R_PILL_H, 8, INK);
     clock_drawn_ = clock();
-    int room = x - (x0 + 6);
-    if (!clock_drawn_.empty() && (int)clock_drawn_.size() * 12 <= room) {
-        text(g, clock_drawn_, x0 + 6, y + 4, 2, BG);
+    if (!clock_drawn_.empty() && (int)clock_drawn_.size() * 12 + 8 <= r - l) {
+        centred(g, clock_drawn_, l, r - l, R_TOP_Y + 3, 2, BG);
     } else {
         std::string name = f_.wifi ? f_.ssid : f_.wifi_set ? "no Wi-Fi" : "set up Wi-Fi";
-        text(g, window(name, room / 6, now), x0 + 6, y + 7, 1, BG);
+        centred(g, window(name, (r - l - 12) / 6, now), l, r - l, R_TOP_Y + 6, 1, BG);
     }
+    int y = H_ - R_FOOT;
+    span(y, BAR_H, l, r);
+    int w = std::min(icons_width() + 16, r - l);
+    int x = (W_ - w) / 2;
+    g.fillRoundRect(x, y, w, BAR_H, 8, INK);
+    icons(g, x + (w + icons_width()) / 2, y, now);
 }
 
 // The strip of tabs: the open one has its picture and its name, the others their picture.
 // The highlight slides between them. Answers where the body starts.
 int Ui::strip(Adafruit_GFX& g) {
-    int W = g.width(), y = STRIP_Y;
+    int y = strip_y_ = round_ ? R_STRIP_Y : STRIP_Y, l, r;
+    span(y, STRIP_H, l, r);
     int w[TABS], x[TABS], used = 0;
     for (int i = 0; i < TABS; i++) {
         w[i] = 24 + (i == tab_ ? 5 + (int)strlen(TAB_NAMES[i]) * 6 : 0);
         used += w[i];
     }
-    int room = W - 2 * MX, gap = std::max(0, (room - used) / (TABS - 1));
-    int cx = MX + std::max(0, (room - used - gap * (TABS - 1)) / 2);
-    for (int i = 0; i < TABS; i++) { x[i] = cx; cx += w[i] + gap; }
+    int room = r - l, gap = std::max(0, (room - used) / (TABS - 1));
+    int cx = l + std::max(0, (room - used - gap * (TABS - 1)) / 2);
+    for (int i = 0; i < TABS; i++) {
+        x[i] = cx;
+        tab_l_[i] = cx - gap / 2;
+        tab_r_[i] = cx + w[i] + (gap + 1) / 2;
+        cx += w[i] + gap;
+    }
     if (tab_x_ < 0) { tab_x_ = x[tab_]; tab_w_ = w[tab_]; }
     slide(tab_x_, x[tab_]);
     slide(tab_w_, w[tab_]);
@@ -254,7 +370,7 @@ int Ui::strip(Adafruit_GFX& g) {
         pic(g, x[i] + 4, y + 3, TAB_ICONS[i], 2, over(x[i] + 12) ? BG : INK);
         if (i == tab_) text(g, TAB_NAMES[i], x[i] + 24, y + 7, 1, over(x[i] + 26) && over(x[i] + w[i] - 4) ? BG : INK);
     }
-    g.drawFastHLine(MX, y + STRIP_H + 3, room, PANEL);
+    g.drawFastHLine(l, y + STRIP_H + 3, room, PANEL);
     return y + STRIP_H + 8;
 }
 
@@ -263,13 +379,16 @@ void Ui::highlight(Adafruit_GFX& g, int tab, int y0, int target, int h) {
     (void)y0;
     if (hl_tab_ != tab || hl_y_ < 0) { hl_tab_ = tab; hl_y_ = target; }
     slide(hl_y_, target);
-    g.fillRoundRect(MX, hl_y_, g.width() - 2 * MX - 5, h, 4, INK);
+    int l, r;
+    span(hl_y_, h, l, r);
+    g.fillRoundRect(l, hl_y_, r - l - 5, h, 4, INK);
 }
 
 // Assistant: Rookie, as large as fits; under him (beside him on a wide screen) the name the
 // hub gave this mote, in a frame, and what its link is doing.
 void Ui::assistant(Adafruit_GFX& g, int y0, uint32_t now) {
     (void)now;
+    if (round_) { assistant_round(g, y0); return; }
     int W = g.width(), H = g.height(), bottom = H - MY;
     bool wide = W > H;
     int scale = wide ? std::max(1, (bottom - y0) / Rookie::ROWS)
@@ -301,50 +420,89 @@ void Ui::assistant(Adafruit_GFX& g, int y0, uint32_t now) {
     if (ty + 8 <= bottom) centred(g, "v" + f_.version + (f_.trial ? " trial" : ""), tx, tw, ty, 1, DIM);
 }
 
+// Assistant on a round screen: Rookie in the middle, under him the name in a frame (as large
+// as the circle lets it be there) and the link's state; the version when there is room.
+void Ui::assistant_round(Adafruit_GFX& g, int y0) {
+    int l, r;
+    int scale = std::max(1, std::min(3, (bottom_ - y0 - 40) / Rookie::ROWS));
+    int rw = Rookie::COLS * scale, rh = Rookie::ROWS * scale;
+    rookie.draw(g, (W_ - rw) / 2, y0, scale, BG);
+    int y = y0 + rh + 4;
+    std::string who = f_.moniker.empty() ? f_.name : f_.moniker;
+    span(y, 24, l, r);
+    int sz = (int)who.size() * 12 + 12 <= r - l ? 2 : 1;
+    int fh = 8 * sz + 8, fw = std::min(r - l, (int)who.size() * 6 * sz + 12);
+    g.drawRoundRect((W_ - fw) / 2, y, fw, fh, 6, DIM);
+    centred(g, who.substr(0, (fw - 8) / (6 * sz)), (W_ - fw) / 2, fw, y + 4, sz, INK);
+    y += fh + 4;
+    uint16_t c = f_.link == LINK_ON ? GREEN : f_.link == LINK_CONNECTING ? AMBER : RED;
+    std::string state = !f_.wifi ? (f_.wifi_set ? "no Wi-Fi" : "set up Wi-Fi") : f_.link_text;
+    if (!f_.wifi) c = RED;
+    span(y, 16, l, r);
+    if ((int)state.size() * 12 <= r - l && y + 16 <= bottom_) {
+        centred(g, state, l, r - l, y, 2, c);
+        y += 20;
+    } else {
+        centred(g, window(state, (r - l) / 6, drawn_at_), l, r - l, y, 1, c);
+        y += 12;
+    }
+    span(y, 8, l, r);
+    if (y + 8 <= bottom_) centred(g, "v" + f_.version + (f_.trial ? " trial" : ""), l, r - l, y, 1, DIM);
+}
+
 // Devices: the parts this board's profile knows on its bus, each there (a green dot) or not (a
 // ring, its name dim).
 // What the mote controls comes with its buttons.
 void Ui::devices(Adafruit_GFX& g, int y0, uint32_t now) {
     const int ROW = 36;
-    int W = g.width(), bottom = g.height() - MY, n = (int)f_.parts.size();
+    int bottom = bottom_, n = (int)f_.parts.size(), L, R;
     int rows = std::max(1, (bottom - y0) / ROW);
     int& sel = sel_[0];
     int& first = first_[0];
     if (sel >= n) sel = 0;
     if (sel < first) first = sel;
     if (sel >= first + rows) first = sel - rows + 1;
+    list_y_ = y0, list_row_ = ROW, list_rows_ = rows;
     if (n) highlight(g, 0, y0, y0 + (sel - first) * ROW, ROW - 2);
     for (int r = 0; r < rows && first + r < n; r++) {
         const Part& p = f_.parts[first + r];
         int y = y0 + r * ROW;
+        span(y, ROW - 2, L, R);
         bool on = first + r == sel && std::abs(hl_y_ - y) < ROW / 2;
         uint16_t ink = on ? BG : p.present ? INK : DIM;
-        pic(g, MX + 6, y + 9, p.present ? IC_DOT : IC_RING, 2, on ? BG : p.present ? GREEN : DIM);
-        text(g, p.name.substr(0, (W - 40) / 12), MX + 28, y + 3, 2, ink);
-        int fit = (W - MX - 28 - 12) / 6;
+        pic(g, L + 6, y + 9, p.present ? IC_DOT : IC_RING, 2, on ? BG : p.present ? GREEN : DIM);
+        text(g, p.name.substr(0, (R - L - 32) / 12), L + 28, y + 3, 2, ink);
+        int fit = (R - L - 36) / 6;
         const std::string& what = p.what;
-        text(g, first + r == sel ? window(what, fit, now) : what.substr(0, fit), MX + 28, y + 22, 1, on ? BG : DIM);
+        text(g, first + r == sel ? window(what, fit, now) : what.substr(0, fit), L + 28, y + 22, 1, on ? BG : DIM);
     }
     int y = y0 + std::min(rows, n) * ROW + 6;
+    span(y, 28, L, R);
     if (y + 28 <= bottom)
-        for (auto& l : wrap("Nothing to control yet: that comes with the buttons.", (W - 2 * MX) / 6, 3)) {
-            centred(g, l, MX, W - 2 * MX, y, 1, DIM);
+        for (auto& l : wrap(round_ ? "Nothing to control yet." : "Nothing to control yet: that comes with the buttons.",
+                            (R - L) / 6, 3)) {
+            centred(g, l, L, R - L, y, 1, DIM);
             y += 10;
         }
 }
 
 void Ui::games(Adafruit_GFX& g, int y0) {
-    int W = g.width(), bottom = g.height() - MY, w = W - 2 * MX;
+    int W = g.width(), bottom = bottom_, L, R;
+    span(y0, bottom - y0, L, R);
+    int w = R - L;
     int y = y0 + std::max(0, (bottom - y0 - 110) / 2);
     if (bottom - y0 >= 110) {
         pic(g, (W - 48) / 2, y, IC_GAME, 6, PANEL);
         y += 58;
     }
-    centred(g, "No games yet", MX, w, y, 2, INK);
-    y += 24;
-    for (auto& l : wrap("The remote's games need buttons to play.", w / 6, 3)) {
-        centred(g, l, MX, w, y, 1, DIM);
-        y += 10;
+    centred(g, "Tetris", L, w, y, 2, INK);
+    y += 22;
+    centred(g, "ok or tap: play", L, w, y, 1, AMBER);
+    y += 12;
+    if (best_) {
+        char b[40];
+        snprintf(b, sizeof b, "last %lu  best %lu", (unsigned long)last_score_, (unsigned long)best_);
+        centred(g, b, L, w, y, 1, DIM);
     }
 }
 
@@ -381,7 +539,7 @@ std::vector<Ui::Row> Ui::settings() const {
 void Ui::settings_tab(Adafruit_GFX& g, int y0, uint32_t now) {
     const int ROW = 18;
     auto all = settings();
-    int W = g.width(), bottom = g.height() - MY, n = (int)all.size();
+    int bottom = bottom_, n = (int)all.size(), L, R;
     int rows = std::max(1, (bottom - y0) / ROW);
     int& sel = sel_[3];
     int& first = first_[3];
@@ -389,57 +547,76 @@ void Ui::settings_tab(Adafruit_GFX& g, int y0, uint32_t now) {
     if (sel < first) first = sel;
     if (sel >= first + rows) first = sel - rows + 1;
     first = std::max(0, std::min(first, n - rows));
+    list_y_ = y0, list_row_ = ROW, list_rows_ = rows;
     highlight(g, 3, y0, y0 + (sel - first) * ROW, ROW - 1);
-    int right = W - MX - 10, cols = (right - MX - 5) / 6;
+    int tall = rows * ROW, bar_x;                 // the page's place, down the right edge
+    span(y0, tall, L, R);
+    bar_x = R - 3;
     for (int r = 0; r < rows && first + r < n; r++) {
         const Row& row = all[first + r];
         int y = y0 + r * ROW;
+        span(y, ROW - 1, L, R);
+        int right = std::min(R - 10, bar_x - 6), cols = (right - L - 5) / 6;
         bool on = first + r == sel && std::abs(hl_y_ - y) < ROW / 2;
-        text(g, row.label, MX + 5, y + 5, 1, on ? BG : DIM);
+        text(g, row.label, L + 5, y + 5, 1, on ? BG : DIM);
         int fit = cols - (int)row.label.size();
         std::string v = first + r == sel ? window(row.value, fit, now) : row.value.substr(0, fit);
         text(g, v, right - (int)v.size() * 6, y + 5, 1, on ? BG : INK);
     }
-    if (n > rows) {                               // where this page is in the whole, down the right edge
-        int span = rows * ROW, h = std::max(6, span * rows / n);
-        g.fillRect(W - MX - 3, y0 + (span - h) * first / (n - rows), 2, h, DIM);
+    if (n > rows) {
+        int h = std::max(6, tall * rows / n);
+        g.fillRect(bar_x, y0 + (tall - h) * first / (n - rows), 2, h, DIM);
     }
 }
 
 // An update takes the body, on whichever tab: its name between rules, how far along, a bar.
 void Ui::card(Adafruit_GFX& g, int y0, uint32_t now) {
-    int W = g.width(), bottom = g.height() - MY, w = W - 2 * MX, y = y0;
+    int W = g.width(), bottom = bottom_, y = y0, L, R;
+    span(y0, bottom - y0, L, R);
+    int w = R - L;
     if (bottom - y0 >= 200) {
         int scale = 3;
         rookie.draw(g, (W - Rookie::COLS * scale) / 2, y, scale, BG);
         y += Rookie::ROWS * scale + 8;
     }
     int side = (w - 6 * 6) / 2 - 8;
-    centred(g, "UPDATE", MX, w, y, 1, INK);
-    g.drawFastHLine(MX, y + 3, side, DIM);
-    g.drawFastHLine(W - MX - side, y + 3, side, DIM);
+    centred(g, "UPDATE", L, w, y, 1, INK);
+    g.drawFastHLine(L, y + 3, side, DIM);
+    g.drawFastHLine(W - L - side, y + 3, side, DIM);
     y += 16;
     char pct[8];
     snprintf(pct, sizeof pct, "%d%%", std::max(0, f_.update_percent));
     std::string body = f_.update == "receiving" ? pct : f_.update;
-    centred(g, body, MX, w, y, (int)body.size() * 18 <= w ? 3 : 2, f_.update == "failed" ? RED : INK);
+    centred(g, body, L, w, y, (int)body.size() * 18 <= w ? 3 : 2, f_.update == "failed" ? RED : INK);
     y += 32;
-    g.drawRoundRect(MX, y, w, 12, 5, INK);
+    g.drawRoundRect(L, y, w, 12, 5, INK);
     if (f_.update == "receiving") {
         int fill = (w - 8) * std::min(100, std::max(0, f_.update_percent)) / 100;
-        if (fill > 2) g.fillRoundRect(MX + 4, y + 3, fill, 6, 2, AMBER);
+        if (fill > 2) g.fillRoundRect(L + 4, y + 3, fill, 6, 2, AMBER);
     } else if (f_.update != "failed") {           // a block going back and forth
-        int span = w - 8 - 30, p = (int)(now / 25) % (2 * span);
-        g.fillRoundRect(MX + 4 + (p < span ? p : 2 * span - p), y + 3, 30, 6, 2, AMBER);
+        int run = w - 8 - 30, p = (int)(now / 25) % (2 * run);
+        g.fillRoundRect(L + 4 + (p < run ? p : 2 * run - p), y + 3, 30, 6, 2, AMBER);
         anim_ = true;
     }
 }
 
 void Ui::draw(Adafruit_GFX& g, uint32_t now) {
     anim_ = false;
+    W_ = g.width(), H_ = g.height();
+    bottom_ = round_ ? H_ - R_FOOT - 6 : H_ - MY;
+    list_row_ = 0;
     g.fillScreen(BG);
     g.setTextWrap(false);
-    bar(g, now);
+    if (playing_ && f_.update.empty()) {      // the game has the whole screen
+        tetris::draw(g, round_, BG);
+        clock_drawn_ = clock();               // no clock on it: a new minute is not a new picture
+        blink_ = false;
+        dirty_ = false;
+        drawn_at_ = now;
+        return;
+    }
+    if (round_) bar_round(g, now);
+    else bar(g, now);
     int y0 = strip(g);
     if (!f_.update.empty()) card(g, y0, now);
     else if (tab_ == 0) devices(g, y0, now);
@@ -475,8 +652,11 @@ std::string Ui::shown() const {
         s += "Rookie: " + rookie.state() + "\n" + (f_.moniker.empty() ? f_.name : f_.moniker) + "\n" +
              (!f_.wifi ? (f_.wifi_set ? "no Wi-Fi" : "set up Wi-Fi") : f_.link_text) + "\nv" + f_.version +
              (f_.trial ? " trial" : "");
+    } else if (playing_) {
+        s += tetris::text();
     } else if (tab_ == 2) {
-        s += "No games yet\nThe remote's games need buttons to play.";
+        s += "Tetris: ok or tap to play";
+        if (best_) s += "\nlast " + std::to_string(last_score_) + ", best " + std::to_string(best_);
     } else {
         auto all = settings();
         for (size_t i = 0; i < all.size(); i++)

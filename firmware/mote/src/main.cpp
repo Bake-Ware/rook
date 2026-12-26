@@ -1,6 +1,6 @@
 // A Rook mote on Rook Core: a small Wi-Fi board with a screen that is a worker. This file is
-// the device: Wi-Fi, NVS, the screen, the battery, the firmware slots (esp_ota, with the
-// bootloader's rollback), TLS, the serial console and the mote's caps. How it speaks to the
+// the device: Wi-Fi, NVS, the screen, the battery, a touch panel and the keys, the firmware slots
+// (esp_ota, with the bootloader's rollback), TLS, the serial console and the mote's caps. How it speaks to the
 // hub is rookcore; which pins and parts a board has is its profile (board.h, boards/).
 //
 // Caps: worker.ping, device.info, screen.text, screen.key, screen.shot, screen.rookie,
@@ -16,7 +16,6 @@
 // scripts/mote_setup.py sends them from files, so a password is never typed on a command line.
 #include <Arduino.h>
 #include <Adafruit_GFX.h>
-#include <Adafruit_ST7789.h>
 #include <Preferences.h>
 #include <SPI.h>
 #include <WiFi.h>
@@ -32,9 +31,15 @@
 #include <sys/time.h>
 
 #include "board.h"
+#ifdef ROOK_BOARD_CO5300
+#include "co5300.h"
+#else
+#include <Adafruit_ST7789.h>
+#endif
 #include "rc_crypto.h"
 #include "rc_mark.h"
 #include "rc_worker.h"
+#include "tetris.h"
 #include "ui.h"
 
 #ifndef ROOK_FW_VERSION
@@ -290,9 +295,11 @@ private:
     bool open_ = false;
 };
 
-// ---- the screen: an ST7789 on SPI ---------------------------------------------------------------
+// ---- the screen: an ST7789 on SPI, or a CO5300 AMOLED on QSPI ------------------------------------
 // Everything is drawn on a picture in memory (PSRAM), and push() sends the panel only the part
 // that differs from what it holds: nothing flickers, and a frame of Rookie costs his rectangle.
+// The ST7789 turns the picture itself. The CO5300's picture is 1/LCD_SCALE of the glass across,
+// and push() enlarges it and turns it on its way out; the glass is square, so every turn fits.
 
 static uint16_t rgb565(uint32_t rgb) {
     return (uint16_t)(((rgb >> 8) & 0xF800) | ((rgb >> 5) & 0x07E0) | ((rgb >> 3) & 0x001F));
@@ -304,10 +311,24 @@ struct Line {
     uint32_t color = 0xFFFFFF;
 };
 
+#ifdef ROOK_BOARD_CO5300
+static_assert(board::LCD_W == board::LCD_H, "a CO5300 glass turned in software must be square");
+static_assert(board::LCD_SCALE % 2 == 0 || board::LCD_SCALE == 1, "windows on the CO5300 start even");
+#endif
+
 class Screen {
 public:
+#ifdef ROOK_BOARD_ROUND
+    // screen.text keeps to the square inside the circle.
+    static const int MARGIN_X = (board::LCD_W / board::LCD_SCALE) * 3 / 20 + 2, MARGIN_Y = MARGIN_X;
+#else
     static const int MARGIN_X = 4, MARGIN_Y = 8;   // the panel's corners are rounded
+#endif
+#ifdef ROOK_BOARD_CO5300
+    Co5300 panel;
+#else
     Adafruit_ST7789 tft{&SPI, board::LCD_CS, board::LCD_DC, board::LCD_RST};
+#endif
     GFXcanvas16* cv = nullptr;                     // what is drawn
     bool ok = false;
     int rotation = 0;
@@ -315,6 +336,40 @@ public:
     std::atomic<uint32_t> frames{0}, pushes{0}, last_pixels{0};
     std::atomic<uint64_t> pixels{0};
 
+#ifdef ROOK_BOARD_CO5300
+    bool panel_ok = false;
+    void begin(int rot) {
+        rotation = rot & 3;
+        panel_ok = panel.begin({board::LCD_CS, board::LCD_SCLK, board::LCD_D0, board::LCD_D1, board::LCD_D2,
+                                board::LCD_D3, board::LCD_RST},
+                               board::LCD_W, board::LCD_H, board::LCD_HZ, board::LCD_MADCTL, board::LCD_X_OFFSET,
+                               board::LCD_Y_OFFSET);
+        cv = new GFXcanvas16(board::LCD_W / board::LCD_SCALE, board::LCD_H / board::LCD_SCALE);
+        size_t bytes = (size_t)cv->width() * cv->height() * 2;
+        sent_ = (uint16_t*)(psramFound() ? ps_malloc(bytes) : malloc(bytes));
+        ok = panel_ok && cv->getBuffer() && sent_;
+        if (ok) {
+            cv->setTextWrap(false);
+            cv->fillScreen(0);
+            push();                                // the whole glass, black, before it lights
+            light(board::LCD_BRIGHT);
+        }
+    }
+    void light(uint8_t level) { panel.brightness(level); }
+    int width() { return cv ? cv->width() : 0; }
+    int height() { return cv ? cv->height() : 0; }
+    // A point of the glass (as the touch panel gives it) to one of the picture, under the turn.
+    void to_picture(int gx, int gy, int& x, int& y) {
+        const int L = width();
+        int px = std::min(L - 1, std::max(0, gx / board::LCD_SCALE)), py = std::min(L - 1, std::max(0, gy / board::LCD_SCALE));
+        switch (rotation) {
+            case 1: x = py; y = L - 1 - px; break;
+            case 2: x = L - 1 - px; y = L - 1 - py; break;
+            case 3: x = L - 1 - py; y = px; break;
+            default: x = px; y = py;
+        }
+    }
+#else
     void begin(int rot) {
         SPI.begin(board::LCD_SCLK, -1, board::LCD_MOSI, board::LCD_CS);
         tft.init(board::LCD_W, board::LCD_H);
@@ -334,8 +389,9 @@ public:
     void light(uint8_t level) { ledcWrite(0, board::LCD_BL_ON ? level : 255 - level); }
     int width() { return tft.width(); }
     int height() { return tft.height(); }
-    int columns(int size) { return (tft.width() - 2 * MARGIN_X) / (6 * size); }
-    int rows(int size) { return (tft.height() - 2 * MARGIN_Y) / (8 * size + 2); }
+#endif
+    int columns(int size) { return (width() - 2 * MARGIN_X) / (6 * size); }
+    int rows(int size) { return (height() - 2 * MARGIN_Y) / (8 * size + 2); }
     // Lines of text over a background: the whole picture.
     void lines(const std::vector<Line>& lines, uint32_t background) {
         if (!ok) return;
@@ -359,7 +415,9 @@ public:
         const uint16_t* now = cv->getBuffer();
         uint32_t px = 0;
         frames++;
+#ifndef ROOK_BOARD_CO5300
         tft.startWrite();
+#endif
         int y = 0;
         while (y < H) {
             if (!all_ && memcmp(now + y * W, sent_ + y * W, W * 2) == 0) { y++; continue; }
@@ -377,14 +435,21 @@ public:
                 x1 = r > x1 ? r : x1;
             }
             int w = x1 - x0 + 1;
+#ifdef ROOK_BOARD_CO5300
+            send(now, W, x0, top, w, y - top);
+            for (int r = top; r < y; r++) memcpy(sent_ + r * W + x0, now + r * W + x0, w * 2);
+#else
             tft.setAddrWindow(x0, top, w, y - top);
             for (int r = top; r < y; r++) {
                 tft.writePixels((uint16_t*)(now + r * W + x0), w);
                 memcpy(sent_ + r * W + x0, now + r * W + x0, w * 2);
             }
+#endif
             px += (uint32_t)w * (y - top);
         }
+#ifndef ROOK_BOARD_CO5300
         tft.endWrite();
+#endif
         all_ = false;
         if (px) { pushes++; pixels += px; last_pixels = px; }
         xSemaphoreGive(mu_);
@@ -406,6 +471,36 @@ public:
     }
 
 private:
+#ifdef ROOK_BOARD_CO5300
+    // A rectangle of the picture (x, y, w, h) to the glass: turned, each pixel LCD_SCALE square,
+    // high byte first.
+    void send(const uint16_t* pic, int W, int x, int y, int w, int h) {
+        const int L = W, S = board::LCD_SCALE;
+        int gx, gy, gw = w, gh = h;                // where it lands, in picture pixels of the glass
+        switch (rotation) {
+            case 1: gx = L - y - h; gy = x; gw = h; gh = w; break;
+            case 2: gx = L - x - w; gy = L - y - h; break;
+            case 3: gx = y; gy = L - x - w; gw = h; gh = w; break;
+            default: gx = x; gy = y;
+        }
+        int rot = rotation;
+        panel.rect(gx * S, gy * S, gw * S, gh * S, [&](int row, uint16_t* out) {
+            int py = gy + row / S;
+            for (int i = 0; i < gw; i++) {
+                int px = gx + i, cx, cy;
+                switch (rot) {
+                    case 1: cx = py; cy = L - 1 - px; break;
+                    case 2: cx = L - 1 - px; cy = L - 1 - py; break;
+                    case 3: cx = L - 1 - py; cy = px; break;
+                    default: cx = px; cy = py;
+                }
+                uint16_t v = pic[cy * W + cx];
+                v = (uint16_t)((v << 8) | (v >> 8));
+                for (int k = 0; k < S; k++) *out++ = v;
+            }
+        });
+    }
+#endif
     uint16_t* sent_ = nullptr;                     // what the panel holds
     bool all_ = true;                              // nothing sent yet: the whole picture goes
     SemaphoreHandle_t mu_ = xSemaphoreCreateMutex();
@@ -719,6 +814,175 @@ public:
     bool btn_down = false;
     uint64_t btn_since = 0, btn_repeat = 0;
 
+    // Text of the device's own on the screen, as screen.text shows it, for seconds.
+    void notice(const std::string& t, uint32_t seconds) {
+        Lock l(mu);
+        showing_text = true;
+        text_raw = t;
+        text_bg = 0;
+        text_lines.clear();
+        for (auto& line : wrap(t, screen.columns(2))) text_lines.push_back({line, 2, 0xFFFFFF});
+        text_until = now_ms() + seconds * 1000ull;
+        dirty = true;
+    }
+
+#ifdef ROOK_BOARD_PWR_KEY
+    // The PWR key: a press is back (to Assistant); held three seconds it lets go of the latch
+    // that keeps the board on, so on battery it is off once the key is let go. On USB power it
+    // stays on, and the latch is taken again.
+    void pwr_button(bool down) {
+        uint64_t now = now_ms();
+        if (!pwr_seen_up) {                       // the press that switched it on is not a key
+            pwr_seen_up = !down;
+            return;
+        }
+        if (down && !pwr_down) { pwr_since = now; pwr_off = false; }
+        if (down && pwr_down && !pwr_off && now - pwr_since >= 3000) {
+            pwr_off = true;
+            say("power: PWR held; letting go of the latch (on USB the board stays on)");
+            notice("Off", 5);
+            digitalWrite(board::BAT_EN, LOW);
+        }
+        if (!down && pwr_down) {
+            if (pwr_off) pwr_off_at = now ? now : 1;
+            else if (now - pwr_since >= 30) key(ui::KEY_BACK);
+        }
+        if (pwr_off_at && now - pwr_off_at >= 1500) {   // still here: on USB power
+            pwr_off_at = 0;
+            digitalWrite(board::BAT_EN, HIGH);
+            say("power: still on (USB power); latch taken again");
+            notice("On USB power: stays on", 3);
+        }
+        pwr_down = down;
+    }
+    bool pwr_seen_up = false, pwr_down = false, pwr_off = false;
+    uint64_t pwr_since = 0, pwr_off_at = 0;
+#endif
+
+#ifdef ROOK_BOARD_TOUCH
+    // ---- the touch panel: a CST820, read every 20 ms. Let go, a touch is a gesture: a swipe left
+    // or right is the next or previous tab, up or down steps down or up the list, a press held
+    // 0.7 s is back, and a tap is Ui::tap where the finger went down.
+    // In Tetris: a finger dragged sideways takes the piece with it, a cell for every 12 pixels
+    // (as it goes); a swipe down drops it, a swipe up holds it, a press held 0.7 s pauses (held
+    // again, paused: leaves the game), a tap is Ui::tap (left or right of the well: a step that
+    // way; on it: a turn).
+    bool touch_ok = false;
+    uint32_t touches = 0, touch_errors = 0;
+    std::string touch_last;
+    int touch_x = -1, touch_y = -1;
+    bool t_down = false;
+    int t_x0 = 0, t_y0 = 0, t_x = 0, t_y = 0, t_misses = 0, t_step_x = 0;
+    bool t_dragged = false;
+    uint64_t t_since = 0, t_polled = 0;
+
+    void touch_begin() {
+        pinMode(board::TOUCH_INT, INPUT_PULLUP);
+        pinMode(board::TOUCH_RST, OUTPUT);
+        digitalWrite(board::TOUCH_RST, LOW);
+        delay(10);
+        digitalWrite(board::TOUCH_RST, HIGH);
+        delay(60);
+        Lock l(wire_mu);
+        Wire.beginTransmission(board::TOUCH_ADDR);
+        touch_ok = Wire.endTransmission() == 0;
+    }
+    void touch_poll() {
+        uint64_t now = now_ms();
+        if (now - t_polled < 20) return;
+        t_polled = now;
+        uint8_t b[5] = {};
+        bool got;
+        {
+            Lock l(wire_mu);
+            Wire.beginTransmission(board::TOUCH_ADDR);
+            Wire.write(0x02);                     // fingers, then X and Y (the event in X's top bits)
+            got = Wire.endTransmission(false) == 0 && Wire.requestFrom((int)board::TOUCH_ADDR, 5) == 5;
+            for (int i = 0; got && i < 5; i++) b[i] = Wire.read();
+        }
+        if (!got) touch_errors++;
+        bool touching = got && (b[0] & 0x0F) && (b[1] >> 6) != 1;
+        if (touching) {
+            int gx = ((b[1] & 0x0F) << 8) | b[2], gy = ((b[3] & 0x0F) << 8) | b[4];
+            if (board::TOUCH_MIRROR) { gx = board::LCD_W - gx; gy = board::LCD_H - gy; }
+            int x, y;
+            screen.to_picture(gx, gy, x, y);
+            if (!t_down) { t_down = true; t_since = now; t_x0 = t_step_x = x; t_y0 = y; t_dragged = false; }
+            t_x = x;
+            t_y = y;
+            t_misses = 0;
+            drag();
+        } else if (t_down && ++t_misses >= 2) {   // two reads without the finger: let go
+            t_down = false;
+            gesture(now - t_since);
+        }
+    }
+    // Tetris: a sideways drag moves the piece while the finger is still down.
+    void drag() {
+        const int STEP = 12;
+        Lock l(mu);
+        if (!ui.playing() || showing_text) return;
+        if (std::abs(t_y - t_y0) > std::abs(t_x - t_x0)) return;
+        while (std::abs(t_x - t_step_x) >= STEP) {
+            int dir = t_x > t_step_x ? 1 : -1;
+            ui.play(dir > 0 ? tetris::RIGHT : tetris::LEFT);
+            t_step_x += dir * STEP;
+            t_dragged = true;
+            dirty = true;
+        }
+    }
+    bool game_gesture(int dx, int dy, uint64_t held, int SWIPE) {
+        Lock l(mu);
+        if (!ui.playing() || showing_text) return false;
+        if (t_dragged) touch_last = "drag";
+        else if (dy >= SWIPE && dy > std::abs(dx)) { touch_last = "swipe-down"; ui.play(tetris::DROP); }
+        else if (-dy >= SWIPE && -dy > std::abs(dx)) { touch_last = "swipe-up"; ui.play(tetris::HOLD); }
+        else if (std::abs(dx) >= SWIPE) touch_last = dx < 0 ? "swipe-left" : "swipe-right";   // moved as it went
+        else if (held >= 700) {
+            touch_last = "hold";
+            if (tetris::paused()) ui.stop_game();
+            else ui.play(tetris::PAUSE);
+        } else {
+            touch_last = "tap";
+            ui.tap(t_x0, t_y0);
+        }
+        dirty = true;
+        return true;
+    }
+    void gesture(uint64_t held) {
+        const int SWIPE = 24;                     // picture pixels: about 3.5 mm of glass
+        int dx = t_x - t_x0, dy = t_y - t_y0;
+        touches++;
+        touch_x = t_x0;
+        touch_y = t_y0;
+        if (game_gesture(dx, dy, held, SWIPE)) {
+            say("touch: " + touch_last + " in the game");
+            return;
+        }
+        if (std::abs(dx) >= SWIPE && std::abs(dx) >= std::abs(dy)) {
+            touch_last = dx < 0 ? "swipe-left" : "swipe-right";
+            key(dx < 0 ? ui::KEY_NEXT : ui::KEY_PREV);
+        } else if (std::abs(dy) >= SWIPE) {
+            touch_last = dy < 0 ? "swipe-up" : "swipe-down";
+            key(dy < 0 ? ui::KEY_DOWN : ui::KEY_UP);
+        } else if (held >= 700) {
+            touch_last = "hold";
+            key(ui::KEY_BACK);
+        } else {
+            touch_last = "tap";
+            Lock l(mu);
+            if (showing_text) {
+                showing_text = false;
+                text_until = 0;
+            } else {
+                ui.tap(t_x0, t_y0);
+            }
+            dirty = true;
+        }
+        say("touch: " + touch_last + " at " + std::to_string(t_x0) + "," + std::to_string(t_y0));
+    }
+#endif
+
     // ---- the firmware update ----
     void fill_update(JsonObject o) {
         Lock l(mu);
@@ -908,6 +1172,30 @@ void Mote::caps(rc::Worker& w) {
               s["rotation"] = screen.rotation;
               s["columns"] = screen.columns(2);
               s["rows"] = screen.rows(2);
+#ifdef ROOK_BOARD_CO5300
+              // The glass, which the picture above is enlarged onto.
+              JsonObject gl = s["glass"].to<JsonObject>();
+              gl["driver"] = "co5300";
+              gl["width"] = board::LCD_W;
+              gl["height"] = board::LCD_H;
+              gl["scale"] = board::LCD_SCALE;
+              gl["started"] = screen.panel_ok;
+#endif
+#ifdef ROOK_BOARD_ROUND
+              s["round"] = true;
+#endif
+#ifdef ROOK_BOARD_TOUCH
+              JsonObject t = s["touch"].to<JsonObject>();
+              t["chip"] = "CST820";
+              t["started"] = touch_ok;
+              t["touches"] = touches;
+              t["read_errors"] = touch_errors;
+              if (!touch_last.empty()) {
+                  t["last"] = touch_last;
+                  t["x"] = touch_x;
+                  t["y"] = touch_y;
+              }
+#endif
               s["showing"] = showing();
               {
                   // The interface, and proof it is being drawn: pictures made, those that changed
@@ -944,13 +1232,20 @@ void Mote::caps(rc::Worker& w) {
                       o["served"] = p.served;
                   }
               }
+#ifdef ROOK_BOARD_AUDIO
+              // The codec is fitted and named; nothing records or plays yet.
+              JsonObject au = r["audio"].to<JsonObject>();
+              au["codec"] = ROOK_BOARD_AUDIO;
+              au["served"] = false;
+              au["note"] = "microphone and speaker are on the board; this firmware has no voice path yet";
+#endif
               return true;
           });
 
     w.cap("screen.text",
           "Show text on this device's screen, wrapped to its width. seconds: how long it stays before the "
           "interface comes back (0, the default, keeps it until the next call or a key). size 1 to 6 (default 2: about 13 "
-          "characters by 17 lines held upright). color and background: a name (white, black, red, green, blue, "
+          "characters by 17 lines held upright; device.info's screen columns and rows say how many fit). color and background: a name (white, black, red, green, blue, "
           "yellow, orange, cyan, magenta, grey) or #rrggbb. Empty text brings the interface back. The font is "
           "ASCII; other characters show as ?.",
           R"({"type":"object","additionalProperties":false,"required":["text"],"properties":{"text":{"type":"string"},"seconds":{"type":"number","minimum":0},"size":{"type":"integer","minimum":1,"maximum":6},"color":{"type":"string"},"background":{"type":"string"}}})",
@@ -1324,6 +1619,12 @@ void setup() {
     Wire.setClock(400000);
     Wire.setTimeOut(20);
     mote.screen.begin(mote.nvs.get_int(NS, "rot", board::LCD_ROTATION));
+#ifdef ROOK_BOARD_ROUND
+    mote.ui.round(true);
+#endif
+#ifdef ROOK_BOARD_TOUCH
+    mote.touch_begin();
+#endif
     WiFi.mode(WIFI_STA);
     WiFi.setAutoReconnect(true);
     configTime(0, 0, "pool.ntp.org", "time.cloudflare.com");
@@ -1335,6 +1636,9 @@ void setup() {
     mote.ui.rookie.theme(mote.nvs.get(NS, "theme"));  // one not known leaves the site's default
 #ifdef ROOK_BOARD_BUTTON
     pinMode(board::BUTTON_BOOT, INPUT_PULLUP);
+#endif
+#ifdef ROOK_BOARD_PWR_KEY
+    pinMode(board::BUTTON_PWR, INPUT_PULLUP);
 #endif
 
     mote.name = mote.nvs.get(NS, "name");
@@ -1372,6 +1676,12 @@ void loop() {
     }
 #ifdef ROOK_BOARD_BUTTON
     mote.button(digitalRead(board::BUTTON_BOOT) == LOW);
+#endif
+#ifdef ROOK_BOARD_PWR_KEY
+    mote.pwr_button(digitalRead(board::BUTTON_PWR) == LOW);
+#endif
+#ifdef ROOK_BOARD_TOUCH
+    mote.touch_poll();
 #endif
     mote.tick();
     delay(10);
