@@ -28,7 +28,10 @@ constexpr int LCD_BL = 46;                    // PWM, brighter the higher
 constexpr bool LCD_BL_ON = true;
 constexpr uint8_t LCD_BRIGHT = 160;           // of 255
 constexpr uint32_t LCD_HZ = 40000000;
-constexpr int LCD_ROTATION = 0;               // upright, the USB plug at the bottom; "rot <0-3>" saves another
+// Turn 2: upright with the USB plug at the top, the way this board sits (Bake, 18 Dec 2026: "rotate
+// the screen 180"). The canvas is drawn in the turned frame, so the layout, the keys and screen.shot
+// follow it. A mote whose NVS holds "rot" keeps that instead: the console's "rot <0-3>" saves one.
+constexpr int LCD_ROTATION = 2;
 
 // I2C: the IMU on the board, and whatever is wired to the same two pins.
 constexpr int I2C_SDA = 48, I2C_SCL = 47;

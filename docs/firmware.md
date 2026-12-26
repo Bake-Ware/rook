@@ -168,7 +168,10 @@ buttons are. Today that is the board's BOOT button (a press: the next tab; held:
 The Wiimote's buttons, through the expander at 0x20, are to call the same function; that driver is not written.
 
 Settings are in NVS `rook-mote` (`seed`, `wifi` as JSON `[{ssid, pass}]`, `wifi_last`, `name`, `rot`, `theme`, `tz`)
-and `rook-core`, as the remote's. The name is `mote-` and the MAC's last four digits until one is saved. The bar's
+and `rook-core`, as the remote's. The name is `mote-` and the MAC's last four digits until one is saved. The screen's
+turn is the board's `LCD_ROTATION` (the 1.47B's is 2: upright with the USB plug at the top) until `rot` is saved,
+and a saved `rot` wins over the profile; the layout, the keys and `screen.shot` all follow the turn, so a shot is
+upright whatever it is. The bar's
 clock is UTC until a time zone is saved.
 
 **Setting one up** (over USB, 115200 baud): the console takes `wifi <ssid> <password>`, `hub <url>`, `name <name>`,
@@ -190,6 +193,13 @@ the hub; `screen.key` went round the four tabs and down the lists; `screen.text`
 talking the mote drew 10 pictures a second, about 300 pixels each. **Not verified:** the glass itself (the pictures
 are what the panel was sent), the BOOT button (nobody pressed it), a screen held sideways (`rot 1` or `3`: the
 layout allows for it, nobody tried it), the update card, and what 0.1.1 left unverified above.
+
+**Proof of 0.2.1 (18 December 2026).** The 1.47B's default turn became 2 (Bake: "rotate the screen 180"). The
+build went to the mote through its own `firmware.begin`/`write`/`finish` and came back on app1 with its trial kept;
+the feed, still wanting 0.2.0, then sent 0.2.0 back, so 0.2.1 was given to the feed (`firmware.add`, `firmware.want`)
+and the mote took it again. Its NVS held `rot 0`, which beat the new default, so `rot 2` was saved over USB
+(`mote_setup.py --rot 2`); `device.info` then said turn 2 and `screen.shot` of Assistant and Devices were upright.
+**Not verified:** the glass, again.
 
 ## The firmware feed (built-in plugin `firmware`)
 
