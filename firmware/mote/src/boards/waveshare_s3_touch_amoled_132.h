@@ -18,7 +18,7 @@
 #define ROOK_BOARD_BATTERY 1
 #define ROOK_BOARD_BUTTON 1
 #define ROOK_BOARD_PWR_KEY 1                  // the PWR key, and the latch that keeps the board on
-#define ROOK_BOARD_AUDIO "ES8311"             // fitted; named in device.info, not driven yet
+#define ROOK_BOARD_AUDIO "ES8311"             // its speaker plays Rookie (speaker.h); its microphone is not used yet
 
 namespace board {
 
@@ -44,7 +44,7 @@ constexpr int LCD_ROTATION = 0;               // "rot <0-3>" saves another
 constexpr int I2C_SDA = 47, I2C_SCL = 48;
 constexpr Part PARTS[] = {
     {"touch", "CST820 touch panel (on the board)", 0x15, true},
-    {"audio", "ES8311 codec, microphone and speaker plug (on the board)", 0x18, false},
+    {"audio", "ES8311 codec, microphone and speaker plug (on the board)", 0x18, true},
 };
 
 // Touch: CST820 at 0x15. Its coordinates are mirrored from the glass's in both axes (the demo's
@@ -53,7 +53,7 @@ constexpr uint8_t TOUCH_ADDR = 0x15;
 constexpr int TOUCH_INT = 6, TOUCH_RST = 7;
 constexpr bool TOUCH_MIRROR = true;
 
-// Audio, not driven by this firmware yet: ES8311 on I2S, the speaker amplifier's enable.
+// Audio: ES8311 on I2S, the speaker amplifier's enable.
 constexpr int I2S_MCLK = 38, I2S_BCLK = 39, I2S_WS = 41, I2S_DIN = 40, I2S_DOUT = 42;
 constexpr int PA_EN = 46;                     // high: the speaker amplifier on
 constexpr int CODEC_EN = 16;                  // the codec's 3.3 V regulator; pulled up on the board
@@ -76,7 +76,7 @@ constexpr int BAT_EN = 18;
 inline void begin() {
     pinMode(BAT_EN, OUTPUT);                  // first: on battery the board is on only while it is high
     digitalWrite(BAT_EN, HIGH);
-    pinMode(PA_EN, OUTPUT);                   // the speaker amplifier off: nothing plays yet
+    pinMode(PA_EN, OUTPUT);                   // the speaker amplifier off until something plays
     digitalWrite(PA_EN, LOW);
 }
 

@@ -92,7 +92,7 @@ void Ui::facts(const Facts& f) {
                 f.wifi_set == f_.wifi_set && f.ssid == f_.ssid && f.ip == f_.ip && f.rssi == f_.rssi &&
                 f.link == f_.link && f.link_text == f_.link_text && f.battery == f_.battery &&
                 f.charging == f_.charging && (int)(f.volts * 100) == (int)(f_.volts * 100) &&
-                f.percent == f_.percent && f.power == f_.power && f.update == f_.update &&
+                f.volume == f_.volume && f.percent == f_.percent && f.power == f_.power && f.update == f_.update &&
                 f.update_percent == f_.update_percent && f.hub == f_.hub && f.heap / 4096 == f_.heap / 4096 &&
                 f.rotation == f_.rotation && f.parts.size() == f_.parts.size() && f.clock_set == f_.clock_set;
     for (size_t i = 0; same && i < f.parts.size(); i++) same = f.parts[i].present == f_.parts[i].present;
@@ -153,7 +153,9 @@ void Ui::key(Key k) {
         case KEY_PREV: tab(tab_ - 1); break;
         case KEY_UP: if (n) sel_[tab_] = (sel_[tab_] + n - 1) % n; break;
         case KEY_DOWN: if (n) sel_[tab_] = (sel_[tab_] + 1) % n; break;
-        case KEY_OK: break;                       // nothing here opens yet
+        case KEY_OK:                              // only the volume has anything to change here
+            if (tab_ == 3 && n && settings()[sel_[3] % n].label == "Volume") volume_asked_ = true;
+            break;
         case KEY_BACK: tab(1); break;
     }
     scroll_t0_ = drawn_at_;
@@ -522,6 +524,7 @@ std::vector<Ui::Row> Ui::settings() const {
         r.push_back({"Battery", b});
         r.push_back({"Power", f_.power});
     }
+    if (f_.volume >= 0) r.push_back({"Volume", f_.volume ? std::to_string(f_.volume) + " (tap: +20)" : "muted (tap: on)"});
     r.push_back({"Version", f_.version + (f_.trial ? " trial" : "")});
     r.push_back({"Kind", f_.kind});
     r.push_back({"Slot", f_.slot});
