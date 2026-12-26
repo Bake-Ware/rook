@@ -31,6 +31,10 @@ JSON. The stream takes no input; it is read like any other. A client that closes
 it stops the call (brief 59): the call ends with `call_stopped`, saying who stopped
 it and why, which becomes the stream's last entry, and its worker ends the work.
 
+File contents are not kept (Bake, 25 December): for a cap its plugin lists as `unkept`, what
+would be recorded here is only a note of how long it was, and the data itself is held aside for
+whoever made the call until it has read it; unkept.py says how.
+
 A stream with a process behind it (brief 59): a client sends the process a signal by
 name (0.5's: INT, TERM, KILL, HUP, QUIT) with `stream_signal`; it goes to the worker
 and is not recorded, as a resize is not. A worker that closes a stream because its
@@ -50,7 +54,7 @@ import uuid
 
 from rook_protocol import SIGNALS, encode
 
-from . import scrub
+from . import scrub, unkept
 from .errors import HubError
 from .journal import iso
 
@@ -110,6 +114,7 @@ def migrate(db):
 class Streams:
     def __init__(self, hub):
         self.hub = hub
+        self.passing = unkept.Passing(hub.state_dir)    # what is held to be read once and is never recorded
         self._changed = {}   # stream GUID -> an asyncio.Event set when the stream has more, or closes
 
     # ------------------------------------------------- from the worker's link
@@ -132,7 +137,11 @@ class Streams:
         """stream_data from a worker: add it to the recording and wake the readers."""
         row = self._open_by_handle(worker, message["stream"])
         if row is not None:
-            self._append(row["guid"], "out", base64.b64decode(message["data"]), (None, None))
+            data = base64.b64decode(message["data"])
+            if self.hub.plugins.unkept(row["cap"]) is None:
+                self._append(row["guid"], "out", data, (None, None))
+            else:
+                self._append(row["guid"], "out", unkept.note(len(data)).encode(), (None, None), held=data)
 
     def closed_by_worker(self, worker, message):
         row = self._open_by_handle(worker, message["stream"])
@@ -171,29 +180,45 @@ class Streams:
                         worker=worker)
         return record
 
-    def call_ended(self, stream, reply):
+    def call_ended(self, stream, reply, whole=None):
         """The call ended: `reply`, already as the journal keeps it, becomes the stream's last entry,
         and the hub closes the stream (S4). A stream already closed is left as it is: nothing is
-        ever added after the hub closed it."""
+        ever added after the hub closed it. `whole` is the reply with the file contents that `reply`
+        leaves out, for whoever made the call to read once."""
         with self.hub._lock:
             row = self._row(stream)
         if row["closed_at"] is not None:
             return
-        self._append(stream, "out", json.dumps(reply, ensure_ascii=False, separators=(",", ":")).encode("utf-8"),
-                     (None, None))
+        text, held = (None if r is None else json.dumps(r, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
+                      for r in (reply, whole))
+        self._append(stream, "out", text, (None, None), held=held)
         self._close(row, "hub", (None, None), "The call ended; its reply is the stream's last entry.")
 
-    def piece(self, stream, data):
-        """The next piece of a big result (brief 54), a str of its JSON text, as the stream's next entry."""
-        self._append(stream, "out", data.encode("utf-8"), (None, None))
+    def piece(self, stream, data, keep=True, hold=True):
+        """The next piece of a big result (brief 54), a str of its JSON text, as the stream's next entry.
+        Without `keep` it is file contents: only a note is recorded, and with `hold` the piece itself is
+        held for whoever made the call."""
+        if keep:
+            self._append(stream, "out", data.encode("utf-8"), (None, None))
+        else:
+            self._append(stream, "out", unkept.note(len(data)).encode(), (None, None),
+                         held=data.encode("utf-8") if hold else None)
 
     def pieces(self, stream, parts):
-        """The first `parts` entries of a long call's stream joined: a big result's JSON text (brief 54)."""
+        """The first `parts` entries of a long call's stream joined: a big result's JSON text (brief 54).
+        Whoever made the call has it now, so nothing of it is held any longer."""
         with self.hub._lock:
-            row = self._row(stream)
-            return b"".join(r[0] for r in self.hub._db.execute(
-                "SELECT data FROM stream_data WHERE stream = ? AND position < ? ORDER BY position",
-                (row["guid"], parts))).decode("utf-8")
+            guid = self._row(stream)["guid"]
+            text = b"".join(self._held(r) for r in self.hub._db.execute(
+                "SELECT stream, position, data FROM stream_data WHERE stream = ? AND position < ? ORDER BY position",
+                (guid, parts))).decode("utf-8")
+        self.passing.drop(guid)
+        return text
+
+    def _held(self, row):
+        """A recorded entry's data for a reader: what is held in its place, if anything is, or what was recorded."""
+        held = self.passing.get(row["stream"], row["position"])
+        return row["data"] if held is None else held
 
     def cut_short(self, reply_for):
         """At start: end each long call's stream still open, with `reply_for(call id)` as its last entry."""
@@ -232,13 +257,14 @@ class Streams:
             raise HubError("stream_closed", f"Stream {row['moniker']} is closed.", "Open a new stream to go on.")
         return self._append(row["guid"], "in" if actor[0] or actor[1] else "out", data, actor)
 
-    async def read_all(self, stream, position=0, wait=0, limit=None):
+    async def read_all(self, stream, position=0, wait=0, limit=None, **reader):
         """`read` raw, with `limit` None meaning every entry from `position` on, and a wait as long as
         asked (read waits at most MAX_WAIT seconds at a time; this waits again until it is over)."""
         until = asyncio.get_running_loop().time() + wait
         while True:
             left = max(0.0, until - asyncio.get_running_loop().time())
-            got = await self.read(stream, position, min(left, MAX_WAIT), -1 if limit is None else limit, raw=True)
+            got = await self.read(stream, position, min(left, MAX_WAIT), -1 if limit is None else limit, raw=True,
+                                  **reader)
             if got["entries"] or not got["open"] or left <= MAX_WAIT or (self.hub._stopping is not None
                                                                          and self.hub._stopping.is_set()):
                 return got
@@ -276,11 +302,14 @@ class Streams:
             return self.hub._db.execute("SELECT * FROM streams WHERE worker = ? AND handle = ? AND closed_at IS NULL",
                                         (worker, handle)).fetchone()
 
-    def _append(self, guid, direction, data, actor):
+    def _append(self, guid, direction, data, actor, held=None):
+        """Record the stream's next entry. `held` is what whoever made the call reads in its place, once."""
         hub = self.hub
         with hub._lock, hub._db:
             position = hub._db.execute("SELECT coalesce(max(position) + 1, 0) FROM stream_data WHERE stream = ?",
                                        (guid,)).fetchone()[0]
+            if held is not None:
+                self.passing.hold(guid, position, held)
             hub._db.execute("INSERT INTO stream_data (stream, position, at, direction, user, token, data) "
                             "VALUES (?, ?, ?, ?, ?, ?, ?)", (guid, position, hub.clock(), direction, *actor, data))
         self._wake(guid)
@@ -357,11 +386,14 @@ class Streams:
 
     # ------------------------------------------------------ for clients
 
-    async def read(self, stream, position=0, wait=0, limit=200, raw=False):
+    async def read(self, stream, position=0, wait=0, limit=200, raw=False, *, user=None, token=None):
         """Entries from `position` on (at most `limit`), waiting up to `wait` seconds
         for one if there is none yet and the stream is open. Says where to read next.
         Agents get each entry as text (`out` or `in`). With `raw`, for a terminal, each
-        entry's bytes come exactly as recorded, base64 in `data`, with its `direction`."""
+        entry's bytes come exactly as recorded, base64 in `data`, with its `direction`.
+        `user` or `token` says who reads: file contents held for whoever opened the stream go once
+        that reader has them, which is when it reads on from a later position, or has been given
+        the end of a closed stream."""
         if isinstance(wait, bool) or not isinstance(wait, (int, float)) or wait < 0:
             raise HubError("bad_message", f"wait {wait!r} is not a number of seconds.",
                            f"Give wait as a number from 0 to {MAX_WAIT}, or leave it out.")
@@ -380,6 +412,10 @@ class Streams:
                 rows = self.hub._db.execute(
                     "SELECT * FROM stream_data WHERE stream = ? AND position >= ? ORDER BY position LIMIT ?",
                     (row["guid"], position, limit)).fetchall()
+                opener = self._opened(row, user, token)
+                if opener:
+                    self.passing.drop(row["guid"], before=position)     # it asks for what follows: it has these
+                data = [self._held(r) for r in rows]
             if rows or row["closed_at"] is not None or wait <= 0:
                 break
             changed = asyncio.ensure_future(self._changed.setdefault(row["guid"], asyncio.Event()).wait())
@@ -392,14 +428,27 @@ class Streams:
             wait = 0   # one wait per read
         if raw:
             entries = [{"position": r["position"], "direction": r["direction"],
-                        "data": base64.b64encode(r["data"]).decode("ascii"),
-                        **({"from": self._who(r["user"])} if r["direction"] == "in" else {})} for r in rows]
+                        "data": base64.b64encode(d).decode("ascii"),
+                        **({"from": self._who(r["user"])} if r["direction"] == "in" else {})} for r, d in zip(rows, data)]
         else:
-            entries = [{"position": r["position"], r["direction"]: _text(r["data"]),
-                        **({"from": self._who(r["user"])} if r["direction"] == "in" else {})} for r in rows]
+            entries = [{"position": r["position"], r["direction"]: _text(d),
+                        **({"from": self._who(r["user"])} if r["direction"] == "in" else {})} for r, d in zip(rows, data)]
+        if opener and row["closed_at"] is not None and position + len(rows) == end:
+            self.passing.drop(row["guid"])                              # it has been given the end
         ended = {} if row["exit_code"] is None else {"exit_code": row["exit_code"]}   # how its process ended
         return {"stream": row["moniker"], "open": row["closed_at"] is None, "entries": entries,
                 "next": rows[-1]["position"] + 1 if rows else position, **ended}
+
+    def _opened(self, row, user, token):
+        """Whether the reader is who opened stream `row`: the same token, or the same person when a
+        person opened it directly. Who reads is not checked, nor recorded as a use of the token."""
+        if row["token"] is not None:
+            read_by = self.hub.auth._row(token) if token is not None else None
+            return read_by is not None and read_by["guid"] == row["token"]
+        if token is not None:
+            read_by = self.hub.auth._row(token)
+            return read_by is not None and read_by["owner"] == row["user"]
+        return user is not None and self.hub.auth._user(user)["guid"] == row["user"]
 
     async def write(self, stream, text, *, user=None, token=None):
         """Send input to the worker, recorded with who sent it."""
@@ -420,7 +469,8 @@ class Streams:
                           "data": base64.b64encode(data).decode("ascii")})
         self.hub.check_size(row["worker"], message, "The input")     # docs/protocol.md, "Sizes"
         await self._send(link, row, message, "the input", "write again")
-        self._append(row["guid"], "in", data, actor)
+        listed = self.hub.plugins.unkept(row["cap"]) is not None
+        self._append(row["guid"], "in", unkept.note(len(data)).encode() if listed else data, actor)
         return {"written": len(data)}
 
     async def resize(self, stream, cols, rows, *, user=None, token=None):

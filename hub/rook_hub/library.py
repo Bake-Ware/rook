@@ -344,7 +344,10 @@ class Call:
         stream = self._hub._follow(call_id, running)["moniker"] if running and running["worker"] else None
 
         async def result():
-            return self._result(await task)
+            got = self._result(await task)
+            if stream is not None:          # whoever made the call has it: no file contents are held for it now
+                self._hub.streams.passing.drop(running["stream"]["guid"])
+            return got
         return stream, result()
 
     def _result(self, reply):
@@ -378,7 +381,7 @@ class Call:
         """Entries of a stream from `position` on, as the stream tool reads them raw (bytes as
         base64 in `data`), waiting up to `wait` seconds for one, however long that is; `limit`
         None: all of them."""
-        return await self._hub.streams.read_all(stream, position, wait, limit)
+        return await self._hub.streams.read_all(stream, position, wait, limit, **self._actor)
 
     async def write(self, stream, text):
         """Send `text` as input to a worker's stream, as the caller, as the stream tool's write does (brief F1:

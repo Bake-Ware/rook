@@ -206,7 +206,7 @@ Bake: "anything big should be chunked." A worker writes a result's JSON text as 
 
 Joined in order, the pieces' `data` are the result as JSON text. It is valid JSON, but not necessarily in the canonical form: an object's fields may come in the order the worker made them, so a field it learns last (a command's exit code) can come last.
 
-The hub puts each piece on the call's stream as the next entry, the same stream a call that outlasts its caller's wait gets, and the caller is answered `running` with that stream at the first piece. The reply the hub keeps, and puts last on the stream, is the worker's `result` with `parts` and `stream` (the stream's moniker): the stream's first `parts` entries joined are the result.
+The hub puts each piece on the call's stream as the next entry, the same stream a call that outlasts its caller's wait gets, and the caller is answered `running` with that stream at the first piece. The reply the hub keeps, and puts last on the stream, is the worker's `result` with `parts` and `stream` (the stream's moniker): the stream's first `parts` entries joined are the result. For a cap whose plugin lists it as giving file contents (`docs/journal.md`, "File contents"), the caller reads them there once, and the hub keeps only how long they were.
 
 ```
 worker                                   hub

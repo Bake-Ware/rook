@@ -1,6 +1,6 @@
 """browser-ext (cutover brief B4): agents act in a Chrome a person already uses (their own profile, their
-sign-ins), through the Rook extension installed in it, on the sites the person allowed, until they press
-Stop. The other half of the browser plugin (B1), which runs a Chrome of its own: the caps here have its
+sign-ins), through the Rook extension installed in it, on every site or only the ones the person allowed
+(their choice), until they press Stop. The other half of the browser plugin (B1), which runs a Chrome of its own: the caps here have its
 names under `browser-ext.` and its arguments, so one skill covers both.
 
 How a call reaches the browser. browser-ext.setup unpacks the extension (served by this plugin's hub
@@ -19,8 +19,8 @@ No band token, key or password is ever kept in the browser; the extension holds 
 let anything reach the band. The host's secret lasts as long as the host, lives in a file only this
 user can read, and is never sent anywhere but 127.0.0.1.
 
-What the person decides is in the extension (background.js): which sites, Stop, and what shows in the
-browser. Nothing here can widen it.
+What the person decides is in the extension (background.js): every site or which sites ("Allow every
+site", on by default), Stop, and what shows in the browser. Nothing here can widen it.
 
 Replies are small by default, as the browser plugin's: snapshot 6000, read 8000, eval 4000 characters
 (`max_chars: 0` for all), a screenshot saved on this worker with its bytes only on `data: true`. No time
@@ -541,9 +541,11 @@ async def setup(args):
     return {"extension": str(final), "id": EXTENSION_ID, "version": manifest.get("version"), "host": where,
             "next": f"The person at this computer, in the browser: open chrome://extensions, turn on Developer mode, "
                     f"press Load unpacked and choose {final}. Then they click the Rook button in the toolbar (pin it "
-                    "from the puzzle-piece menu) and press Connect. Agents can act on no site until the person allows "
-                    "it there. After setup runs again with a newer extension, they press the reload arrow on Rook's "
-                    "card in chrome://extensions."}
+                    "from the puzzle-piece menu) and press Connect. \"Allow every site\" is on by default, so agents can "
+                    "then act on any http or https site; with it off (the popup or options page), only on the sites "
+                    "the person allows. After setup runs again with a newer extension, browser-ext.reload on this "
+                    "worker loads it in a linked browser (an extension older than 0.2.0 needs the reload arrow on "
+                    "Rook's card in chrome://extensions once)."}
 
 
 async def sessions(args):
@@ -694,6 +696,32 @@ async def screenshot(args):
     return out
 
 
+async def reload(args):
+    """Have a linked browser's extension load its files again (chrome.runtime.reload): after setup unpacked a
+    newer one, nobody needs to press reload on chrome://extensions. The tabs stay open; the link drops and
+    comes back by itself, as a new host, when the extension starts again with the person's Connect kept."""
+    _check(args, "browser-ext.reload", ("session",))
+    browser = await _browser(args)
+    before = browser.get("version")
+    try:
+        await _say(browser, "reload", {})
+    except ValueError as e:
+        if "has no reload" in str(e):
+            raise ValueError(f"the extension linked here ({before}) is older than browser-ext.reload: the person "
+                             "presses the reload arrow on Rook's card in chrome://extensions, once; after that this "
+                             "cap does it") from None
+        raise
+    deadline = time.monotonic() + 30
+    while time.monotonic() < deadline:            # the old host ends; the new extension links a new one
+        await asyncio.sleep(0.5)
+        again = [h for h in await _linked() if h["pid"] != browser["pid"] and h["name"] == browser["name"]]
+        if again:
+            return {"session": again[0]["name"], "reloaded": True, "was": before, "version": again[0]["version"]}
+    return {"session": browser["name"], "reloaded": True, "was": before, "version": None,
+            "note": "the extension reloaded but has not linked again within 30 s: the person may have pressed Stop "
+                    "before, or Chrome is busy; browser-ext.sessions shows when it is back"}
+
+
 async def close(args):
     _check(args, "browser-ext.close", ("session", "tab", "id"))
     _whole(args, "tab")
@@ -730,7 +758,7 @@ def _caps():
             "The person's browsers linked to this worker now (by name), which browsers are set up here, and where "
             "the extension's files are.", _schema({}), sessions),
         "browser-ext.tabs": Cap(
-            "The tabs agents may use in a person's browser (on sites they allowed): {session, tabs: [{index, id, "
+            "The tabs agents may use in a person's browser (every http(s) tab, or those on sites they allowed): {session, tabs: [{index, id, "
             "url, title, current, allowed}]}.", _schema(SESSION), tabs),
         "browser-ext.tab": Cap(
             "Make a tab (index or id from browser-ext.tabs) the agents' tab; front: true also shows it to the person.",
@@ -809,6 +837,10 @@ def _caps():
             "Close one tab agents may use (tab: index, or id), or with neither let go of the browser: its tabs leave "
             "the Rook group and nothing is closed.",
             _schema({**SESSION, "tab": {"type": "integer"}, "id": {"type": "integer"}}), close),
+        "browser-ext.reload": Cap(
+            "Reload the Rook extension in a linked browser so it runs the files browser-ext.setup unpacked last; "
+            "the person's tabs stay open and it links again by itself: {session, reloaded, was, version}.",
+            _schema(SESSION), reload),
     }
 
 

@@ -21,7 +21,7 @@ import logging
 
 from aiohttp import web
 
-from . import caps, devices, jobs
+from . import caps, devices, jobs, unkept
 from .errors import HubError
 
 TICK = 1.0  # seconds between looks at heartbeats and schedules
@@ -39,10 +39,11 @@ class Events:
         self._last_tick = None
         self.kept = {}           # persistent job GUID -> its kept call: run, since, the pause after a failure (jobs.keep)
 
-    def emit(self, name, payload, *, user=None, token=None, worker=None, journal=True):
-        """Put an event on the bus. Never blocks and never touches the database."""
+    def emit(self, name, payload, *, user=None, token=None, worker=None, journal=True, unkept=None):
+        """Put an event on the bus. Never blocks and never touches the database. `unkept` is, for the
+        completion of a job whose cap returns file contents, the field that holds them (unkept.py)."""
         self._queue.append({"name": name, "payload": payload, "user": user, "token": token,
-                            "worker": worker, "journal": journal})
+                            "worker": worker, "journal": journal, "unkept": unkept})
         if self._wake is not None:
             self._wake.set()
 
@@ -86,6 +87,8 @@ class Events:
         if event["name"] in jobs.COMPLETIONS:     # anyone may emit these names: assume nothing of the payload
             if "result" in payload:               # never journal a usable token a hub cap returned
                 payload = dict(payload, result=caps.for_journal(payload["result"]))
+                if event["unkept"] is not None:
+                    payload["result"] = unkept.kept(payload["result"], event["unkept"])
             job, run = (value if isinstance(value, str) else None for value in (payload.get("job"), payload.get("run")))
         with self.hub._lock, self.hub._db:
             self.hub._journal("event", (event["user"], event["token"]), event["worker"],

@@ -206,3 +206,24 @@ One line each, with the steps to see it again. None is fixed here.
 - **Workers other than Python**: core has only the Python worker.
 - **Heartbeats at 5 ms set by the hub**: the hub cannot set a worker's interval (H2 not built), so the three fast workers were woken by the test itself; see round 5.
 - **A second machine**: everything ran on cachyrig, over loopback, so network loss and delay were not part of any round.
+
+## Files between workers (25 December 2026)
+
+`tests/stress/files.py`: `file.send` from one worker to another, every byte through the hub. Both rounds ran at once on cachyrig, beside other work (load average about 9 on 12 cores), each with its own hub and two workers, all on this machine: no network between them.
+
+| Sent | Time | Speed | Hub CPU | Hub memory, at its most | `hub.db` grew by | Slowest small call meanwhile |
+|---|---|---|---|---|---|---|
+| a folder, 640 files, 640 MB | 372 s | 1.7 MB/s | 311 s | 72 MB | 860 MB | 0.57 s |
+| one file, 2,000 MB | 1,001 s | 2.0 MB/s | 928 s | 73 MB | 2,674 MB | 1.55 s |
+
+- **The hub's CPU is the limit**: it is busy the whole time, taking each frame off one link and putting it on another. The live hub is a small cloud VM with a fraction of one of these cores, and there each byte also comes in from the house and goes back out to it, so expect it to be several times slower: hours for the folder.
+- **It holds no file in memory**: two chunks (720,000 bytes each) at a time, whatever the size.
+- **`hub.db` grew by more than was sent**, since the journal then kept every call's result, and base64 is a third bigger than the bytes. It no longer keeps file contents (`docs/journal.md`, "File contents"). Two shorter rounds after that change, side by side, load average about 4:
+
+| Sent | Time | Speed | Hub CPU | Hub memory, at its most | `hub.db` grew by | Slowest small call meanwhile |
+|---|---|---|---|---|---|---|
+| a folder, 100 files, 100 MB | 45 s | 2.2 MB/s | 41 s | 73 MB | 2.2 MB | 0.24 s |
+| one file, 160 MB | 64 s | 2.5 MB/s | 63 s | 73 MB | 2.0 MB | 0.39 s |
+
+- **For much, use the LAN**: `rsync` between the two machines with `shell.exec`, then work from the local folder. `file.send` is for the odd file, and for machines that cannot reach each other.
+

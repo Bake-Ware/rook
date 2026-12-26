@@ -2,6 +2,7 @@
 
 function render(state) {
   showLink(state);
+  showEverywhere(state, render);
   if (document.activeElement !== $('name')) $('name').value = state.name;
   const sites = $('sites');
   sites.replaceChildren();

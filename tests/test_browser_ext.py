@@ -41,9 +41,9 @@ PLUGIN = ROOT / "plugins" / "browser-ext"
 SOURCE = (PLUGIN / "worker.py").read_text()
 EXTENSION = PLUGIN / "extension"
 CAPS = ["browser-ext.click", "browser-ext.close", "browser-ext.eval", "browser-ext.goto", "browser-ext.press",
-        "browser-ext.read", "browser-ext.screenshot", "browser-ext.scroll", "browser-ext.select", "browser-ext.sessions",
-        "browser-ext.setup", "browser-ext.snapshot", "browser-ext.tab", "browser-ext.tabs", "browser-ext.type",
-        "browser-ext.wait"]
+        "browser-ext.read", "browser-ext.reload", "browser-ext.screenshot", "browser-ext.scroll", "browser-ext.select",
+        "browser-ext.sessions", "browser-ext.setup", "browser-ext.snapshot", "browser-ext.tab", "browser-ext.tabs",
+        "browser-ext.type", "browser-ext.wait"]
 
 
 @pytest.fixture(autouse=True)
@@ -125,6 +125,15 @@ def test_the_extension_has_rooks_fixed_id_and_asks_for_no_more_than_it_uses():
         assert (EXTENSION / name).is_file(), name
 
 
+def test_allow_every_site_is_on_unless_the_person_turned_it_off():
+    """Bake, 19 Dec 2026: agents act on every site. The switch's default is the stored choices' default,
+    so an install that never set it (a new one, or one updated from 0.1.0) has it on."""
+    background = (EXTENSION / "background.js").read_text()
+    assert "const LOCAL = {on: false, name: 'chrome', sites: [], everywhere: true};" in background
+    for page in ("popup.html", "options.html"):
+        assert '<input id="everywhere" type="checkbox">' in (EXTENSION / page).read_text(), page
+
+
 # ------------------------------------------------------------------ the native host on its own
 
 def frame(message):
@@ -184,6 +193,20 @@ def test_the_host_links_a_caller_with_its_secret_and_ends_with_the_browser(tmp_p
                 await call()
             await task
         asyncio.run(refusal())
+
+        # An extension older than browser-ext.reload: the person is told the one click it takes, once.
+        async def old_reload():
+            async def browser():
+                message = await asyncio.to_thread(unframe, host.stdout)
+                assert message["cap"] == "reload"
+                host.stdin.write(frame({"type": "reply", "id": message["id"], "ok": False,
+                                        "error": "this extension (0.1.0) has no reload: update it"}))
+                host.stdin.flush()
+            task = asyncio.ensure_future(browser())
+            with pytest.raises(ValueError, match="reload arrow on Rook's card"):
+                await ns["_caps"]()["browser-ext.reload"].handler({"session": "laptop"})
+            await task
+        asyncio.run(old_reload())
 
         # Wrong secret: the host hangs up and sends the browser nothing.
         info = json.loads(file.read_text())
@@ -438,10 +461,19 @@ async def persons_browser(tmp_path, a, b):
         assert (await rig.ok("browser-ext.sessions"))["sessions"][0]["session"] == "chrome"
         assert await options("chrome.action.getBadgeText({})") == "ON"
 
-        # Nothing is drivable until the person allows a site, and the refusal says how.
-        assert (await rig.ok("browser-ext.tabs"))["tabs"] == []
+        # "Allow every site" is on from the start (nobody set it): the open test page is drivable as it is.
+        assert await options("document.querySelector('#everywhere').checked") is True
+        (listed,) = (await rig.ok("browser-ext.tabs"))["tabs"]
+        assert listed["url"] == a + "/index.html" and listed["allowed"] == "always"
+
+        # The person turns it off: nothing is drivable until they allow a site, and the refusal says how.
+        await as_person("browser.click", target="#everywhere")
+        async def narrowed():
+            return (await rig.ok("browser-ext.tabs"))["tabs"] == []
+        await until_async(narrowed, timeout=5)
         said = await rig.refused("browser-ext.goto", url=a + "/index.html", new_tab=True)
         assert f"{a} is not on the sites the person allowed" in said and '"Allow this tab"' in said
+        assert '"Allow every site" is off' in said
         assert "no tab is picked" in await rig.refused("browser-ext.snapshot")
 
         # The person allows the first site, always, on the options page.
@@ -572,6 +604,33 @@ async def persons_browser(tmp_path, a, b):
         assert "type" in caps and "click" in caps and "eval" in caps
         assert {e["site"] for e in state["log"] if e["cap"] == "type"} == {a}
         assert "Ada" not in json.dumps(state) and PASSWORD not in json.dumps(state)
+
+        # "Allow every site" on again: the second site, never allowed always, is reachable.
+        assert state["everywhere"] is False
+        assert "not on the sites" in await rig.refused("browser-ext.goto", url=b + "/other.html")
+        await as_person("browser.click", target="#everywhere")
+        async def widened():
+            return (await options("chrome.runtime.sendMessage({ui: 'status'})"))["everywhere"] is True
+        await until_async(widened, timeout=5)
+        assert (await rig.ok("browser-ext.goto", url=b + "/other.html"))["title"] == "Other site"
+        assert "Somewhere else" in (await rig.ok("browser-ext.snapshot"))["snapshot"]
+
+        # browser-ext.reload: the extension reloads itself and links again, the person's switch kept.
+        tabs_before = len((await rig.ok("browser-ext.tabs"))["tabs"])
+        # Developer mode on, as in any browser a person loaded Rook into unpacked: with it off (only this
+        # test's way of loading it), Chrome drops an unpacked extension that reloads.
+        async with DevTools(profile) as devtools:
+            made = await devtools.send("Target.createTarget", {"url": "chrome://extensions"})
+            page = (await devtools.send("Target.attachToTarget", {"targetId": made["targetId"], "flatten": True}))["sessionId"]
+            await until_async(lambda: devtools.run(page, "!!(chrome.developerPrivate)"))
+            await devtools.run(page, "chrome.developerPrivate.updateProfileConfiguration({inDeveloperMode: true})")
+            await devtools.send("Target.closeTarget", {"targetId": made["targetId"]})
+        again = await rig.ok("browser-ext.reload")
+        assert again["reloaded"] and again["version"] == again["was"], again
+        assert len((await rig.ok("browser-ext.tabs"))["tabs"]) == tabs_before
+        await as_person("browser.goto", url=f"chrome-extension://{ID}/options.html", new_tab=True)
+        await as_person("browser.wait", target="#stop", timeout=10)
+        assert (await options("chrome.runtime.sendMessage({ui: 'status'})"))["everywhere"] is True
 
         # Stop: one click cuts every agent off at once; the group comes apart, the badge goes.
         await as_person("browser.click", target="#stop")

@@ -110,7 +110,7 @@ async def scenario(tmp_path):
             moniker = approved["approved"]["moniker"]
             await eventually(lambda: first.identity)
             await eventually(lambda: hub.get_worker(moniker)["online"])
-            ALL = ["agents-claude-code.progress", "agents-claude-code.run", "agents-claude-code.turn", "appliance.discover", "battery.status", "demo.echo", "file.list", "file.read", "file.search", "file.stat", "file.write",
+            ALL = ["agents-claude-code.progress", "agents-claude-code.run", "agents-claude-code.turn", "appliance.discover", "battery.status", "demo.echo", "file.bytes", "file.chunks", "file.copy", "file.list", "file.mkdir", "file.move", "file.read", "file.search", "file.stat", "file.write",
                    "net.http", "net.tcp", "net.udp", "shell.env", "shell.exec", "shell.open", "shell.which", "tv.drive", "worker.ping"]
             # PL7. The browser plugin's caps are announced only where Chrome is installed, so they depend on
             # the machine running this test and are left out here (tests/test_browser_plugin.py has them).
@@ -144,7 +144,7 @@ async def scenario(tmp_path):
                 "concept.archive", "concept.create", "concept.get", "concept.history", "concept.list",  # the tasks
                 "concept.pool", "concept.search", "concept.update",                               # plugin (P1)
                 "discord.link", "discord.post", "discord.run", "discord.send", "discord.status", "discord.unlink",  # the bots (P4)
-                "firmware.add", "firmware.list", "firmware.offer", "firmware.remove", "firmware.want",  # the firmware feed (E1)
+                "file.send", "firmware.add", "firmware.list", "firmware.offer", "firmware.remove", "firmware.want",  # the firmware feed (E1)
                 "huddle.close", "huddle.get", "huddle.list", "huddle.post", "huddle.read",         # huddles (P3)
                 "huddle.search", "huddle.start",
                 "knowledge.archive", "knowledge.create", "knowledge.get", "knowledge.history",      # the wiki (cutover P2)
