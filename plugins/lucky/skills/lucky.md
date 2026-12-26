@@ -20,4 +20,9 @@ moniker (`workers` lists it, driver `lucky`).
 - An error of `tapped` means that somebody is with him: don't repeat it on your own.
 - In his quiet hours (the night) he keeps silent. `at_night: true` is for when a person asks for it, or he is lost.
 - He tells a child who asks that a grown-up had him say it through Rook.
+- When somebody tells him that they want to die, are being hurt or are in danger, he sends the talk to the owner's phone
+  (channel `urgent`: it rings) and by mail, on his own. The hub keeps none of it, and you can't read it here. In
+  `lucky.status`, `alerts_waiting` is how many have not arrived everywhere yet; `alerts_phone_ok` and
+  `alerts_mail_ok` say whether each way worked the last time. More than 0 for longer than a few minutes, or false: tell
+  the owner. Their notify setting `phone` says which phone rings. A new key: `lucky.pair` with `which: alert`.
 - What the family says to him can't be read here, and he can't be unmuted from here: a tap does that.
