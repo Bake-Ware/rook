@@ -11,7 +11,7 @@ Opening the clock app from the background needs Rook to display over other apps 
 the app's bridge (systems.bake.rook.core.worker.Bridge) asks for that the first time, as AP2's app caps do.
 
 Off the app it announces nothing: CAPS is empty wherever Chaquopy's `java` module does not import,
-which is everywhere but the app."""
+which is everywhere but the app. Nor does it on a TV, which has no clock app."""
 
 import asyncio
 
@@ -101,7 +101,12 @@ async def alarms(args):
     return await asyncio.to_thread(_go, "clock.alarms", "android.intent.action.SHOW_ALARMS")
 
 
-CAPS = {} if jclass is None else {
+def _tv():
+    """Whether this is a TV (Android's leanback), which has no clock app."""
+    return bool(jclass("systems.bake.rook.core.worker.Bridge").context().getPackageManager().hasSystemFeature("android.software.leanback"))
+
+
+CAPS = {} if jclass is None or _tv() else {
     "clock.timer": Cap(
         "Start a countdown timer of seconds in the phone's clock app; start=false only opens it, set up, for a person to start.",
         {"type": "object", "additionalProperties": False, "required": ["seconds"], "properties": {

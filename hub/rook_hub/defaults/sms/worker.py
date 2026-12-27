@@ -13,7 +13,7 @@ Each text that comes in is also told to the hub as the event sms.received {from,
 AP7). That is the app's own (Events.kt, SmsWatch), not this module's: it starts once READ_SMS is granted.
 
 Off the app it announces nothing: CAPS is empty wherever Chaquopy's `java` module does not import,
-which is everywhere but the app."""
+which is everywhere but the app. Nor does it on a TV, which has no texts."""
 
 import asyncio
 import re
@@ -140,7 +140,12 @@ async def send(args):
     return await asyncio.to_thread(_send, to, text)
 
 
-CAPS = {} if jclass is None else {
+def _tv():
+    """Whether this is a TV (Android's leanback), which has no texts."""
+    return bool(jclass("systems.bake.rook.core.worker.Bridge").context().getPackageManager().hasSystemFeature("android.software.leanback"))
+
+
+CAPS = {} if jclass is None or _tv() else {
     "sms.list": Cap(
         "The phone's texts, newest first: {messages: [{from, body, ts, box, read}]}; box is inbox, sent or all, "
         "since (epoch seconds) leaves out older ones, limit gives only that many. Each new text also comes as the event sms.received.",

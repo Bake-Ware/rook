@@ -66,7 +66,7 @@ def test_what_they_refuse_before_reaching_android():
     assert "a touch screen needs x and y" in refusal("hid-android", "hid.click", {"x": 3})
     assert "only the left button" in refusal("hid-android", "hid.click", {"x": 3, "y": 4, "button": "right"})
     assert "0 or more" in refusal("hid-android", "hid.click", {"x": -1, "y": 4})
-    assert "presses only back, home, recents" in refusal("hid-android", "hid.key", {"key": "enter"})
+    assert "presses only back, home, recents, up," in refusal("hid-android", "hid.key", {"key": "channelup"})
     assert "no modifiers" in refusal("hid-android", "hid.key", {"key": "back", "mods": ["ctrl"]})
     assert "more than 0" in refusal("hid-android", "hid.drag", {"x1": 0, "y1": 0, "x2": 1, "y2": 1, "duration": 0})
     assert "not a duration" in refusal("hid-android", "hid.drag", {"x1": 0, "y1": 0, "x2": 1, "y2": 1, "duration": "soon"})
@@ -104,11 +104,29 @@ def test_no_bound_is_kept_from_0_5():
 class Phone:
     """Stand-ins for the app's Bridge and Hands, enough for the Python side of the caps."""
 
-    def __init__(self, appears_after=None, sdk=35, hands_on=True):
+    def __init__(self, appears_after=None, sdk=35, hands_on=True, tv=False, screen_on=True):
         self.count, self.appears_after, self.waits = 0, appears_after, []
         self.sdk, self.hands_on, self.asked = sdk, hands_on, []
+        self.tv, self.screen_on = tv, screen_on
 
     # Bridge
+    def context(self):
+        return self
+
+    def getPackageManager(self):
+        return self
+
+    def hasSystemFeature(self, name):
+        return self.tv and name == "android.software.leanback"
+
+    def wake(self, cap, dismiss, hold_ms):
+        self.asked.append(("wake", cap))
+        self.screen_on = True
+
+    # Awake
+    def status(self):
+        return json.dumps({"screen_on": self.screen_on})
+
     def hands(self, cap):
         self.asked.append(("hands", cap))
         return None
@@ -121,6 +139,11 @@ class Phone:
         return None
 
     # Hands
+    def press(self, key):
+        self.asked.append(("press", key))
+        self.screen_on = self.screen_on and key != "lock"
+        return True
+
     def on(self):
         return self.hands_on
 
@@ -164,7 +187,7 @@ class Phone:
 
 def on_the_phone(phone):
     java = types.ModuleType("java")
-    version = types.SimpleNamespace(SDK_INT=phone.sdk)
+    version = types.SimpleNamespace(SDK_INT=phone.sdk, RELEASE=phone.sdk - 20)
     java.jclass = lambda name: version if name == "android.os.Build$VERSION" else phone
     java.cast = java.jint = lambda *a: pytest.fail(f"reached Android with {a}")
     return java
@@ -218,3 +241,25 @@ def test_phone_unlock_takes_the_pin_given_else_the_workers_config_and_never_says
         phone["_pin"](None)
     assert "1234" not in str(bad.value)
     assert "secret:<name>" in phone["NO_PIN"]
+
+
+def test_hid_key_presses_a_remotes_keys_by_the_tv_plugins_names():
+    phone = Phone(sdk=34)
+    for name in ("up", "down", "left", "right", "enter", "ok", "back", "escape", "HOME"):
+        assert run("hid-android", "hid.key", {"key": name}, phone) == {}
+    assert [key for did, key in phone.asked if did == "press"] == \
+        ["up", "down", "left", "right", "enter", "enter", "back", "back", "home"]
+    for sdk, name, needs in ((32, "up", "Android 13"), (34, "menu", "Android 16")):
+        with pytest.raises(ValueError) as old:
+            run("hid-android", "hid.key", {"key": name}, Phone(sdk=sdk))
+        assert f"only from {needs}; this is Android {sdk - 20}" in str(old.value)
+
+
+def test_a_tv_has_a_power_button_and_a_phone_has_none():
+    assert not {"power.off", "power.on"} & set(part("screen-android", on_the_phone(Phone()))["CAPS"])
+    tv = Phone(tv=True)
+    assert run("screen-android", "power.on", {}, tv) == {"ok": True, "on": True, "already_on": True}
+    assert run("screen-android", "power.off", {}, tv) == {"ok": True}
+    assert run("screen-android", "power.off", {}, tv) == {"ok": True, "already_off": True}
+    assert run("screen-android", "power.on", {}, tv) == {"ok": True, "on": True}
+    assert [a for a in tv.asked if a[0] in ("press", "wake")] == [("press", "lock"), ("wake", "screen.on")]

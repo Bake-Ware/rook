@@ -142,7 +142,12 @@ def _android():
     return out
 
 
-CAPS = {
+def _tv():
+    """Whether this is a TV (Android's leanback), which has no battery."""
+    return bool(jclass("systems.bake.rook.core.worker.Bridge").context().getPackageManager().hasSystemFeature("android.software.leanback"))
+
+
+CAPS = {} if jclass is not None and _tv() else {
     "battery.status": Cap(
         "This worker's battery: percent charged and status (charging, discharging, fully-charged, ...); on a phone also charging, plugged and temp_c.",
         {"type": "object", "additionalProperties": False, "properties": {}},

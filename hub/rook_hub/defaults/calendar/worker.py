@@ -19,7 +19,7 @@ the app's bridge (systems.bake.rook.core.worker.Bridge), as Android's own prompt
 where to allow them.
 
 Off the app it announces nothing: CAPS is empty wherever Chaquopy's `java` module does not import,
-which is everywhere but the app."""
+which is everywhere but the app. Nor does it on a TV, which has no calendar."""
 
 import asyncio
 import re
@@ -366,7 +366,12 @@ async def delete(args):
 
 
 TIME = {"type": ["string", "number"], "description": "ISO 8601 (no offset: phone-local), epoch seconds or \"now\"."}
-CAPS = {} if jclass is None else {
+def _tv():
+    """Whether this is a TV (Android's leanback), which has no calendar."""
+    return bool(jclass("systems.bake.rook.core.worker.Bridge").context().getPackageManager().hasSystemFeature("android.software.leanback"))
+
+
+CAPS = {} if jclass is None or _tv() else {
     "calendar.list": Cap(
         "The phone's calendar events in a window (start to end, blank: the next 24 hours), soonest first, ongoing ones "
         "included: {start, end, timezone_offset_min, events: [{title, start, end, all_day, location, calendar, account, "

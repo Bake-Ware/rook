@@ -5,6 +5,7 @@ import android.app.AppOpsManager
 import android.app.NotificationManager
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
 import android.provider.Settings
@@ -139,8 +140,15 @@ object Access {
 
     private fun shown(entry: Entry) = when (entry.name) {
         RESTRICTED -> Build.VERSION.SDK_INT >= 33 && Bridge.fromAFile() != false
-        "location_always" -> Build.VERSION.SDK_INT >= 29
-        else -> true
+        "location_always" -> Build.VERSION.SDK_INT >= 29 && declared(entry)
+        else -> declared(entry)
+    }
+
+    /** Whether this build's manifest asks for the entry's permissions: the TV build leaves out what only a phone has. */
+    private fun declared(entry: Entry): Boolean {
+        val app = Bridge.context()
+        val asks = app.packageManager.getPackageInfo(app.packageName, PackageManager.GET_PERMISSIONS).requestedPermissions ?: emptyArray()
+        return entry.keys.all { special(it) || it in asks }
     }
 
     private fun state(entry: Entry): JSONObject {

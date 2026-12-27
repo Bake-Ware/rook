@@ -25,6 +25,7 @@ import asyncio
 import http.client
 import json
 import logging
+import platform
 import sys
 import urllib.error
 
@@ -67,6 +68,7 @@ def why(e, hub_url):
 
 
 def run(state_dir, hub_url, name, join_code, told):
+    platform.system = lambda: "Android"         # what the worker tells the hub; Python before 3.13 (the TV build's) says Linux
     out = logging.StreamHandler(sys.stderr)
     out.setFormatter(logging.Formatter("%(message)s"))
     handlers = [out, _Told(told)]

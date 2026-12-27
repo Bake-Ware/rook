@@ -16,6 +16,10 @@ is in front and has settled: ui.screen's reply, read by the app's accessibility 
 asked for the first time it is needed). Refused, `screen` is {"error": ...} saying where to turn it on,
 and the app is opened all the same, as 0.5 did.
 
+On a TV, app.list also gives the apps only the TV's home screen shows, and app.launch opens an app as that
+home screen does. A TV fills in for the apps it lacks (a browser, say) with stand-ins that do nothing: what
+only they would take is refused. Nor has it a share sheet, so no app.share.
+
 Off the app it announces nothing: CAPS is empty wherever Chaquopy's `java` module does not import,
 which is everywhere but the app."""
 
@@ -28,6 +32,8 @@ try:
     from java import jclass, jint     # Chaquopy's: only in the Rook Android app
 except ImportError:
     jclass = None
+
+STAND_INS = "com.android.tv.frameworkpackagestubs"     # Android TV's, for the phone apps it lacks
 
 # app.settings page -> Settings action.
 PAGES = {
@@ -113,6 +119,8 @@ def _start(cap, intent, out=None, show=False):
     """Open `intent`'s screen; `app` says who took it, and with `show`, `screen` is the screen once it is up."""
     out = dict(out or {})
     app = _handler(intent)
+    if app == STAND_INS:
+        raise ValueError("no app on this TV handles that")
     if app and app != out.get("package"):
         out["app"] = app
     hands = None
@@ -137,16 +145,24 @@ def _start(cap, intent, out=None, show=False):
     return out
 
 
+def _tv():
+    """Whether this is a TV (Android's leanback), whose home screen lists apps of its own category."""
+    return bool(_bridge().context().getPackageManager().hasSystemFeature("android.software.leanback"))
+
+
 def launcher_apps():
     Intent = jclass("android.content.Intent")
-    intent = Intent(Intent.ACTION_MAIN)
-    intent.addCategory(Intent.CATEGORY_LAUNCHER)
     packages = _bridge().context().getPackageManager()
     # Every app, also before the phone's first unlock since it restarted, when Android otherwise lists only those that run then (brief AP8).
     PackageManager = jclass("android.content.pm.PackageManager")
-    found = packages.queryIntentActivities(intent, PackageManager.MATCH_DIRECT_BOOT_AWARE | PackageManager.MATCH_DIRECT_BOOT_UNAWARE)
-    apps = [{"label": str(info.loadLabel(packages)), "package": str(info.packageName)}
-            for info in (found.get(k).activityInfo for k in range(int(found.size())))]
+    apps = []
+    for category in (Intent.CATEGORY_LAUNCHER, *((Intent.CATEGORY_LEANBACK_LAUNCHER,) if _tv() else ())):
+        intent = Intent(Intent.ACTION_MAIN)
+        intent.addCategory(category)
+        found = packages.queryIntentActivities(intent, PackageManager.MATCH_DIRECT_BOOT_AWARE | PackageManager.MATCH_DIRECT_BOOT_UNAWARE)
+        listed = {a["package"] for a in apps}
+        apps += [a for a in ({"label": str(info.loadLabel(packages)), "package": str(info.packageName)}
+                             for info in (found.get(k).activityInfo for k in range(int(found.size())))) if a["package"] not in listed]
     return sorted(apps, key=lambda a: (a["label"].lower(), a["package"]))
 
 
@@ -181,9 +197,15 @@ async def list_apps(args):
     return await asyncio.to_thread(_list, _text(args, "query", ""), limit)
 
 
-def _launch(app, params, show):
+def _launch_intent(package):
+    """What opens `package`: on a TV, as its home screen does where the app has a TV screen of its own."""
     packages = _bridge().context().getPackageManager()
-    intent = packages.getLaunchIntentForPackage(app) if "." in app else None
+    leanback = packages.getLeanbackLaunchIntentForPackage(package) if _tv() else None
+    return leanback if leanback is not None else packages.getLaunchIntentForPackage(package)
+
+
+def _launch(app, params, show):
+    intent = _launch_intent(app) if "." in app else None
     package = app
     if intent is None:
         found, hits = pick_app(launcher_apps(), app)
@@ -191,7 +213,7 @@ def _launch(app, params, show):
             names = "; ".join(f"{a['label']} ({a['package']})" for a in hits)
             raise ValueError(f"no single app is called {app!r}: {names}" if hits else f"no app called {app!r}")
         package = found["package"]
-        intent = packages.getLaunchIntentForPackage(package)
+        intent = _launch_intent(package)
         if intent is None:
             raise ValueError(str(_bridge().locked(f"opens only the apps that run before then (such as the clock, the phone and "
                                                   f"settings), and {found['label']} is not one")
@@ -290,3 +312,5 @@ CAPS = {} if jclass is None else {
             "package": {"type": "string", "default": ""}}},
         settings),
 }
+if jclass is not None and _tv():
+    del CAPS["app.share"]
