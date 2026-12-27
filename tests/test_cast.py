@@ -378,3 +378,30 @@ def test_the_other_caps_and_what_is_refused(tmp_path, tls):
         await rig.ok(rig.room, "sound.set", mute=False)
         assert (await rig.say(rig.room, big))["spoken"] is True and rig.jr.heard[-1][0] == big
     run(tmp_path, tls, test)
+
+
+def test_the_hubs_voice_speak_speaks_there(tmp_path, tls):
+    """voice.speak on worker hub (voice-android), as an agent calls it, with a stand-in for the speech plugin's voice.tts."""
+    async def test(rig):
+        speech = rig.tmp / "speech"
+        speech.mkdir()
+        (speech / "plugin.json").write_text('{"name": "speech", "version": "1", "hub": {"module": "hub.py"}}')
+        (speech / "hub.py").write_text(
+            "import base64\nfrom rook_hub.library import Error\ndef tts(call, args):\n"
+            "    if args['text'] == 'No voice.':\n        raise Error('voice_down', 'The voice server is off.', 'Start it.')\n"
+            "    return {'data': base64.b64encode(args['text'].encode()).decode()}\n"
+            "def setup(plugin):\n    plugin.cap('voice.tts', 'A stand-in.', {'type': 'object'})(tts)\n")
+        await rig.ok("hub", "plugin.install", path=str(speech))
+        long = " ".join(f"This is sentence number {n} of a rather long message." for n in range(14))
+        said = await rig.ok("hub", "voice.speak", text=long, worker=rig.room, volume=20)
+        assert said["spoken"] is True and said["volume"] == 20 and said["carried_by"]
+        assert " ".join(text for text, _ in rig.jr.heard) == long and len(rig.jr.heard) == 3
+        assert {volume for _, volume in rig.jr.heard} == {20} and rig.jr.level == 0.42 and rig.jr.asked.count("LAUNCH") == 1
+
+        rig.office.play(SPOTIFY, title="Blue")
+        said = await rig.ok("hub", "voice.speak", text=long, worker=rig.desk)
+        assert said["spoken"] is False and "Spotify is playing Blue" in said["note"] and "stopped_by" not in said
+        assert (await rig.ok("hub", "voice.speak", text="Now.", worker=rig.desk, interrupt=True))["spoken"] is True
+        await rig.refused("hub", "voice.speak", "no_audio", text="No voice.", worker=rig.room)
+        await rig.refused("hub", "voice.speak", "which_phone", text="To nobody.")        # never a speaker unasked
+    run(tmp_path, tls, test)

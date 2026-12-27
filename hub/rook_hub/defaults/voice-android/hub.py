@@ -3,6 +3,8 @@
 - `voice.speak {text, worker}` has voice.tts (the speech plugin) make the audio and the phone play it. If the
   voice server fails a part, the phone says that part with Android's own speech, and `note` says why. It
   answers when it has been said.
+- `worker` may be anything that serves voice.speak: a TV, or a speaker (plugins/cast), which has no voice of its own,
+  so a part the voice server fails is an error there.
 - `voice.ask` does that, then listens on the phone for the answer, which voice.stt writes down.
 
 The phone's own caps (worker.py) do the rest: voice.stop, voice.voices, voice.replies, and a voice.speak there
@@ -67,6 +69,8 @@ async def _say(call, args, worker, why, listen=None):
                 break                       # stopped, or failed: the rest is not said either
             if n == 0 and args.get("interrupt"):
                 send["interrupt"] = True
+            if args.get("volume") is not None:
+                send["volume"] = args["volume"]
             last = listen is not None and n == len(parts) - 1
             saying.append(asyncio.ensure_future(call.call(
                 worker, "voice-android.ask" if last else "voice.speak", {**send, **listen} if last else send, why)))
@@ -100,7 +104,7 @@ async def speak(call, args):
     worker = _phone(call, args.get("worker"))
 
     async def say():
-        return _spoken(*await _say(call, args, worker, "voice.speak: say it on the phone."))
+        return _spoken(*await _say(call, args, worker, "voice.speak: say it there."))
     if args.get("wait", True):
         return await say()
     call.later(uuid.uuid4().hex, say)
@@ -133,10 +137,19 @@ SPEAK = {
 
 def setup(plugin):
     plugin.cap("voice.speak",
-               "Say text aloud on a phone, screen on or off; answers once it was said: {spoken, via (server or device), volume, "
-               "volume_stream, warning?, note?, stopped_by?}.",
+               "Say text aloud on a phone (screen on or off), a TV or a speaker; answers once it was said: {spoken, via (server or "
+               "device), volume, volume_stream?, carried_by?, warning?, note?, stopped_by?}. Read a speaker's own note first "
+               "(cast.status): one may be in a child's room.",
                {"type": "object", "required": ["text"], "additionalProperties": False, "properties": {
-                   **SPEAK, "wait": {"type": "boolean", "default": True, "description": "false: answer at once."}}})(speak)
+                   **SPEAK,
+                   "worker": {"type": "string", "description": "The phone, TV or speaker (moniker or GUID); blank: the only one "
+                                                               "online that runs the Rook app, never a speaker."},
+                   "interrupt": {"type": "boolean", "default": False, "description":
+                                 "Cut off what is being said there now; else wait for it. On a speaker it also ends the music or "
+                                 "show playing there; without it nothing is said then, and note says what is playing."},
+                   "volume": {"type": "integer", "minimum": 0, "maximum": 100, "description":
+                              "A speaker's volume for this message, put back after; a phone or TV refuses it."},
+                   "wait": {"type": "boolean", "default": True, "description": "false: answer at once."}}})(speak)
     plugin.cap("voice.ask",
                "Say text aloud on a phone, then beep and listen for the spoken answer, or one typed into its notification: voice.speak's "
                "reply with id, reply_state (received, none, skipped, error), reply {text, via (voice or text), at_ms}, reply_error?. The "
