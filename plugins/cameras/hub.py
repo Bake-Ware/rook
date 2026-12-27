@@ -159,7 +159,8 @@ def setup(plugin):
     plugin.setting("model", "That model's name.")
     plugin.setting("indoor", "The cameras inside the house, by moniker or name, with commas between. Only these are looked "
                              "through to find somebody, and only these may listen, once, to the answer to a question asked "
-                             "aloud. A camera not named here never listens; a doorbell never does.")
+                             "aloud. A camera not named here never listens; a doorbell never does. For the owner to fill "
+                             "in: an agent does not add a camera by itself.")
     plugin.setting("person", "The name a message said aloud opens with, so whoever hears it knows whom it is for.")
     plugin.setting("house_notes", "Your own words for agents on which speaker reaches which room, such as: the kitchen and "
                                   "dining room can hear the living room camera. Given to them as they are.")
