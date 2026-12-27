@@ -162,7 +162,7 @@ def test_a_plugin_a_person_installed_in_a_defaults_place_is_kept(tmp_path):
                                                                      "notification-desktop": "0.1.0", "notify": "0.1.0",
                                                                      "phone": "0.2.1", "screen-android": "0.2.0", "screen-desktop": "0.1.0", "shell": "9.0.0", "signin": "0.1.0", "sms": "0.1.3",
                                                                      "sound-android": "0.1.0", "tasks": "0.1.1", "telegram": "0.2.0", "tv": "0.1.1", "tv-roku": "0.1.0",
-                                                                     "ui-android": "0.1.0", "voice-android": "0.1.0", "whiteboard": "0.1.0", "worker": "0.1.0"}
+                                                                     "ui-android": "0.1.0", "voice-android": "0.2.0", "whiteboard": "0.1.0", "worker": "0.1.0"}
     again.close()
 
 
@@ -632,7 +632,8 @@ RECORDED = {
            "0.1.1": "db5fc30a9c6acbbe676ec38e3d3fbd70555a3f8fda0ca0f022877a33696b33e4"},  # import05.py: the live TVs' learned MACs at cutover (G4)
     "tv-roku": {"0.1.0": "8e1e7a802f81dd1318602da0ee76e84fd92832c4710e51b87f12cc1f0a20b711"},   # Roku players and TVs as appliances, over ECP by net.http (T1)
     "ui-android": {"0.1.0": "08679bb6e1d711a96d0899a8879f850f9b8d4518067eadfaf080c91342152d9e"},   # the screen by its labels (AP5)
-    "voice-android": {"0.1.0": "feab902a4a191faa9960bf82cdf2955db4aed311f125a09f1d2cdfdfe6beb0f5"},   # speaking aloud on the phone, and listening for the answer (0.5's voice-android)
+    "voice-android": {"0.1.0": "feab902a4a191faa9960bf82cdf2955db4aed311f125a09f1d2cdfdfe6beb0f5",   # speaking aloud on the phone, and listening for the answer (0.5's voice-android)
+                      "0.2.0": "b428ffd02a5c10ed1a387d6a4822c8384a5a3676107a45596b383aa46622b0c8"},   # voice.speak on a TV or a speaker too, volume for a speaker
     "whiteboard": {"0.1.0": "dbb52476317225b056b5b96cd24249a48868a075a782bbb6446abf227734c38b"},   # live's whiteboards, and their import (cutover P3)
     "worker": {"0.1.0": "451d156a0e1d8df3db76493f3626f89bba69e4cff287ccab8ad84abac1444dc0"},
 }
@@ -795,7 +796,7 @@ async def before_brief_54(tmp_path, monkeypatch):
         "file": "0.1.0", "firmware": "0.1.0", "hid-android": "0.2.0", "hid-desktop": "0.1.0", "huddle": "0.1.1", "knowledge": "0.1.0", "location": "0.1.1", "media-android": "0.1.0",
         "net": "0.1.0",
         "notification-android": "0.3.0", "notification-desktop": "0.1.0", "notify": "0.1.0", "phone": "0.2.1", "screen-android": "0.2.0", "screen-desktop": "0.1.0", "shell": "0.2.0", "signin": "0.1.0", "sms": "0.1.3",
-        "sound-android": "0.1.0", "tasks": "0.1.1", "telegram": "0.2.0", "tv": "0.1.1", "tv-roku": "0.1.0", "ui-android": "0.1.0", "voice-android": "0.1.0",
+        "sound-android": "0.1.0", "tasks": "0.1.1", "telegram": "0.2.0", "tv": "0.1.1", "tv-roku": "0.1.0", "ui-android": "0.1.0", "voice-android": "0.2.0",
         "whiteboard": "0.1.0", "worker": "0.1.0"}
     worker = Worker(tmp_path / "box", f"http://{host}:{port}", name="box", macs=[], knock_every=0.02)
     task = asyncio.create_task(worker.run())
