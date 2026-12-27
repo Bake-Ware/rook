@@ -38,6 +38,8 @@ The same app, built for a TV box: `./gradlew :app:assembleTvRelease`, which writ
   ```
 
   Some TV apps draw their own screen (YouTube does) and `ui.screen` finds nothing in them: use `screen.capture`. Protected video is black in a capture.
+- Voice chat: a button on the remote starts a call with Bake's voice server (the voice playground's `/ws`), over whatever app is on, and the same button or Back ends it. A banner says Listening, Thinking or Speaking, and other sound dips meanwhile. The server's address and the button are set on the app's screen. The microphone is open only during a call, and the remote's keys pass through Rook only once a button is chosen. Not every button can be chosen: Android TV keeps the Assistant button to itself.
+- `:probe:assembleDebug` builds a small separate app (`android/probe`, never part of the release) that logs which keys and which microphone a box's remote gives an app.
 
 ## Tests
 

@@ -15,6 +15,7 @@ on() { adb -s "$box" shell "$@" < /dev/null; }
 
 adb -s "$box" install -r "$apk"
 on pm grant $app android.permission.POST_NOTIFICATIONS
+on pm grant $app android.permission.RECORD_AUDIO      # voice chat: open only during a call
 on appops set $app SYSTEM_ALERT_WINDOW allow
 on cmd notification allow_listener $app/$app.worker.NotificationListener
 # The accessibility services already on stay on.
