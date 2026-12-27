@@ -97,7 +97,7 @@ class Rig:
 def test_a_new_hub_has_the_default_plugins_and_a_restart_keeps_them(tmp_path):
     hub = Hub(tmp_path / "hub")
     listed = hub.plugins.list()
-    assert [p["name"] for p in listed] == ["access-android", "agent-runs", "agents-claude-code", "app-android", "appliance", "battery", "browser", "calendar", "call", "clipboard-android", "clock", "contact", "discord", "file", "firmware", "hid-android", "hid-desktop", "huddle", "knowledge", "location", "media-android", "net", "notification-android", "notification-desktop", "notify", "phone", "screen-android", "screen-desktop", "shell", "signin", "sms", "sound-android", "tasks", "telegram", "tv", "tv-roku", "ui-android", "whiteboard", "worker"]
+    assert [p["name"] for p in listed] == ["access-android", "agent-runs", "agents-claude-code", "app-android", "appliance", "battery", "browser", "calendar", "call", "clipboard-android", "clock", "contact", "discord", "file", "firmware", "hid-android", "hid-desktop", "huddle", "knowledge", "location", "media-android", "net", "notification-android", "notification-desktop", "notify", "phone", "screen-android", "screen-desktop", "shell", "signin", "sms", "sound-android", "tasks", "telegram", "tv", "tv-roku", "ui-android", "voice-android", "whiteboard", "worker"]
     runs = listed[1]
     tvs = {p["name"]: p for p in listed if p["name"] in ("appliance", "tv", "tv-roku")}
     firmware = next(p for p in listed if p["name"] == "firmware")
@@ -160,7 +160,7 @@ def test_a_plugin_a_person_installed_in_a_defaults_place_is_kept(tmp_path):
                                                                      "notification-desktop": "0.1.0", "notify": "0.1.0",
                                                                      "phone": "0.2.0", "screen-android": "0.1.0", "screen-desktop": "0.1.0", "shell": "9.0.0", "signin": "0.1.0", "sms": "0.1.2",
                                                                      "sound-android": "0.1.0", "tasks": "0.1.1", "telegram": "0.2.0", "tv": "0.1.1", "tv-roku": "0.1.0",
-                                                                     "ui-android": "0.1.0", "whiteboard": "0.1.0", "worker": "0.1.0"}
+                                                                     "ui-android": "0.1.0", "voice-android": "0.1.0", "whiteboard": "0.1.0", "worker": "0.1.0"}
     again.close()
 
 
@@ -169,7 +169,7 @@ def test_a_data_directory_made_before_the_default_plugins_gets_them_on_its_next_
     (tmp_path / "hub").mkdir()
     sqlite3.connect(tmp_path / "hub" / "hub.db").close()
     hub = Hub(tmp_path / "hub")
-    assert [p["name"] for p in hub.plugins.list()] == ["access-android", "agent-runs", "agents-claude-code", "app-android", "appliance", "battery", "browser", "calendar", "call", "clipboard-android", "clock", "contact", "discord", "file", "firmware", "hid-android", "hid-desktop", "huddle", "knowledge", "location", "media-android", "net", "notification-android", "notification-desktop", "notify", "phone", "screen-android", "screen-desktop", "shell", "signin", "sms", "sound-android", "tasks", "telegram", "tv", "tv-roku", "ui-android", "whiteboard", "worker"]
+    assert [p["name"] for p in hub.plugins.list()] == ["access-android", "agent-runs", "agents-claude-code", "app-android", "appliance", "battery", "browser", "calendar", "call", "clipboard-android", "clock", "contact", "discord", "file", "firmware", "hid-android", "hid-desktop", "huddle", "knowledge", "location", "media-android", "net", "notification-android", "notification-desktop", "notify", "phone", "screen-android", "screen-desktop", "shell", "signin", "sms", "sound-android", "tasks", "telegram", "tv", "tv-roku", "ui-android", "voice-android", "whiteboard", "worker"]
     hub.close()
 
 
@@ -232,7 +232,7 @@ async def serves(tmp_path):
                 assert record[cap_name]["description"] == cap.description
                 assert record[cap_name]["schema"] == cap.schema
                 assert record[cap_name]["returns"] == ("stream" if cap.opens_stream else "result")
-        assert {p["name"] for p in rig.hub.get_worker(rig.guid)["plugins"]} == {"access-android", "agents-claude-code", "app-android", "appliance", "battery", "browser", "calendar", "call", "clipboard-android", "clock", "contact", "file", "hid-android", "hid-desktop", "location", "media-android", "net", "notification-android", "notification-desktop", "phone", "screen-android", "screen-desktop", "shell", "sms", "sound-android", "tv", "ui-android", "worker"}
+        assert {p["name"] for p in rig.hub.get_worker(rig.guid)["plugins"]} == {"access-android", "agents-claude-code", "app-android", "appliance", "battery", "browser", "calendar", "call", "clipboard-android", "clock", "contact", "file", "hid-android", "hid-desktop", "location", "media-android", "net", "notification-android", "notification-desktop", "phone", "screen-android", "screen-desktop", "shell", "sms", "sound-android", "tv", "ui-android", "voice-android", "worker"}
 
         # shell.exec: argv with no shell; cmd in sh, with a pipe; the code; stdin; env; cwd.
         assert await rig.ok("shell.exec", argv=["echo", "a b", "$HOME"]) == \
@@ -618,6 +618,7 @@ RECORDED = {
            "0.1.1": "db5fc30a9c6acbbe676ec38e3d3fbd70555a3f8fda0ca0f022877a33696b33e4"},  # import05.py: the live TVs' learned MACs at cutover (G4)
     "tv-roku": {"0.1.0": "8e1e7a802f81dd1318602da0ee76e84fd92832c4710e51b87f12cc1f0a20b711"},   # Roku players and TVs as appliances, over ECP by net.http (T1)
     "ui-android": {"0.1.0": "08679bb6e1d711a96d0899a8879f850f9b8d4518067eadfaf080c91342152d9e"},   # the screen by its labels (AP5)
+    "voice-android": {"0.1.0": "b8697e678c584193768d0db1adabdca6f8f49c5cb325b00f222d626639183a89"},   # speaking aloud on the phone, and listening for the answer (0.5's voice-android)
     "whiteboard": {"0.1.0": "dbb52476317225b056b5b96cd24249a48868a075a782bbb6446abf227734c38b"},   # live's whiteboards, and their import (cutover P3)
     "worker": {"0.1.0": "451d156a0e1d8df3db76493f3626f89bba69e4cff287ccab8ad84abac1444dc0"},
 }

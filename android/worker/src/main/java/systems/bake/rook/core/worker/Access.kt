@@ -57,6 +57,8 @@ object Access {
         Entry("dnd", "Do Not Disturb access", "sound.dnd, and a silent ringer", listOf(Manifest.permission.ACCESS_NOTIFICATION_POLICY)),
         Entry("texts", "Texts", "sms.list, sms.send, and texts as they arrive",
             listOf(Manifest.permission.READ_SMS, Manifest.permission.SEND_SMS)),
+        Entry("microphone", "Microphone", "voice.ask, while it listens for the answer, and the mic in Rook's chat",
+            listOf(Manifest.permission.RECORD_AUDIO)),
         Entry("phone", "Phone calls", "call.dial", listOf(Manifest.permission.CALL_PHONE)),
         Entry("call_log", "Call log", "call.list", listOf(Manifest.permission.READ_CALL_LOG)),
         Entry("contacts", "Contacts", "contact.search", listOf(Manifest.permission.READ_CONTACTS)),

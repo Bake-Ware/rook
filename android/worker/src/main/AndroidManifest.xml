@@ -34,6 +34,9 @@
     <uses-permission android:name="android.permission.ACCESS_BACKGROUND_LOCATION" />
     <!-- clock.timer, clock.alarm, clock.alarms: the clock app's intents. -->
     <uses-permission android:name="com.android.alarm.permission.SET_ALARM" />
+    <!-- voice.ask: the microphone, while it listens for the answer. -->
+    <uses-permission android:name="android.permission.RECORD_AUDIO" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MICROPHONE" />
     <!-- screen.capture without the accessibility service: Android's screen capture, in a service of its own type. -->
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PROJECTION" />
 
@@ -50,6 +53,10 @@
         <intent>
             <action android:name="android.intent.action.SEND" />
             <data android:mimeType="text/plain" />
+        </intent>
+        <!-- voice.speak: Android's own speech. -->
+        <intent>
+            <action android:name="android.intent.action.TTS_SERVICE" />
         </intent>
         <!-- call.dial, the clock caps and location.show: which app takes them. -->
         <intent>
@@ -78,7 +85,7 @@
             android:name=".WorkerService"
             android:directBootAware="true"
             android:exported="false"
-            android:foregroundServiceType="specialUse|location">
+            android:foregroundServiceType="specialUse|location|microphone">
             <property
                 android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
                 android:value="This phone is a worker on its owner's Rook hub: a link that stays open so the owner's agents can use the phone." />
@@ -111,6 +118,11 @@
         <receiver
             android:name=".CardReceiver"
             android:directBootAware="true"
+            android:exported="false" />
+
+        <!-- voice.ask: an answer typed into its notification. -->
+        <receiver
+            android:name=".ReplyReceiver"
             android:exported="false" />
 
         <activity
