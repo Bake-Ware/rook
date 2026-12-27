@@ -108,14 +108,16 @@ def test_a_new_hub_has_the_default_plugins_and_a_restart_keeps_them(tmp_path):
     signin = next(p for p in listed if p["name"] == "signin")
     browser = next(p for p in listed if p["name"] == "browser")
     files = next(p for p in listed if p["name"] == "file")
+    voice = next(p for p in listed if p["name"] == "voice-android")
     assert all(p["worker"] and p["caps"] == [] and not p["site"] for p in listed
-               if p not in (runs, firmware, tasks, knowledge, signin, browser, files, *tvs.values(), *workbench, *bridges.values()))    # worker parts only
+               if p not in (runs, firmware, tasks, knowledge, signin, browser, files, voice, *tvs.values(), *workbench, *bridges.values()))    # worker parts only
     assert not runs["worker"] and not runs["site"] and runs["caps"] == ["agent.follow", "agent.report", "agent.runs",
                                                                          "agent.send", "agent.skill", "agent.start",
                                                                          "agent.stop"]   # F1, F2; agent.skill from the house agent's plugin
     assert not any(p["name"] in ("agents", "attention", "speech", "remote-voice") for p in listed)   # Rookie's (the Rookie repo)
     assert browser["worker"] and browser["caps"] == ["browser.watch.keep"] and not browser["site"]   # a standing watch (cutover B3)
     assert files["worker"] and files["caps"] == ["file.send"] and not files["site"]    # from one worker to another (25 Dec)
+    assert voice["worker"] and voice["caps"] == ["voice.ask", "voice.speak"] and not voice["site"]    # voice.tts's audio to a phone
     assert not signin["worker"] and signin["caps"] == [] and not signin["site"]        # signin: HTTP paths alone (O1)
     assert hub.plugins.paths["/token"][0] == "signin" and "/.well-known/oauth-protected-resource" in hub.plugins.paths
     assert not any(p["worker"] or p["site"] for p in bridges.values())                  # but the bridges: the hub's (P4)
@@ -137,7 +139,7 @@ def test_a_new_hub_has_the_default_plugins_and_a_restart_keeps_them(tmp_path):
 
     again = Hub(tmp_path / "hub")                       # present: loaded as installed, nothing reinstalled
     assert {p["name"]: p["guid"] for p in again.plugins.list()} == first
-    assert len(list((tmp_path / "hub" / "plugins").iterdir())) == 39
+    assert len(list((tmp_path / "hub" / "plugins").iterdir())) == 40
     again.close()
 
 
@@ -513,13 +515,13 @@ async def older_core(tmp_path, monkeypatch):
         after = kept(data)
         assert after == before                                           # core makes no record of its own at that start
         rows = plugin_rows(data)
-        assert len(list((data / "plugins").iterdir())) == 39   # one copy per plugin: shell 0.1.0's is gone
+        assert len(list((data / "plugins").iterdir())) == 40   # one copy per plugin: shell 0.1.0's is gone
 
         # A second start with nothing new changes nothing.
         hub = Hub(data, vault_key_file=key)
         hub.close()
         assert plugin_rows(data) == rows and kept(data) == after
-        assert len(list((data / "plugins").iterdir())) == 39
+        assert len(list((data / "plugins").iterdir())) == 40
     finally:
         worker.stop()
         await asyncio.wait_for(asyncio.gather(task, return_exceptions=True), 30)
@@ -792,7 +794,7 @@ async def before_brief_54(tmp_path, monkeypatch):
         "file": "0.1.0", "firmware": "0.1.0", "hid-android": "0.2.0", "hid-desktop": "0.1.0", "huddle": "0.1.1", "knowledge": "0.1.0", "location": "0.1.1", "media-android": "0.1.0",
         "net": "0.1.0",
         "notification-android": "0.2.0", "notification-desktop": "0.1.0", "notify": "0.1.0", "phone": "0.2.1", "screen-android": "0.2.0", "screen-desktop": "0.1.0", "shell": "0.2.0", "signin": "0.1.0", "sms": "0.1.3",
-        "sound-android": "0.1.0", "tasks": "0.1.1", "telegram": "0.2.0", "tv": "0.1.1", "tv-roku": "0.1.0", "ui-android": "0.1.0",
+        "sound-android": "0.1.0", "tasks": "0.1.1", "telegram": "0.2.0", "tv": "0.1.1", "tv-roku": "0.1.0", "ui-android": "0.1.0", "voice-android": "0.1.0",
         "whiteboard": "0.1.0", "worker": "0.1.0"}
     worker = Worker(tmp_path / "box", f"http://{host}:{port}", name="box", macs=[], knock_every=0.02)
     task = asyncio.create_task(worker.run())
