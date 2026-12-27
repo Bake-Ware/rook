@@ -1,0 +1,10 @@
+{
+  "name": "rook-ring-bridge",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Ring's cameras for a Rook hub: pictures, live view, events, recordings and speech out, on the home network",
+  "type": "module",
+  "engines": {"node": "^22.19.0 || ^24"},
+  "scripts": {"start": "node server.mjs"},
+  "dependencies": {"ring-client-api": "15.0.1"}
+}

@@ -1,0 +1,65 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Ring for Rook</title>
+<style>
+  body { font: 16px/1.5 system-ui, sans-serif; background: #14171a; color: #e8eaed; margin: 0; display: grid; min-height: 100vh; place-items: center; }
+  main { width: min(22rem, calc(100vw - 2.5rem)); }
+  h1 { font-size: 1.3rem; margin: 0 0 .4rem; }
+  p { margin: .4rem 0 1rem; color: #aab2ba; }
+  label { display: block; margin: .8rem 0; }
+  input { box-sizing: border-box; width: 100%; margin-top: .25rem; padding: .6rem; font: inherit; color: inherit; background: #1f2428; border: 1px solid #59636d; border-radius: 6px; }
+  button { width: 100%; padding: .65rem; margin-top: .6rem; font: inherit; font-weight: 600; color: #0c1a2b; background: #7db7ff; border: 0; border-radius: 6px; }
+  button:disabled { opacity: .5; }
+  :focus-visible { outline: 2px solid #fff; outline-offset: 2px; }
+  #say { color: #ffd479; min-height: 1.5em; }
+  [hidden] { display: none; }
+</style>
+<main>
+  <h1>Ring for Rook</h1>
+  <p id="state">One sign-in with your Ring account. Your password goes to Ring and is not kept.</p>
+  <form id="form">
+    <div id="who">
+      <label>Email <input id="email" type="email" autocomplete="username" required></label>
+      <label>Password <input id="password" type="password" autocomplete="current-password" required></label>
+    </div>
+    <label id="step" hidden>Code <input id="code" inputmode="numeric" autocomplete="one-time-code"></label>
+    <button id="go">Sign in</button>
+  </form>
+  <p id="say" role="status"></p>
+</main>
+<script>
+  const $ = (id) => document.getElementById(id);
+  const done = (text) => { $('form').hidden = true; $('state').textContent = text; $('say').textContent = ''; };
+  fetch('/signed-in').then((r) => r.json()).then((now) => {
+    if (now.signed_in) $('state').textContent = 'Signed in to Ring already. Sign in again only if you want to change the account.';
+  });
+  $('form').addEventListener('submit', async (event) => {
+    event.preventDefault();
+    $('go').disabled = true;
+    $('say').textContent = 'Asking Ring…';
+    try {
+      const response = await fetch('/sign-in', { method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ email: $('email').value, password: $('password').value, code: $('code').value.trim() }) });
+      const answer = await response.json();
+      if (answer.need === 'code') {
+        $('who').hidden = true;
+        $('step').hidden = false;
+        $('code').value = '';
+        $('code').focus();
+        $('say').textContent = answer.why;
+      } else if (response.ok) {
+        $('password').value = '';
+        done('Signed in to Ring. You can close this page.');
+      } else {
+        $('who').hidden = false;
+        $('say').textContent = answer.why;
+      }
+    } catch {
+      $('say').textContent = 'The bridge did not answer. Try again.';
+    }
+    $('go').disabled = false;
+  });
+</script>
+</html>
