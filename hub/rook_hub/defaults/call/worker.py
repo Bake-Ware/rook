@@ -12,7 +12,7 @@ it. Placing a call opens the phone's call screen, which Android lets an app in t
 once it may display over other apps: the bridge asks for that too, the first time.
 
 Off the app it announces nothing: CAPS is empty wherever Chaquopy's `java` module does not import,
-which is everywhere but the app."""
+which is everywhere but the app. Nor does it on a TV, which has no phone calls."""
 
 import asyncio
 import re
@@ -130,7 +130,12 @@ async def dial(args):
     return await asyncio.to_thread(_dial, to)
 
 
-CAPS = {} if jclass is None else {
+def _tv():
+    """Whether this is a TV (Android's leanback), which has no phone calls."""
+    return bool(jclass("systems.bake.rook.core.worker.Bridge").context().getPackageManager().hasSystemFeature("android.software.leanback"))
+
+
+CAPS = {} if jclass is None or _tv() else {
     "call.list": Cap(
         "The phone's recent calls, newest first: {calls: [{number, name, direction, duration_s, ts}]}; direction is "
         "incoming, outgoing, missed, voicemail, rejected or blocked; limit gives only that many.",

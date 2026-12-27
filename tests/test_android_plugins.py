@@ -44,10 +44,13 @@ def part(name, java=None):
             sys.modules["java"] = saved
 
 
-def fake_java():
-    """A stand-in for Chaquopy's `java` module: enough to import, nothing behind it."""
+def fake_java(tv=False):
+    """A stand-in for Chaquopy's `java` module: enough to import on a phone (or a TV), nothing else behind it."""
     java = types.ModuleType("java")
-    java.jclass = java.cast = java.jint = java.dynamic_proxy = lambda *a: pytest.fail(f"reached Android with {a}")
+    java.cast = java.jint = java.dynamic_proxy = lambda *a: pytest.fail(f"reached Android with {a}")
+    packages = types.SimpleNamespace(hasSystemFeature=lambda name: tv and name == "android.software.leanback")
+    bridge = types.SimpleNamespace(context=lambda: types.SimpleNamespace(getPackageManager=lambda: packages))
+    java.jclass = lambda name: bridge if name.endswith(".Bridge") else pytest.fail(f"reached Android with {name}")
     return java
 
 
@@ -64,6 +67,13 @@ def test_on_the_app_they_announce_0_5s_caps_each_with_a_one_line_description_and
         for cap in declared.values():
             assert cap.description and "\n" not in cap.description
             assert cap.schema["type"] == "object" and cap.schema.get("additionalProperties") is False
+
+
+def test_on_a_tv_what_only_a_phone_has_is_not_announced():
+    for name in ("sms", "call", "contact", "calendar", "location", "clock", "phone", "battery"):
+        assert part(name, fake_java(tv=True))["CAPS"] == {}, name
+    for name in ("access-android", "app-android", "clipboard-android", "sound-android"):
+        assert sorted(part(name, fake_java(tv=True))["CAPS"]) == [cap for cap in ANDROID[name] if cap != "app.share"], name
 
 
 def test_a_linux_worker_loads_them_announces_none_of_their_caps_and_serves_the_rest(tmp_path):
@@ -201,3 +211,68 @@ def test_calendar_times_are_phone_local_and_all_day_events_dates():
     assert [r["title"] for r in picked] == ["holiday", "early", "late"]           # all of them: no default cut
     assert [r["title"] for r in calendar["select_rows"](rows, start, end, 1, central)] == ["holiday"]
     assert calendar["event_row"](rows[1], central)["start"] == "2026-11-27" == calendar["event_row"](rows[1], central)["end"]
+
+
+class TV:
+    """A TV's package manager, Intent and Bridge: apps by launcher category, what opens each, and who takes a link."""
+
+    CATEGORY_LAUNCHER, CATEGORY_LEANBACK_LAUNCHER, ACTION_MAIN = "phone", "tv", "main"
+    MATCH_DIRECT_BOOT_AWARE = MATCH_DIRECT_BOOT_UNAWARE = 0
+    apps = {"phone": [("Play Store", "store"), ("Player", "player")], "tv": [("Play Store", "store"), ("Settings", "settings")]}
+
+    def __init__(self):
+        self.started = []
+
+    def java(self):
+        java = types.ModuleType("java")
+        java.jclass, java.jint = lambda name: self, int
+        return java
+
+    def __call__(self, action):             # an Intent
+        return types.SimpleNamespace(action=action, addCategory=lambda c: setattr(self, "category", c), setData=lambda d: None)
+
+    def context(self):
+        return self
+
+    def getPackageManager(self):
+        return self
+
+    def hasSystemFeature(self, name):
+        return name == "android.software.leanback"
+
+    def queryIntentActivities(self, intent, flags):
+        out = [types.SimpleNamespace(activityInfo=types.SimpleNamespace(packageName=p, loadLabel=lambda _pm, label=label: label))
+               for label, p in self.apps[self.category]]
+        return types.SimpleNamespace(size=lambda: len(out), get=lambda k: out[k])
+
+    def getLaunchIntentForPackage(self, package):
+        return f"phone screen of {package}" if package in ("store", "player") else None
+
+    def getLeanbackLaunchIntentForPackage(self, package):
+        return f"TV screen of {package}" if package in ("store", "settings") else None
+
+    def resolveActivity(self, intent, flags):
+        return types.SimpleNamespace(activityInfo=types.SimpleNamespace(packageName="com.android.tv.frameworkpackagestubs")) \
+            if not isinstance(intent, str) else None
+
+    def parse(self, url):
+        return url
+
+    def awake(self, cap):
+        pass
+
+    def start(self, intent, cap):
+        self.started.append(intent)
+
+
+def test_a_tvs_apps_are_its_home_screens_and_open_as_there():
+    tv = TV()
+    caps = part("app-android", tv.java())["CAPS"]
+    apps = asyncio.run(caps["app.list"].handler({}))["apps"]
+    assert [a["label"] for a in apps] == ["Play Store", "Player", "Settings"]           # each once
+    for name in ("Play Store", "Settings", "Player"):
+        asyncio.run(caps["app.launch"].handler({"app": name}))
+    assert tv.started == ["TV screen of store", "TV screen of settings", "phone screen of player"]
+    with pytest.raises(ValueError) as none:             # Android TV's stand-in for the browser it lacks
+        asyncio.run(caps["app.open_url"].handler({"url": "https://example.com"}))
+    assert "no app on this TV handles that" in str(none.value) and len(tv.started) == 3

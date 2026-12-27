@@ -14,6 +14,9 @@ import android.view.Display
 import android.view.accessibility.AccessibilityEvent
 import android.view.accessibility.AccessibilityNodeInfo
 import android.view.accessibility.AccessibilityWindowInfo
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.ByteArrayOutputStream
@@ -53,6 +56,7 @@ class Hands : AccessibilityService() {
         }
         Bridge.attach(this)
         instance = this
+        _live.value = true
         changed()
         Bridge.handsChanged()
     }
@@ -68,7 +72,10 @@ class Hands : AccessibilityService() {
     }
 
     private fun gone() {
-        if (instance === this) instance = null
+        if (instance === this) {
+            instance = null
+            _live.value = false
+        }
         Bridge.handsChanged()
     }
 
@@ -301,6 +308,7 @@ class Hands : AccessibilityService() {
 
     companion object {
         @Volatile private var instance: Hands? = null
+        private val _live = MutableStateFlow(false)
         private val events = Object()
         @Volatile private var count = 0L
         @Volatile private var lastChange = 0L
@@ -329,6 +337,9 @@ class Hands : AccessibilityService() {
         private fun svc(): Hands = instance ?: throw IllegalStateException(Bridge.HANDS_OFF)
 
         @JvmStatic fun on(): Boolean = instance != null
+
+        /** on(), for the TV build's screen to follow. */
+        val live: StateFlow<Boolean> = _live.asStateFlow()
 
         /** The accessibility service's own context, for an overlay that keeps the screen on (Awake). */
         internal fun context(): android.content.Context? = instance
@@ -410,11 +421,18 @@ class Hands : AccessibilityService() {
         @JvmStatic fun swipe(x1: Int, y1: Int, x2: Int, y2: Int, ms: Long): Boolean =
             svc().gesture(Path().apply { moveTo(x1.toFloat(), y1.toFloat()); lineTo(x2.toFloat(), y2.toFloat()) }, ms)
 
-        /** back, home or recents (Android's global actions). */
+        /** A key, as one of Android's global actions: the arrows and enter from Android 13, menu from 16. "lock" turns the screen off (Android 9). */
         @JvmStatic fun press(key: String): Boolean = svc().performGlobalAction(when (key) {
             "back" -> GLOBAL_ACTION_BACK
             "home" -> GLOBAL_ACTION_HOME
             "recents" -> GLOBAL_ACTION_RECENTS
+            "up" -> GLOBAL_ACTION_DPAD_UP
+            "down" -> GLOBAL_ACTION_DPAD_DOWN
+            "left" -> GLOBAL_ACTION_DPAD_LEFT
+            "right" -> GLOBAL_ACTION_DPAD_RIGHT
+            "enter" -> GLOBAL_ACTION_DPAD_CENTER
+            "menu" -> 21                    // GLOBAL_ACTION_MENU, new in SDK 36
+            "lock" -> GLOBAL_ACTION_LOCK_SCREEN
             else -> throw IllegalArgumentException("no key $key")
         })
 

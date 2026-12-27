@@ -150,15 +150,15 @@ def test_a_plugin_a_person_installed_in_a_defaults_place_is_kept(tmp_path):
     hub.close()
     again = Hub(tmp_path / "hub")
     assert {p["name"]: p["version"] for p in again.plugins.list()} == {"access-android": "0.1.0", "agent-runs": "0.2.0", "agents-claude-code": "0.6.0",
-                                                                     "app-android": "0.2.1", "appliance": "0.1.2", "battery": "0.3.0", "browser": "0.4.1",
-                                                                     "calendar": "0.1.1", "call": "0.1.1",
-                                                                     "clipboard-android": "0.1.0", "clock": "0.1.0",
-                                                                     "contact": "0.1.1", "discord": "0.2.0", "file": "0.3.1", "firmware": "0.1.0",
-                                                                     "hid-android": "0.1.0", "hid-desktop": "0.1.0", "huddle": "0.1.1",
-                                                                     "knowledge": "0.1.0", "location": "0.1.0",
+                                                                     "app-android": "0.2.2", "appliance": "0.1.2", "battery": "0.3.1", "browser": "0.4.1",
+                                                                     "calendar": "0.1.2", "call": "0.1.2",
+                                                                     "clipboard-android": "0.1.0", "clock": "0.1.1",
+                                                                     "contact": "0.1.2", "discord": "0.2.0", "file": "0.3.1", "firmware": "0.1.0",
+                                                                     "hid-android": "0.2.0", "hid-desktop": "0.1.0", "huddle": "0.1.1",
+                                                                     "knowledge": "0.1.0", "location": "0.1.1",
                                                                      "media-android": "0.1.0", "net": "0.1.0", "notification-android": "0.2.0",
                                                                      "notification-desktop": "0.1.0", "notify": "0.1.0",
-                                                                     "phone": "0.2.0", "screen-android": "0.1.0", "screen-desktop": "0.1.0", "shell": "9.0.0", "signin": "0.1.0", "sms": "0.1.2",
+                                                                     "phone": "0.2.1", "screen-android": "0.2.0", "screen-desktop": "0.1.0", "shell": "9.0.0", "signin": "0.1.0", "sms": "0.1.3",
                                                                      "sound-android": "0.1.0", "tasks": "0.1.1", "telegram": "0.2.0", "tv": "0.1.1", "tv-roku": "0.1.0",
                                                                      "ui-android": "0.1.0", "whiteboard": "0.1.0", "worker": "0.1.0"}
     again.close()
@@ -553,26 +553,32 @@ RECORDED = {
                            "0.6.0": "d33522285b5c47a728fbdfb70e78dac5e82ca00a51dd4b7b44b8f98990844822"},  # run: the agent-run harness (F1 part B)
     "app-android": {"0.1.0": "186e318f162c98e13f358d4f3bd568c0de8923038b93a987967d3e47e16be06c",   # the phone's apps (AP2)
                     "0.2.0": "0a908a78c34f3fcf29e22e7af0b664e1482dd88ca3b53dbe6d22fdc4d1e2b0c0",   # screen: true reads the screen (AP5)
-                    "0.2.1": "07e43ed16a9d61ec5370afa8ed7487b7536219f5bfb18fc43f35ab7e66823cfc"},   # every app, and why one cannot open, before the first unlock (AP8)
+                    "0.2.1": "07e43ed16a9d61ec5370afa8ed7487b7536219f5bfb18fc43f35ab7e66823cfc",   # every app, and why one cannot open, before the first unlock (AP8)
+                    "0.2.2": "6e5e679a0a95f759f399c92d92f1fa195602c285e42405849d330218d5750e80"},   # a TV's apps
     "appliance": {"0.1.0": "5efebf1cd08211d5009998a46d2437a607e5ec96c31303dcabfa344500811fe1",   # the appliance registry: add, list, remove, discover (T1)
                   "0.1.1": "d021515c656a54da765b85b4c7756df44e274f1095f1f4f8fd104e2daa4f2fbd",  # import05.py: the live hub's TVs at cutover (G4)
                   "0.1.2": "d31b7d55b85928dd43e37e7b7dfa097cf470dd862f223b34ddd55aca34a77873"},  # import05.py finds a TV's owner whatever the case of the name (fix/import-person-case)
     "battery": {"0.1.0": "eb0cab1ebe8c526ac06b274905516c07cff649a18cf65c61f7708e31641cdd5a",
                 "0.2.0": "51134f64c5cc2d0ec08126c0ca81b967deb2010763506f930c791f8c5e0f8a53",   # the phone's battery (AP2)
-                "0.3.0": "19fb662978c74d9119a3394b9ba6e505f9ead0ab0fee0edfc06f71abb001f5c6"},  # Windows' battery (W1)
+                "0.3.0": "19fb662978c74d9119a3394b9ba6e505f9ead0ab0fee0edfc06f71abb001f5c6",  # Windows' battery (W1)
+                "0.3.1": "7d4f894451ca9c61bda3ab0e90d92e86c0ea44a8b380367b34988bccf503cdad"},   # not announced on a TV
     "browser": {"0.1.0": "7d9f8557481c8cb151484d82d676351a0d94b9b6d25a7f111f3c740a84049196",   # a real Chrome on a worker, over CDP (cutover B1)
                 "0.2.0": "d404795b7d83bb056e32fbc04119639cafb2c35db077952e835558fa7a087cad",   # passwords from the vault; Chrome saves none (cutover B2)
                 "0.3.0": "a6b850997a5305f4561a893acdc4ee33fc9ddc69893e4017168316a18b65fcd2",   # page events: browser.watch, and browser.watch.keep for a standing watch (cutover B3)
                 "0.4.0": "75141f60ca3657f922e2a06eabd4f515160acdfa6e18d04e5f84d491253aa75b",   # a standing watch opens its browser, on its page (cutover B5)
                 "0.4.1": "00cfd77e84fa86ae78702a95c2cb558b6b1ca8788ce258158cc8aa31bd3ad76e"},   # its skill and hub part no longer name the house agent (the Rookie repo)
     "calendar": {"0.1.0": "8ed79a12329783b54e293365758b4e20bd4f652b6a5fd964d0d69b4ea27aebe5",   # AP3
-                 "0.1.1": "92bf977ba8a86ca9f21d83be5d97d20e92b2b346536d1829d6efc7d3cf6154c7"},   # says so before the first unlock (AP8)
+                 "0.1.1": "92bf977ba8a86ca9f21d83be5d97d20e92b2b346536d1829d6efc7d3cf6154c7",   # says so before the first unlock (AP8)
+                 "0.1.2": "0476715ed66e37b4adb1b1c1e7692d6c86353db8b451912f85775fe4b854969a"},   # not announced on a TV
     "call": {"0.1.0": "1d9208c5d348f7d89cbcf9531912a800ee1dd5405a1094faf18cdae87e6b3e5c",   # AP3
-             "0.1.1": "995712e1f542eb9c8cbaddc1e391516f4deaa702375427dc59fd5bac04d96045"},   # says so before the first unlock (AP8)
+             "0.1.1": "995712e1f542eb9c8cbaddc1e391516f4deaa702375427dc59fd5bac04d96045",   # says so before the first unlock (AP8)
+             "0.1.2": "032b39cdffa08b1d46ef74a48cdaa657e7560ea6dd725ba46cedd431be6313d8"},   # not announced on a TV
     "clipboard-android": {"0.1.0": "a0f37225aa25fdca13be975ae5f9921f2cf0c4f3514a4d2fd3433922d0c2629c"},   # AP2
-    "clock": {"0.1.0": "2074128434b7fde72d85dc84cceee02da921826601ba55a4058e04037f85595e"},   # AP3
+    "clock": {"0.1.0": "2074128434b7fde72d85dc84cceee02da921826601ba55a4058e04037f85595e",   # AP3
+              "0.1.1": "027541bd6547df1b8ee4b04bad1a88d5816745c9b9185a39158fef7c3fbfe1e7"},   # not announced on a TV
     "contact": {"0.1.0": "75ab1e54ef8f92495ac01efdc3f1a4a4c5776e108802810480bc50ac91d83e75",   # AP3
-                "0.1.1": "9cdd4237d5d481388465bfa9fd7df17cce1755917e8d4d91f80b2a1fdcfe11e1"},   # says so before the first unlock (AP8)
+                "0.1.1": "9cdd4237d5d481388465bfa9fd7df17cce1755917e8d4d91f80b2a1fdcfe11e1",   # says so before the first unlock (AP8)
+                "0.1.2": "1e9e57fcb450108c079228275d5cdc0b1fdf877b86d279c1f4f3211458fb6b98"},   # not announced on a TV
     "file": {"0.1.0": "fabb70ed8cd611a826a9eae004f255cf3c282f7e20fb6853990780182655d216",
              "0.2.0": "be10d9d7242587b70941b096d90b21b8ea498ca0befa0c1f873dd5ec8b770bca",
              "0.2.1": "66be639ea10e4c21cdf6bd5d47f0e478ac8f9600e1046e429c63f0c6d9590b5b",   # /sdcard before the phone's first unlock (AP8)
@@ -581,12 +587,14 @@ RECORDED = {
     "discord": {"0.1.0": "5b67dfad59d07c53e596a19e2c98fe86aa373a13b62527771adf944d5ed8c290",   # the band's Discord bot, a notify channel (cutover P4)
                 "0.2.0": "ecf317cf9b6687f2e8a2b359a0e72eeb401aeaddf7d06c31f20916a905e0a8fa"},   # chat_agent blank by default: no house agent in core (the Rookie repo)
     "firmware": {"0.1.0": "91faad3eac30395d2275757396129f1d6cddde36a5b1b9e28cf23584a103ae3a"},   # the firmware feed (parity E1)
-    "hid-android": {"0.1.0": "21dd8213339d8d7493122101e5cac124ede790b66950a347e5d889aa53de3630"},   # taps, swipes, typing, keys (AP5)
+    "hid-android": {"0.1.0": "21dd8213339d8d7493122101e5cac124ede790b66950a347e5d889aa53de3630",   # taps, swipes, typing, keys (AP5)
+                    "0.2.0": "2b314002f83b5feaa851b508b0f958bf03d14e283e9c1e1ddcdcf4dc8559eaf0"},   # a remote's keys
     "hid-desktop": {"0.1.0": "dae8047289f21b82f342485b9001ecfc8eaa558fca198b11fe9b13824e6c4188"},   # keyboard and mouse on a desktop (P5)
     "huddle": {"0.1.0": "9f8a1cceffcd401ba7a2abdf2b8134bdeccb95fdbc6647a05a939ee8d8c7432d",   # live's huddles on Core streams, and their import (cutover P3)
                "0.1.1": "979501d5b4454e691e858a23022492eeecc76d5dc25059a41ca45bac2180de4f"},   # a role mention with no agent.chat.send says so in not_told (the Rookie repo)
     "knowledge": {"0.1.0": "2eb8fccd0180d05d909e8246e5549ab7ece7303a16de038e3d868a7a0e4897be"},   # the wiki, from the live band (cutover P2)
-    "location": {"0.1.0": "fc10ba4718f1d631a8a2168299c3e228549c8d87b3ff89b4d676356c2bd7f8d6"},   # AP3
+    "location": {"0.1.0": "fc10ba4718f1d631a8a2168299c3e228549c8d87b3ff89b4d676356c2bd7f8d6",   # AP3
+                 "0.1.1": "3cd2f4a3d9e44564a386f80e129d82eb640716353ed96b06fc255f8acb114e13"},   # not announced on a TV
     "media-android": {"0.1.0": "da73d33004317ee8de21ee0aa3a99cdbd287ea5655376560e299b0c1c33a71b8"},   # the phone's media (AP4)
     "net": {"0.1.0": "34e3b171d08b20d38388157725989321aa6ddd2131356eba1ef9421c4eada8f7"},
     "notification-android": {"0.1.0": "575ded1fb642196c6bcb3798002df77fa3f16d99f679d26f8bf4bfec31dc9c5f",   # AP4
@@ -595,8 +603,10 @@ RECORDED = {
     "notify": {"0.1.0": "ee7f409b93bbd072320d1f5fffc58b844f89e02e4e35392f2313d873964955ec"},   # notify.send and notify.channels: phone, then the bots (cutover P4)
     "phone": {"0.1.0": "08a6199454b9e2daa784b6233e183bff6bfebda3ece190491b5198c54a009806",   # find, vibrate, torch (AP2)
               "0.1.1": "624242a8be87a87b6d471331659841c06ed072b38f30c2ce4435bb371976dbb7",  # vibrate without ms: 300 ms (PR 465)
-              "0.2.0": "8cf00ba1582b4c29630240ac022f9171d6349b086290087e6a3df74646ee059b"},   # phone.unlock (AP5)
-    "screen-android": {"0.1.0": "ca0ed3254b118c77d3eb3b4ab28450ca4c285f629455d21f36c63264ea45b555"},   # capture, on, keep-on (AP5)
+              "0.2.0": "8cf00ba1582b4c29630240ac022f9171d6349b086290087e6a3df74646ee059b",   # phone.unlock (AP5)
+              "0.2.1": "1874e75e9d03bfbeebfeae325acf88ca6a974d5822724692e4c4de02e934a8db"},   # not announced on a TV
+    "screen-android": {"0.1.0": "ca0ed3254b118c77d3eb3b4ab28450ca4c285f629455d21f36c63264ea45b555",   # capture, on, keep-on (AP5)
+                       "0.2.0": "caba54d60845f457f664044b7a1efbf994675435b0feb506463588ceb68497c6"},   # power.off and power.on on a TV
     "screen-desktop": {"0.1.0": "b9e4d997aea94bad5a8bb4b6c38afd21c3025f216782172ffff8101ef7d26cb9"},   # a desktop screenshot (P5)
     "shell": {"0.1.0": "df540c027d5e5da20fa01465b0426033570f62fe8b59a6cc2edcc10f574817b7",
               "0.2.0": "95a8ed17f73d6d3e5baa8107031c8ff1b5ed7ed3230accb1493c37372259f633",
@@ -608,7 +618,8 @@ RECORDED = {
     "signin": {"0.1.0": "4d88796630a35bd582b770a7ce967db706c5fd31fb2f50a5bf726c0ed16ba773"},   # sign-in for claude.ai connectors: OAuth for the door (cutover O1)
     "sms": {"0.1.0": "4100a8e434df14f9f46ddd4667b37e82acc30e66e5a9b0343ab487cc62c75372",   # AP3
             "0.1.1": "1fc3002fcc08228936cf2862a9fcdcdc0de43118ad3daabb5e014c5d8684c027",   # names sms.received (AP7)
-            "0.1.2": "f0c5c56e3497bd15f9f8aac68c9eb7eecf5c377c838453a05c832df4f772c92f"},   # says so before the first unlock (AP8)
+            "0.1.2": "f0c5c56e3497bd15f9f8aac68c9eb7eecf5c377c838453a05c832df4f772c92f",   # says so before the first unlock (AP8)
+            "0.1.3": "b044b8ae65b777f7cfc9daf13366791e993891b33f77ee5305fbb1650eca3c0c"},   # not announced on a TV
     "sound-android": {"0.1.0": "bd87cf134638d18ae8e91520805709e32ad19fbdd4aa43cd15439d6c962d88e3"},   # AP2
     "tasks": {"0.1.0": "f06470a87c507333a42b52987e82fbd3cb63ec01cdc3c3c891cc2a8046116230",   # tasks, projects and concepts: live's task, project and concept plugins (cutover P1)
               "0.1.1": "4dcf0eb9cb13cb4f0fe10d6d641af64ff5c592a7fa61d6236a4deebc5cf8e6ef"},   # ticket-sweep reports with notify.send, not the house agent (the Rookie repo)
@@ -775,11 +786,11 @@ async def before_brief_54(tmp_path, monkeypatch):
     host, port = await hub.serve("127.0.0.1", 0)
     alice = hub.auth.create_user("Alice", "a password")["guid"]
     assert {p["name"]: p["version"] for p in hub.plugins.list()} == {
-        "access-android": "0.1.0", "agent-runs": "0.2.0", "agents-claude-code": "0.6.0", "app-android": "0.2.1", "appliance": "0.1.2",
-        "battery": "0.3.0", "browser": "0.4.1", "calendar": "0.1.1", "call": "0.1.1", "clipboard-android": "0.1.0", "clock": "0.1.0", "contact": "0.1.1", "discord": "0.2.0",
-        "file": "0.1.0", "firmware": "0.1.0", "hid-android": "0.1.0", "hid-desktop": "0.1.0", "huddle": "0.1.1", "knowledge": "0.1.0", "location": "0.1.0", "media-android": "0.1.0",
+        "access-android": "0.1.0", "agent-runs": "0.2.0", "agents-claude-code": "0.6.0", "app-android": "0.2.2", "appliance": "0.1.2",
+        "battery": "0.3.1", "browser": "0.4.1", "calendar": "0.1.2", "call": "0.1.2", "clipboard-android": "0.1.0", "clock": "0.1.1", "contact": "0.1.2", "discord": "0.2.0",
+        "file": "0.1.0", "firmware": "0.1.0", "hid-android": "0.2.0", "hid-desktop": "0.1.0", "huddle": "0.1.1", "knowledge": "0.1.0", "location": "0.1.1", "media-android": "0.1.0",
         "net": "0.1.0",
-        "notification-android": "0.2.0", "notification-desktop": "0.1.0", "notify": "0.1.0", "phone": "0.2.0", "screen-android": "0.1.0", "screen-desktop": "0.1.0", "shell": "0.2.0", "signin": "0.1.0", "sms": "0.1.2",
+        "notification-android": "0.2.0", "notification-desktop": "0.1.0", "notify": "0.1.0", "phone": "0.2.1", "screen-android": "0.2.0", "screen-desktop": "0.1.0", "shell": "0.2.0", "signin": "0.1.0", "sms": "0.1.3",
         "sound-android": "0.1.0", "tasks": "0.1.1", "telegram": "0.2.0", "tv": "0.1.1", "tv-roku": "0.1.0", "ui-android": "0.1.0",
         "whiteboard": "0.1.0", "worker": "0.1.0"}
     worker = Worker(tmp_path / "box", f"http://{host}:{port}", name="box", macs=[], knock_every=0.02)

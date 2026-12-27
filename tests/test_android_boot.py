@@ -52,6 +52,9 @@ class Android:
     def getPackageManager(self):
         return self
 
+    def hasSystemFeature(self, name):
+        return False            # a phone
+
     def queryIntentActivities(self, intent, flags):
         self.asked_flags.append(flags)
         out = [types.SimpleNamespace(activityInfo=types.SimpleNamespace(
