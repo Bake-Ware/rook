@@ -326,6 +326,7 @@ object Bridge {
         Manifest.permission.READ_CALL_LOG -> "the call log"
         Manifest.permission.CALL_PHONE -> "phone calls"
         Manifest.permission.READ_CONTACTS -> "contacts"
+        Manifest.permission.RECORD_AUDIO -> "the microphone"
         Manifest.permission.READ_CALENDAR, Manifest.permission.WRITE_CALENDAR -> "the calendar"
         else -> permission.substringAfterLast('.')
     }

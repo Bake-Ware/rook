@@ -97,7 +97,7 @@ class Rig:
 def test_a_new_hub_has_the_default_plugins_and_a_restart_keeps_them(tmp_path):
     hub = Hub(tmp_path / "hub")
     listed = hub.plugins.list()
-    assert [p["name"] for p in listed] == ["access-android", "agent-runs", "agents-claude-code", "app-android", "appliance", "battery", "browser", "calendar", "call", "clipboard-android", "clock", "contact", "discord", "file", "firmware", "hid-android", "hid-desktop", "huddle", "knowledge", "location", "media-android", "net", "notification-android", "notification-desktop", "notify", "phone", "screen-android", "screen-desktop", "shell", "signin", "sms", "sound-android", "tasks", "telegram", "tv", "tv-roku", "ui-android", "whiteboard", "worker"]
+    assert [p["name"] for p in listed] == ["access-android", "agent-runs", "agents-claude-code", "app-android", "appliance", "battery", "browser", "calendar", "call", "clipboard-android", "clock", "contact", "discord", "file", "firmware", "hid-android", "hid-desktop", "huddle", "knowledge", "location", "media-android", "net", "notification-android", "notification-desktop", "notify", "phone", "screen-android", "screen-desktop", "shell", "signin", "sms", "sound-android", "tasks", "telegram", "tv", "tv-roku", "ui-android", "voice-android", "whiteboard", "worker"]
     runs = listed[1]
     tvs = {p["name"]: p for p in listed if p["name"] in ("appliance", "tv", "tv-roku")}
     firmware = next(p for p in listed if p["name"] == "firmware")
@@ -108,14 +108,16 @@ def test_a_new_hub_has_the_default_plugins_and_a_restart_keeps_them(tmp_path):
     signin = next(p for p in listed if p["name"] == "signin")
     browser = next(p for p in listed if p["name"] == "browser")
     files = next(p for p in listed if p["name"] == "file")
+    voice = next(p for p in listed if p["name"] == "voice-android")
     assert all(p["worker"] and p["caps"] == [] and not p["site"] for p in listed
-               if p not in (runs, firmware, tasks, knowledge, signin, browser, files, *tvs.values(), *workbench, *bridges.values()))    # worker parts only
+               if p not in (runs, firmware, tasks, knowledge, signin, browser, files, voice, *tvs.values(), *workbench, *bridges.values()))    # worker parts only
     assert not runs["worker"] and not runs["site"] and runs["caps"] == ["agent.follow", "agent.report", "agent.runs",
                                                                          "agent.send", "agent.skill", "agent.start",
                                                                          "agent.stop"]   # F1, F2; agent.skill from the house agent's plugin
     assert not any(p["name"] in ("agents", "attention", "speech", "remote-voice") for p in listed)   # Rookie's (the Rookie repo)
     assert browser["worker"] and browser["caps"] == ["browser.watch.keep"] and not browser["site"]   # a standing watch (cutover B3)
     assert files["worker"] and files["caps"] == ["file.send"] and not files["site"]    # from one worker to another (25 Dec)
+    assert voice["worker"] and voice["caps"] == ["voice.ask", "voice.speak"] and not voice["site"]    # voice.tts's audio to a phone
     assert not signin["worker"] and signin["caps"] == [] and not signin["site"]        # signin: HTTP paths alone (O1)
     assert hub.plugins.paths["/token"][0] == "signin" and "/.well-known/oauth-protected-resource" in hub.plugins.paths
     assert not any(p["worker"] or p["site"] for p in bridges.values())                  # but the bridges: the hub's (P4)
@@ -137,7 +139,7 @@ def test_a_new_hub_has_the_default_plugins_and_a_restart_keeps_them(tmp_path):
 
     again = Hub(tmp_path / "hub")                       # present: loaded as installed, nothing reinstalled
     assert {p["name"]: p["guid"] for p in again.plugins.list()} == first
-    assert len(list((tmp_path / "hub" / "plugins").iterdir())) == 39
+    assert len(list((tmp_path / "hub" / "plugins").iterdir())) == 40
     again.close()
 
 
@@ -160,7 +162,7 @@ def test_a_plugin_a_person_installed_in_a_defaults_place_is_kept(tmp_path):
                                                                      "notification-desktop": "0.1.0", "notify": "0.1.0",
                                                                      "phone": "0.2.1", "screen-android": "0.2.0", "screen-desktop": "0.1.0", "shell": "9.0.0", "signin": "0.1.0", "sms": "0.1.3",
                                                                      "sound-android": "0.1.0", "tasks": "0.1.1", "telegram": "0.2.0", "tv": "0.1.1", "tv-roku": "0.1.0",
-                                                                     "ui-android": "0.1.0", "whiteboard": "0.1.0", "worker": "0.1.0"}
+                                                                     "ui-android": "0.1.0", "voice-android": "0.1.0", "whiteboard": "0.1.0", "worker": "0.1.0"}
     again.close()
 
 
@@ -169,7 +171,7 @@ def test_a_data_directory_made_before_the_default_plugins_gets_them_on_its_next_
     (tmp_path / "hub").mkdir()
     sqlite3.connect(tmp_path / "hub" / "hub.db").close()
     hub = Hub(tmp_path / "hub")
-    assert [p["name"] for p in hub.plugins.list()] == ["access-android", "agent-runs", "agents-claude-code", "app-android", "appliance", "battery", "browser", "calendar", "call", "clipboard-android", "clock", "contact", "discord", "file", "firmware", "hid-android", "hid-desktop", "huddle", "knowledge", "location", "media-android", "net", "notification-android", "notification-desktop", "notify", "phone", "screen-android", "screen-desktop", "shell", "signin", "sms", "sound-android", "tasks", "telegram", "tv", "tv-roku", "ui-android", "whiteboard", "worker"]
+    assert [p["name"] for p in hub.plugins.list()] == ["access-android", "agent-runs", "agents-claude-code", "app-android", "appliance", "battery", "browser", "calendar", "call", "clipboard-android", "clock", "contact", "discord", "file", "firmware", "hid-android", "hid-desktop", "huddle", "knowledge", "location", "media-android", "net", "notification-android", "notification-desktop", "notify", "phone", "screen-android", "screen-desktop", "shell", "signin", "sms", "sound-android", "tasks", "telegram", "tv", "tv-roku", "ui-android", "voice-android", "whiteboard", "worker"]
     hub.close()
 
 
@@ -232,7 +234,7 @@ async def serves(tmp_path):
                 assert record[cap_name]["description"] == cap.description
                 assert record[cap_name]["schema"] == cap.schema
                 assert record[cap_name]["returns"] == ("stream" if cap.opens_stream else "result")
-        assert {p["name"] for p in rig.hub.get_worker(rig.guid)["plugins"]} == {"access-android", "agents-claude-code", "app-android", "appliance", "battery", "browser", "calendar", "call", "clipboard-android", "clock", "contact", "file", "hid-android", "hid-desktop", "location", "media-android", "net", "notification-android", "notification-desktop", "phone", "screen-android", "screen-desktop", "shell", "sms", "sound-android", "tv", "ui-android", "worker"}
+        assert {p["name"] for p in rig.hub.get_worker(rig.guid)["plugins"]} == {"access-android", "agents-claude-code", "app-android", "appliance", "battery", "browser", "calendar", "call", "clipboard-android", "clock", "contact", "file", "hid-android", "hid-desktop", "location", "media-android", "net", "notification-android", "notification-desktop", "phone", "screen-android", "screen-desktop", "shell", "sms", "sound-android", "tv", "ui-android", "voice-android", "worker"}
 
         # shell.exec: argv with no shell; cmd in sh, with a pipe; the code; stdin; env; cwd.
         assert await rig.ok("shell.exec", argv=["echo", "a b", "$HOME"]) == \
@@ -513,13 +515,13 @@ async def older_core(tmp_path, monkeypatch):
         after = kept(data)
         assert after == before                                           # core makes no record of its own at that start
         rows = plugin_rows(data)
-        assert len(list((data / "plugins").iterdir())) == 39   # one copy per plugin: shell 0.1.0's is gone
+        assert len(list((data / "plugins").iterdir())) == 40   # one copy per plugin: shell 0.1.0's is gone
 
         # A second start with nothing new changes nothing.
         hub = Hub(data, vault_key_file=key)
         hub.close()
         assert plugin_rows(data) == rows and kept(data) == after
-        assert len(list((data / "plugins").iterdir())) == 39
+        assert len(list((data / "plugins").iterdir())) == 40
     finally:
         worker.stop()
         await asyncio.wait_for(asyncio.gather(task, return_exceptions=True), 30)
@@ -630,6 +632,7 @@ RECORDED = {
            "0.1.1": "db5fc30a9c6acbbe676ec38e3d3fbd70555a3f8fda0ca0f022877a33696b33e4"},  # import05.py: the live TVs' learned MACs at cutover (G4)
     "tv-roku": {"0.1.0": "8e1e7a802f81dd1318602da0ee76e84fd92832c4710e51b87f12cc1f0a20b711"},   # Roku players and TVs as appliances, over ECP by net.http (T1)
     "ui-android": {"0.1.0": "08679bb6e1d711a96d0899a8879f850f9b8d4518067eadfaf080c91342152d9e"},   # the screen by its labels (AP5)
+    "voice-android": {"0.1.0": "feab902a4a191faa9960bf82cdf2955db4aed311f125a09f1d2cdfdfe6beb0f5"},   # speaking aloud on the phone, and listening for the answer (0.5's voice-android)
     "whiteboard": {"0.1.0": "dbb52476317225b056b5b96cd24249a48868a075a782bbb6446abf227734c38b"},   # live's whiteboards, and their import (cutover P3)
     "worker": {"0.1.0": "451d156a0e1d8df3db76493f3626f89bba69e4cff287ccab8ad84abac1444dc0"},
 }
@@ -792,7 +795,7 @@ async def before_brief_54(tmp_path, monkeypatch):
         "file": "0.1.0", "firmware": "0.1.0", "hid-android": "0.2.0", "hid-desktop": "0.1.0", "huddle": "0.1.1", "knowledge": "0.1.0", "location": "0.1.1", "media-android": "0.1.0",
         "net": "0.1.0",
         "notification-android": "0.3.0", "notification-desktop": "0.1.0", "notify": "0.1.0", "phone": "0.2.1", "screen-android": "0.2.0", "screen-desktop": "0.1.0", "shell": "0.2.0", "signin": "0.1.0", "sms": "0.1.3",
-        "sound-android": "0.1.0", "tasks": "0.1.1", "telegram": "0.2.0", "tv": "0.1.1", "tv-roku": "0.1.0", "ui-android": "0.1.0",
+        "sound-android": "0.1.0", "tasks": "0.1.1", "telegram": "0.2.0", "tv": "0.1.1", "tv-roku": "0.1.0", "ui-android": "0.1.0", "voice-android": "0.1.0",
         "whiteboard": "0.1.0", "worker": "0.1.0"}
     worker = Worker(tmp_path / "box", f"http://{host}:{port}", name="box", macs=[], knock_every=0.02)
     task = asyncio.create_task(worker.run())

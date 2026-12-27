@@ -156,6 +156,7 @@ async def scenario(tmp_path):
                 "task.get", "task.handoff", "task.history", "task.link", "task.list", "task.release",  # plugin (P1)
                 "task.request_signoff", "task.search", "task.signoff", "task.signoff.list", "task.update",
                 "telegram.link", "telegram.post", "telegram.run", "telegram.send", "telegram.status", "telegram.unlink",  # the bots (P4)
+                "voice.ask", "voice.speak",                                                        # speaking on the phone
                 "whiteboard.clear", "whiteboard.read", "whiteboard.write"]                         # whiteboards (P3)
             failed, matched = await tool(session, "caps", match="join")
             assert [(g["worker"], [c["name"] for c in g["caps"]]) for g in matched["caps"]] == [
