@@ -24,8 +24,9 @@ import kotlin.concurrent.thread
  * The microphone is open only during a call. rook_talk.py speaks the server's protocol; this has the button, the
  * microphone and the speaker.
  *
- * The server's address and the button are kept here, set on the TV build's screen. The accessibility service ([Hands])
- * sees the remote's keys only while a button is set (or being chosen), as every key then waits for it.
+ * The server's address and the button are kept here, set on the TV build's screen. Until both are set
+ * this does nothing: the accessibility service ([Hands]) sees the remote's keys only then (or while a button is
+ * being chosen), as every key waits for it.
  */
 object Talk {
     private const val TAG = "RookTalk"
@@ -42,8 +43,14 @@ object Talk {
     fun server(context: Context): String? = prefs(context).getString("server", null)
     fun button(context: Context): Int = prefs(context).getInt("button", 0)
 
+    /** Whether voice chat has both its server and its button. */
+    private fun ready(context: Context) = button(context) != 0 && !server(context).isNullOrBlank()
+
     /** The voice server's address, as http(s)://host:port; null or blank: none. */
-    fun server(context: Context, address: String?) = prefs(context).edit().putString("server", address).apply()
+    fun server(context: Context, address: String?) {
+        prefs(context).edit().putString("server", address).apply()
+        filter()
+    }
 
     /** The next key pressed on the remote becomes the button, and `then` hears it; Back leaves it with none. */
     fun choose(context: Context, then: (Int) -> Unit) {
@@ -60,9 +67,9 @@ object Talk {
     internal fun filter() {
         val hands = Hands.service() ?: return
         val key = AccessibilityServiceInfo.FLAG_REQUEST_FILTER_KEY_EVENTS
-        hands.serviceInfo = hands.serviceInfo?.apply {
-            flags = if (chosen != null || button(hands) != 0) flags or key else flags and key.inv()
-        }
+        val on = chosen != null || ready(hands)
+        hands.serviceInfo = hands.serviceInfo?.apply { flags = if (on) flags or key else flags and key.inv() }
+        if (!on) call?.end()                            // no key could end it any more
     }
 
     /** A key of the remote: whether this took it. */
@@ -77,16 +84,14 @@ object Talk {
         when {
             chosen != null -> if (code in NEEDED) return false else chosen?.invoke(code)
             now != null && (code == button(context) || code == KeyEvent.KEYCODE_BACK) -> now.end()
-            code == button(context) -> start(context)
+            code == button(context) && ready(context) -> start(context, server(context)!!)
             else -> return false
         }
         held = code
         return true
     }
 
-    private fun start(context: Context) {
-        val server = server(context)
-        if (server.isNullOrBlank()) return Banner.say("Rook has no voice server: set its address in the Rook app", 6)
+    private fun start(context: Context, server: String) {
         val next = Call(context, server)
         call = next
         Banner.say("Connecting")

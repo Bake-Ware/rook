@@ -141,8 +141,9 @@ class MainActivity : Activity() {
             "Name on the hub: ${RookWorker.identity(this)?.second ?: "none until someone approves it on the hub's Workers page"}\n" +
             "Accessibility service: ${if (Hands.on()) "on" else "off, so agents can't press keys or see the screen (Settings > Accessibility > Rook)"}\n" +
             "Voice chat: " + when (val button = Talk.button(this)) {
-                0 -> "no button"
-                else -> "${KeyEvent.keyCodeToString(button).removePrefix("KEYCODE_")} starts and ends it, Back ends it too"
+                0 -> "off, it needs a button"
+                else -> if (Talk.server(this).isNullOrBlank()) "off, it needs its server's address"
+                    else "${KeyEvent.keyCodeToString(button).removePrefix("KEYCODE_")} starts and ends it, Back ends it too"
             } + if (choosing) ". Press the button you want now, or Back for none" else ""
     }
 }
