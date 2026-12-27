@@ -11,6 +11,7 @@ import android.os.Build
 import android.os.Bundle
 import android.os.SystemClock
 import android.view.Display
+import android.view.KeyEvent
 import android.view.accessibility.AccessibilityEvent
 import android.view.accessibility.AccessibilityNodeInfo
 import android.view.accessibility.AccessibilityWindowInfo
@@ -60,6 +61,7 @@ class Hands : AccessibilityService() {
         changed()
         Bridge.handsChanged()
         if (Banner.here(this)) Banner.draw()      // what was up when the worker stopped comes back
+        Talk.filter()
     }
 
     override fun onUnbind(intent: android.content.Intent?): Boolean {
@@ -84,6 +86,9 @@ class Hands : AccessibilityService() {
     override fun onAccessibilityEvent(event: AccessibilityEvent?) = changed()
 
     override fun onInterrupt() {}
+
+    /** Only while a button is set for voice chat ([Talk]). */
+    override fun onKeyEvent(event: KeyEvent) = Talk.key(this, event)
 
     // ---- reading ----
 
@@ -349,6 +354,8 @@ class Hands : AccessibilityService() {
 
         /** The accessibility service's own context, for an overlay that keeps the screen on (Awake). */
         internal fun context(): android.content.Context? = instance
+
+        internal fun service(): AccessibilityService? = instance
 
         @JvmStatic fun now(): Long = SystemClock.uptimeMillis()
 

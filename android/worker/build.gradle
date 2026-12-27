@@ -60,7 +60,7 @@ chaquopy {
             srcDir "src/main/python"
             srcDir new File(repo, "core/python")
             srcDir new File(repo, "protocol/python")
-            include "rook_android.py", "rook_worker.py", "rook_link.py", "rook_protocol.py", "rook_net.py"
+            include "rook_android.py", "rook_talk.py", "rook_worker.py", "rook_link.py", "rook_protocol.py", "rook_net.py"
         }
     }
 }
