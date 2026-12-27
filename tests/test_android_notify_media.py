@@ -8,6 +8,7 @@ notification's action hold; and none of 0.5's bounds is kept."""
 
 import asyncio
 import json
+import time
 
 import pytest
 
@@ -106,6 +107,7 @@ def test_a_cards_expires_at_goes_to_the_phone_and_no_note_says_it_is_not_kept():
 
     java = fake_java()
     java.jclass = {"systems.bake.rook.core.worker.Cards": Cards,
+                   "systems.bake.rook.core.worker.Bridge": java.jclass("systems.bake.rook.core.worker.Bridge"),
                    "android.os.Build$VERSION": type("V", (), {"SDK_INT": 30})}.__getitem__
     plugin = part("notification-android", java)
     assert plugin["card"]({"id": "a", "text": "t", "expires_at": 1900000000.5})["expires_at"] == 1900000000.5
@@ -115,6 +117,36 @@ def test_a_cards_expires_at_goes_to_the_phone_and_no_note_says_it_is_not_kept():
     assert reply == {"id": "a1", "new": True}
     assert json.loads(sent[0])["expires_at"] == 1900000000
     assert "not kept" not in plugin["CAPS"]["notification.post"].schema["properties"]["expires_at"]["description"]
+
+
+def test_on_a_tv_a_notification_is_a_banner_that_stays_or_goes_after_its_seconds():
+    sent = []
+
+    class Cards:
+        @staticmethod
+        def card(text):
+            sent.append(json.loads(text))
+            return json.dumps({"id": sent[-1]["id"], "new": True})
+
+    java = fake_java(tv=True)
+    bridge = java.jclass("systems.bake.rook.core.worker.Bridge")
+    bridge.hands = lambda cap: None
+    java.jclass = {"systems.bake.rook.core.worker.Cards": Cards, "systems.bake.rook.core.worker.Bridge": bridge}.__getitem__
+    caps = part("notification-android", java)["CAPS"]
+    assert sorted(caps) == AP4["notification-android"]
+    post = caps["notification.post"].handler
+    assert asyncio.run(post({"id": "build", "text": "Building: 3 of 5"})) == {"id": "build", "new": True}
+    assert sent[-1] == {"id": "build", "text": "Building: 3 of 5", "source": "", "expires_at": 0}
+    before = time.time()
+    assert asyncio.run(post({"text": "Tea", "title": "Kitchen", "seconds": 90}))["id"] == sent[-1]["id"] != "build"
+    assert sent[-1]["source"] == "Kitchen" and before + 90 <= sent[-1]["expires_at"] <= time.time() + 90
+    for args, why in (({"text": "a", "seconds": 0}, "seconds must be"), ({"text": "a", "actions": ["yes"]}, "takes no argument actions"),
+                      ({"text": " "}, "text must be")):
+        with pytest.raises(ValueError, match=why):
+            asyncio.run(post(args))
+    bridge.hands = lambda cap: "Rook's accessibility service is off"
+    with pytest.raises(ValueError, match="is off"):
+        asyncio.run(post({"text": "a"}))
 
 
 def test_picking_a_notifications_action_and_a_media_session():

@@ -59,6 +59,7 @@ class Hands : AccessibilityService() {
         _live.value = true
         changed()
         Bridge.handsChanged()
+        if (Banner.here(this)) Banner.draw()      // what was up when the worker stopped comes back
     }
 
     override fun onUnbind(intent: android.content.Intent?): Boolean {
