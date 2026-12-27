@@ -10,7 +10,6 @@ import types
 
 import pytest
 
-from rook_hub import journal
 from rook_hub.library import Error
 from rook_hub.plugins import DEFAULTS
 from test_default_plugins import Rig, until
@@ -200,8 +199,6 @@ def test_ask_listens_after_the_last_part_and_the_answer_comes_back_written_down(
     async def test(speak, rig):
         got = (await speak("voice.ask", text=text, reply_timeout=5))["result"]
         assert got["spoken"] is True and got["reply_state"] == "received" and got["reply"]["text"] == "Yes please."
-        kept = [e for e in journal.read(rig.hub, kind="call") if e["cap"] == "voice-android.ask"]
-        assert kept and all("not kept" in e["result"]["result"]["audio"] for e in kept)
     phone(tmp_path, app, test)
     assert [s["listen_ms"] for s in app.said] == [0] * (len(app.said) - 1) + [5000] and len(app.said) > 1
     assert app.heard_text == "Yes please."

@@ -11,7 +11,7 @@ that uses Android's own speech.
 Long text goes in parts of about 17 seconds, cut at sentence ends, each sent as soon as its audio is made, so
 speaking starts with the first. The phone keeps a message's parts together and says one message at a time.
 
-The recording of an answer is not kept by the hub (plugin.json, `unkept`); what it said is, as any result.
+The journal keeps the recording of an answer, as it keeps any result.
 
 Changed from 0.5: `timeout` is gone (Bake, 17 November), and so is `chat`, which showed the line in the old
 app's own chat."""
