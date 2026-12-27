@@ -22,4 +22,5 @@ services:
       - "${RING_FOLDER}/state:${RING_FOLDER}/state"
       - "${RING_FOLDER}/cache:${RING_FOLDER}/cache"
     logging:
+      driver: json-file
       options: {max-size: "5m", max-file: "2"}
