@@ -146,6 +146,24 @@ def test_long_text_goes_in_parts_of_one_message_and_only_the_first_interrupts(tm
     assert [s["interrupt"] for s in app.said] == [True] + [False] * (len(app.said) - 1)
 
 
+def test_a_volume_goes_on_with_every_part_and_a_phone_refuses_it(tmp_path):
+    app, sent = App(), []
+
+    async def test(speak, rig):
+        real = rig.hub.call
+
+        async def call(worker, cap, args, *rest, **more):
+            if cap == "voice.speak" and worker != "hub":
+                sent.append(args.get("volume"))
+            return await real(worker, cap, args, *rest, **more)
+        rig.hub.call = call
+        reply = await speak("voice.speak", text="This is not a short sentence at all. " * 10, volume=0)
+        assert reply["type"] == "error" and "takes no argument volume" in reply["message"]
+        await speak("voice.speak", text="Hello.")
+    phone(tmp_path, app, test)
+    assert set(sent[:-1]) == {0} and sent[-1] is None and [s["text"] for s in app.said] == ["Hello."]
+
+
 def test_without_the_voice_server_the_phone_says_it_itself_and_the_reply_says_why(tmp_path):
     app = App()
 
