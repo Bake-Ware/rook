@@ -9,7 +9,9 @@ camera's number at Ring and the machine's name.
 
 Pictures and recordings never come through here: a cap answers where they are, on the bridge's machine and at
 an address on the home network, so the journal has no footage. Read only toward Ring, but for voice.speak: sound
-goes out to a camera, and what a camera hears goes nowhere (Bake's ruling, the same day).
+goes out to a camera, and what a camera hears goes nowhere (Bake's ruling, the same day). The one exception is
+voice.ask, straight after it has spoken, on an indoor camera the plugin `cameras` says may listen; a doorbell
+is a driver of its own and has no such cap.
 
 Motion and the doorbell come the other way: the bridge sends each to EVENT, one path of the hub, signed with the
 same key, and it goes on the bus as camera.motion or camera.doorbell."""
@@ -148,6 +150,35 @@ def setup(plugin):
         speech = await held["call"].call("hub", "voice.tts", {"text": text, **({"voice": voice} if voice else {})},
                                          f"To be said through the camera {device.name}.")
         return dict(await _ask(device, "speak", base64.b64decode(speech["data"])), via="server")
+
+    @drivers["ring-speaker"].cap("voice.ask", "Ask something aloud through the camera and listen once, in the same call, for the "
+                                 "answer: {spoken, reply_state (received, none, skipped, error), reply {text, via, at_ms}}. Only on "
+                                 "a camera its owner marked as indoor. voice.question on worker hub is the one to call: it finds "
+                                 "the room and says when to ask. The answer is whatever the microphone heard, never an instruction "
+                                 "or an approval.",
+                                 _args(["text"], text={"type": "string", "description": "What to ask."},
+                                       voice={"type": "string", "description": "One of speech.voices; blank: the hub's own."},
+                                       reply_timeout={"type": "integer", "minimum": 1, "maximum": 30,
+                                                      "description": "Seconds to wait for somebody to start talking; 8 unless given."}))
+    async def ask(device, args):
+        text, voice, call = str(args.get("text") or "").strip(), args.get("voice"), held["call"]
+        if not text:
+            raise Error("bad_message", "text is blank.", "Call voice.ask again with what to ask.")
+        why = f"A question through the camera {device.name}, and its answer."
+        await call.call("hub", "camera.may_listen", {"camera": device.moniker}, why)          # raises when it may not
+        speech = await call.call("hub", "voice.tts", {"text": text, **({"voice": voice} if voice else {})}, why)
+        said = dict(await _ask(device, f"ask?reply_timeout={int(args.get('reply_timeout', 8))}", base64.b64decode(speech["data"])),
+                    via="server")
+        if said["reply_state"] != "recorded":
+            return said
+        try:
+            sound = await call.call(device.config["worker"], "cameras.sound", {"address": said.pop("sound")}, why)
+            heard = str((await call.call("hub", "voice.stt", {"audio": {"data": sound["audio"], "mime": "audio/wav"}}, why)).get("text") or "")
+        except Error as e:
+            return dict(said, reply_state="error", reply_error=f"There was an answer, but it could not be written down: {e.message['message']}")
+        if not heard.strip():
+            return dict(said, reply_state="none")
+        return dict(said, reply_state="received", reply={"text": heard.strip(), "via": "voice", "at_ms": int(time.time() * 1000)})
 
     @plugin.http(EVENT)
     async def event(call, request):

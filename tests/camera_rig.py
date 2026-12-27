@@ -1,6 +1,7 @@
 """What the camera tests share: a hub with one worker, a model at home and other small doors, and made-up clips."""
 
 import asyncio
+import base64
 import contextlib
 import http.server
 import json
@@ -97,9 +98,31 @@ class Model:
         self.url = f"http://127.0.0.1:{serve(self._answer)}/v1"
 
     def _answer(self, method, path, headers, body):
-        self.asked.append((path, json.loads(body)))
+        self.asked.append((path, asked := json.loads(body)))
+        if callable(self.says):
+            return 200, "application/json", json.dumps({"choices": [{"message": {"content": json.dumps(self.says(asked))}}]}).encode()
         content = self.says if isinstance(self.says, str) else json.dumps(self.says)
         return 200, "application/json", json.dumps({"choices": [{"message": {"content": content}}]}).encode()
+
+
+class Rooms:
+    """What a Model says to camera.find: how many people are in which picture. `people`: JPEG bytes -> how many."""
+
+    def __init__(self, folder, *names):
+        self.people, self.pictures = {}, {}
+        for n, name in enumerate(names):                # a picture of its own for each room
+            path = folder / f"{name}.jpg"
+            ffmpeg("-f", "lavfi", "-i", f"color=0x{(n + 1) * 40:02x}6040:s=320x180", "-frames:v", "1", path)
+            self.pictures[name] = path.read_bytes()
+
+    def put(self, **people):
+        self.people = {self.pictures[name]: count for name, count in people.items()}
+
+    def __call__(self, asked):
+        content = asked["messages"][1]["content"]
+        picture = next(base64.b64decode(p["image_url"]["url"].split(",")[1]) for p in content if p["type"] == "image_url")
+        count = self.people.get(picture, 0)
+        return {"people": count, "doing": "Somebody sits there." if count else "", "sure": True}
 
 
 def ffmpeg(*args):

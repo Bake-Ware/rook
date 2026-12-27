@@ -41,14 +41,27 @@ function answer(response, status, value) {
   response.end(JSON.stringify(value));
 }
 
-async function speak(id, wav) {
+async function withFile(wav, use) {
   const file = join(tmpdir(), `ring-${randomUUID()}.wav`);
   try {
     await writeFile(file, wav, { mode: 0o600 });
-    return await ring.speak(id, file);
+    return await use(file);
   } finally {
     await rm(file, { force: true });
   }
+}
+
+/** The sound of an answer, in memory only: fetched once, or gone after a minute. */
+const answers = new Map();
+
+async function ask(id, wav, patience) {
+  const { answer: heard, ...said } = await withFile(wav, (file) => ring.ask(id, file, patience));
+  if (!said.spoken) return { ...said, reply_state: 'skipped' };
+  if (!heard) return { ...said, reply_state: 'none' };
+  const path = `/answers/${randomUUID()}.wav`;
+  answers.set(path, heard);
+  setTimeout(() => answers.delete(path), 60000).unref();
+  return { ...said, reply_state: 'recorded', sound: `http://127.0.0.1:${settings.port}${path}?key=${sign(doorKey(), path)}` };
 }
 
 /** An address other programs on the home network can open, with a key good for that one thing. */
@@ -63,7 +76,8 @@ const CAMERA = {
   snapshot: async (id) => kept(await ring.snapshot(id)),
   events: async (id, bytes) => ring.events(id, json(bytes)),
   clip: async (id, bytes) => kept(await ring.clip(id, json(bytes))),
-  speak: (id, bytes) => speak(id, bytes),
+  speak: (id, bytes) => withFile(bytes, (file) => ring.speak(id, file)),
+  ask: (id, bytes, query) => ask(id, bytes, Number(query.get('reply_timeout')) || 8),
   live: (id) => {
     ring.find(id);
     return { address: address(`/live/${id}.ts`), format: 'mpegts, h264, no sound' };
@@ -98,10 +112,16 @@ async function handle(request, response) {
     if (!email || !password) throw new Refusal('bad_request', 'Ring needs the email address and the password.', 400);
     return answer(response, 200, await ring.signIn(email, password, code));
   }
-  const key = doorKey(), [, what, name] = /^\/(live|clips|stills)\/([\w-]+\.(?:ts|mp4|jpg))$/.exec(pathname) || [];
+  const key = doorKey(), [, what, name] = /^\/(live|clips|stills|answers)\/([\w-]+\.(?:ts|mp4|jpg|wav))$/.exec(pathname) || [];
   if (what && request.method === 'GET') {
     if (!key || !same(searchParams.get('key') || '', sign(key, pathname))) throw new Refusal('no_key', 'The key is missing or wrong.', 401);
     if (what === 'live') return live(response, name.slice(0, -3));
+    if (what === 'answers') {
+      const heard = answers.get(pathname);
+      if (!answers.delete(pathname)) throw new Refusal('gone', 'It was fetched already, or is too old.', 404);
+      response.writeHead(200, { 'Content-Type': 'audio/wav', 'Cache-Control': 'no-store' });
+      return response.end(heard);
+    }
     const file = await open(join(settings.cache, what, name)).catch(() => { throw new Refusal('gone', 'It is not in the cache any more.', 404); });
     response.writeHead(200, { 'Content-Type': what === 'clips' ? 'video/mp4' : 'image/jpeg', 'Cache-Control': 'no-store' });
     return pipeline(file.createReadStream(), response);
@@ -111,7 +131,7 @@ async function handle(request, response) {
   if (asked === 'POST /clear') return answer(response, 200, await ring.clear());
   const [, id, cap] = /^\/cameras\/(\d+)\/([a-z]+)$/.exec(pathname) || [];
   if (request.method !== 'POST' || !Object.hasOwn(CAMERA, cap || '')) throw new Refusal('not_found', 'There is nothing here.', 404);
-  answer(response, 200, await CAMERA[cap](id, await body(request)));
+  answer(response, 200, await CAMERA[cap](id, await body(request), searchParams));
 }
 
 const server = http.createServer((request, response) => handle(request, response).catch((e) => {

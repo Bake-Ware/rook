@@ -3,7 +3,10 @@
 On a real hub with a real worker that looks. The camera is of a plain, made-up kind: a picture at an address and,
 once, a recording; it is no Ring and nothing in the plugin knows it. The model is a stand-in that keeps what it was
 asked: the pictures are marked as untrusted footage, a recording comes as stills with their times, the answer comes
-back with the times it rests on, footage goes nowhere but home, and none of it is in the hub's data."""
+back with the times it rests on, footage goes nowhere but home, and none of it is in the hub's data.
+
+test_rooms is camera.find, voice.notify and voice.question on made-up cameras of three kinds: one that only has a
+picture, one that talks and listens, and one that is a worker of its own. tests/test_ring.py has the same with sound."""
 
 import asyncio
 import base64
@@ -12,7 +15,7 @@ import shutil
 
 import pytest
 
-from camera_rig import Model, Rig, doorstep, ffmpeg, serve
+from camera_rig import Model, Rig, Rooms, doorstep, ffmpeg, serve
 
 PLUGIN = pathlib.Path(__file__).resolve().parent.parent / "plugins" / "cameras"
 PLAIN = '''
@@ -26,6 +29,51 @@ def setup(plugin):
     @plain.cap("camera.clip", "A recording.", {"type": "object"})
     async def clip(device, args):
         return {"address": device.config["recordings"] + args["event"]}
+'''
+
+TALKER = '''
+def setup(plugin):
+    talker, said = plugin.driver("talker"), []
+    ANY = {"type": "object"}
+
+    @talker.cap("camera.status", "Its state.", ANY)
+    async def status(device, args):
+        return {"online": not device.config.get("off"), "doorbell": device.config.get("doorbell", False)}
+
+    @talker.cap("camera.snapshot", "A picture from now.", ANY)
+    async def snapshot(device, args):
+        return {"address": device.config["address"]}
+
+    @talker.cap("camera.events", "What happened.", ANY)
+    async def events(device, args):
+        return {"events": [{"event": "1", "at": device.config["moved"], "kind": "motion"}] if "moved" in device.config else []}
+
+    @talker.cap("voice.speak", "Speaks.", ANY)
+    async def speak(device, args):
+        said.append([device.name, "speak", args["text"]])
+        return {"spoken": True, "via": "server"}
+
+    @talker.cap("voice.ask", "Asks.", ANY)
+    async def ask(device, args):
+        said.append([device.name, "ask", args["text"], args["reply_timeout"]])
+        reply = device.config.get("reply")
+        return {"spoken": True, "via": "server", "reply_state": "received" if reply else "none",
+                **({"reply": {"text": reply, "via": "voice", "at_ms": 1}} if reply else {})}
+
+    @plugin.cap("talker.said", "What was said since the last time.", ANY)
+    def was_said(call, args):
+        was = said[:]
+        said.clear()
+        return was
+'''
+MOTE = '''
+from rook_worker import Cap
+
+
+async def live(args):
+    return {"address": ADDRESS}
+
+CAPS = {"camera.live": Cap("A live picture.", {"type": "object"}, live)}
 '''
 
 pytestmark = pytest.mark.skipif(not shutil.which("ffmpeg"), reason="needs ffmpeg")
@@ -45,7 +93,7 @@ async def scenario(tmp_path):
 
     async with Rig.up(tmp_path) as rig:
         installed = await rig.install(PLUGIN)
-        assert installed["caps"] == ["camera.look"]
+        assert sorted(installed["caps"]) == ["camera.find", "camera.look", "camera.may_listen", "voice.notify", "voice.question"]
         await rig.serves("cameras.look")
         await rig.plugin(tmp_path / "plain", "plain", PLAIN)
         at = f"http://127.0.0.1:{port}"
@@ -99,3 +147,113 @@ async def scenario(tmp_path):
         kept = rig.kept(tmp_path)
         assert b"A person set down a box." in kept
         assert still.read_bytes()[200:400] not in kept and base64.b64encode(still.read_bytes())[200:400] not in kept
+
+
+def test_rooms(tmp_path):
+    asyncio.run(rooms(tmp_path))
+
+
+async def rooms(tmp_path):
+    model = Model()
+    model.says = view = Rooms(tmp_path, "living", "study", "dining", "door")
+    film = tmp_path / "film.ts"
+    ffmpeg("-f", "lavfi", "-i", "color=0x808080:s=320x180:r=15:d=3", "-c:v", "libx264", film)
+    files = {f"/{name}": ("image/jpeg", data) for name, data in view.pictures.items()} | {"/film": ("video/mp2t", film.read_bytes())}
+    at = f"http://127.0.0.1:{serve(lambda method, path, *_: (200, *files[path]))}"
+
+    async with Rig.up(tmp_path) as rig:
+        await rig.install(PLUGIN)
+        await rig.plugin(tmp_path / "plain", "plain", PLAIN)
+        await rig.plugin(tmp_path / "talker", "talker", TALKER)
+        await rig.serves("cameras.person")
+
+        async def add(name, driver="talker", **config):
+            return (await rig.call("hub", "device.add", name=name, driver=driver, route="direct", config=config))["added"]["moniker"]
+
+        async def setting(**values):
+            for key, value in values.items():
+                await rig.call("hub", "setting.set", plugin="cameras", key=key, value=value)
+
+        async def said():
+            return await rig.call("hub", "talker.said")
+        living = await add("Living Room", address=f"{at}/living", moved="2026-12-27T18:00:00Z")
+        study = await add("Study", address=f"{at}/study", moved="2026-12-27T19:00:00.5+00:00", reply="The blue one.")
+        dining = await add("Dining Room", "plain-camera", address=f"{at}/dining")
+        door = await add("Door", address=f"{at}/door", doorbell=True)
+        await setting(eyes=rig.box, model_url=model.url, model="a-model")
+
+        # unmarked means no: nothing is looked at, and nothing listens
+        for cap, args in (("camera.find", {}), ("voice.notify", {"message": "Hello."}), ("voice.question", {"question": "Tea?"})):
+            assert "marked as indoor" in await rig.refused("hub", cap, "not_configured", **args)
+        assert "not marked" in await rig.refused("hub", "voice.question", "not_indoor", question="Tea?", device=study)
+        await rig.refused("hub", "camera.may_listen", "not_indoor", camera=study)
+        await rig.refused("hub", "camera.may_listen", "not_indoor", camera="nothing-here")
+        assert await said() == [] and model.asked == []
+
+        # nobody home; a door is a door, even when it was marked
+        notes = "The kitchen and dining room\ncan hear the living room camera."
+        await setting(indoor=f"{living}, study,Dining Room, Door", house_notes=notes, person="Sam")
+        view.put(door=1)
+        found = await rig.call("hub", "camera.find")
+        assert found["seen"] == [] and found["notes"] == notes and "Nobody" in found["why_not"]
+        assert [f["camera"] for f in found["not_looked"]] == [door] and "door" in found["not_looked"][0]["why"]
+        for cap, args in (("voice.notify", {"message": "Hello."}), ("voice.question", {"question": "Tea?"})):
+            told = await rig.call("hub", cap, **args)
+            assert told["where"] is None and told["spoken"] is False and "Nobody" in told["why_not"]
+        assert "at a door" in await rig.refused("hub", "voice.question", "not_indoor", question="Tea?", device=door)
+        assert await said() == []
+
+        # one person: said there, by name
+        view.put(living=1)
+        told = await rig.call("hub", "voice.notify", message="The wash is done.")
+        assert told["where"]["room"] == "Living Room" and told["where"]["people"] == 1 and told["where"]["at"]
+        assert (told["spoken"], told["why_not"], told["others_in_view"], told["notes"]) == (True, None, [], notes)
+        assert await said() == [["Living Room", "speak", "Sam. The wash is done."]]
+
+        # nobody answers: no answer, and no yes
+        told = await rig.call("hub", "voice.question", question="Blue or green?")
+        assert told["spoken"] is True and told["heard"] is None and told["speaker"] == "unknown" and "not a yes" in told["why_not"]
+        assert await said() == [["Living Room", "ask", "Sam. Blue or green?", 8]]
+
+        # two rooms: the latest motion first, and there somebody answers
+        view.put(living=2, study=1)
+        told = await rig.call("hub", "voice.question", question="Blue or green?")
+        assert told["where"]["room"] == "Study" and told["heard"] == "The blue one." and told["speaker"] == "unknown"
+        assert "never an approval" in told["about"] and [o["room"] for o in told["others_in_view"]] == ["Living Room"]
+        assert await said() == [["Study", "ask", "Sam. Blue or green?", 8]]
+
+        # a camera without sound sees somebody: the room and the notes, and nothing said; then through another one
+        view.put(dining=1)
+        for cap, args in (("voice.notify", {"message": "Hello."}), ("voice.question", {"question": "Tea?"})):
+            told = await rig.call("hub", cap, **args)
+            assert told["where"]["camera"] == dining and told["where"]["speaks"] is False and told["where"]["listens"] is False
+            assert told["spoken"] is False and "Dining Room" in told["why_not"] and told["notes"] == notes
+        assert await said() == []
+        looks = len(model.asked)
+        assert (await rig.call("hub", "voice.notify", message="Hello.", device=living))["spoken"] is True
+        assert await said() == [["Living Room", "speak", "Sam. Hello."]] and len(model.asked) == looks
+        await rig.refused("hub", "voice.notify", "bad_message", message=" ")
+
+        # a camera that is a worker of its own, with a live view alone; one that is off is named, and the rest looked at
+        mote = tmp_path / "mote"
+        mote.mkdir()
+        (mote / "plugin.json").write_text('{"name": "mote", "version": "1", "worker": {"python": {"module": "worker.py"}}}')
+        (mote / "worker.py").write_text(MOTE.replace("ADDRESS}", f"'{at}/film'}}"))
+        await rig.install(mote)
+        await rig.serves("camera.live")
+        await add("Attic", address=f"{at}/living", off=True)
+        await setting(indoor=f"{rig.box}, Attic")
+        model.says = {"people": 1, "doing": "", "sure": False}
+        found = await rig.call("hub", "camera.find")
+        assert [(s["camera"], s["sure"], s["speaks"]) for s in found["seen"]] == [(rig.box, False, False)]
+        assert [(f["room"], f["why"]) for f in found["not_looked"]] == [("Attic", "It is offline.")]
+
+        # the notes are in the caps' help, in one line, and gone when they are emptied
+        def helps():
+            return [c["description"] for c in rig.hub.plugins.descriptors() if c["name"] in ("camera.find", "voice.notify", "voice.question")]
+        assert all(h.endswith("notes: The kitchen and dining room can hear the living room camera.") for h in helps())
+        await setting(house_notes="")
+        await rig.call("hub", "camera.find")
+        assert not [h for h in helps() if "living room" in h]
+        kept = rig.kept(tmp_path)
+        assert not [p for p in view.pictures.values() if base64.b64encode(p)[200:400] in kept]

@@ -1,9 +1,10 @@
 // A Ring of our own for tests: node test/standin.mjs FOLDER [PORT]. It plays Ring's sign-in (with a code, and refresh
 // tokens good for one use), its history, recordings, snapshots, notifications and live calls (real WebRTC, by werift).
-// FOLDER holds live.mp4 (what a live view shows), still.jpg, <event>.mp4 for each recording and events.json, the history.
+// FOLDER holds live.mp4 (what a live view shows), still.jpg (or still-<camera>.jpg), <event>.mp4 for each recording and events.json, the history.
 // It prints its port.
 //   POST /control/push {camera, kind, event}   a motion, or a press of the doorbell
 //   GET  /control                              {tokens, calls: [{camera, open, heard}], asked: [requests]}
+//   POST /control/answer {camera, file}       somebody there answers: a 8 kHz mu-law file, a second after the camera has spoken
 //   GET  /control/heard/CAMERA                 what the camera's speaker played in its last call: 8 kHz mu-law
 import { spawn } from 'node:child_process';
 import { createHash, randomUUID } from 'node:crypto';
@@ -11,12 +12,12 @@ import { createSocket } from 'node:dgram';
 import { existsSync, readFileSync } from 'node:fs';
 import http from 'node:http';
 import { join } from 'node:path';
-import { MediaStreamTrack, RTCPeerConnection, RTCRtpCodecParameters, RtpPacket } from 'werift';
+import { MediaStreamTrack, RTCPeerConnection, RTCRtpCodecParameters, RtpHeader, RtpPacket } from 'werift';
 
 const [folder, port = 0] = process.argv.slice(2);
 const EMAIL = 'someone@example.com', PASSWORD = 'not a real password', CODE = '246810';
 let refresh = null, waiting = null;
-const pushes = [], asked = [], calls = [], tokens = { given: 0, refused: 0 };
+const answers = new Map(), pushes = [], asked = [], calls = [], tokens = { given: 0, refused: 0 };
 
 const camera = (id, kind, description, more = {}) => ({ id, kind, description, location_id: 'home',
   settings: { motion_detection_enabled: true, sheila_settings: { local_storage_enabled: false } }, alerts: { connection: 'online' }, battery_life: null, ...more });
@@ -89,6 +90,10 @@ const server = http.createServer(async (request, response) => {
     waiting = null;
     return json(response, {});
   }
+  if (pathname === '/control/answer') {
+    answers.set(given.camera, given.file && readFileSync(given.file));
+    return json(response, {});
+  }
   const heard = /^\/control\/heard\/(\d+)$/.exec(pathname);
   if (heard) return response.end(calls.findLast((call) => call.id === Number(heard[1]))?.heard);
   if (!pathname.startsWith('/control')) asked.push(`${request.method} ${pathname}`);
@@ -96,9 +101,11 @@ const server = http.createServer(async (request, response) => {
   const file = /^\/recordings\/(\d+\.mp4)$/.exec(pathname);
   if (file) return response.end(readFileSync(join(folder, file[1])));
   if (request.headers.authorization !== 'Bearer an access token' && !pathname.startsWith('/control')) return json(response, {}, 401);
-  if (/^\/snapshots\/next\/\d+$/.test(pathname)) {
+  const still = /^\/snapshots\/next\/(\d+)$/.exec(pathname);
+  if (still) {
     response.writeHead(200, { 'Content-Type': 'image/jpeg', 'x-time-millis': String(Date.now()) });
-    return response.end(readFileSync(join(folder, 'still.jpg')));
+    const own = join(folder, `still-${still[1]}.jpg`);
+    return response.end(readFileSync(existsSync(own) ? own : join(folder, 'still.jpg')));
   }
   for (const [method, path, answer] of routes) {
     const found = method === request.method && path.exec(pathname);
@@ -143,10 +150,10 @@ server.on('upgrade', (request, socket) => {
   socket.write(`HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: ${accept}\r\n\r\n`);
   const held = { data: Buffer.alloc(0) }, session = randomUUID();
   const call = { id: null, open: true, speaker: false, heard: Buffer.alloc(0) };
-  let peer, video, dialog;
+  let peer, video, dialog, microphone;
   const say = (method, body = {}) => socket.writable
     && socket.write(frame(JSON.stringify({ method, dialog_id: dialog, body: { doorbot_id: call.id, session_id: session, ...body } })));
-  const end = () => { call.open = false; video?.kill(); peer?.close().catch(() => {}); };
+  const end = () => { call.open = false; clearInterval(microphone); video?.kill(); peer?.close().catch(() => {}); };
 
   const show = (track) => {                            // live.mp4, over and over, as the camera's picture
     const packets = createSocket('udp4');
@@ -156,6 +163,20 @@ server.on('upgrade', (request, socket) => {
         '-bsf:v', 'h264_mp4toannexb', '-f', 'rtp', `rtp://127.0.0.1:${packets.address().port}?pkt_size=1200`], { stdio: 'ignore' });
       video.on('exit', () => packets.close());
     });
+  };
+
+  const listen = (track) => {                          // the room: a low hum, and after what was asked its answer
+    const answer = answers.get(call.id);
+    let n = 0, at = 0;
+    microphone = setInterval(() => {
+      let payload = Buffer.alloc(160, n % 2 ? 0xfe : 0x7e);
+      if (answer && call.quietSince && Date.now() - call.quietSince > 1000 && at < answer.length) {
+        payload = answer.subarray(at, at + 160);
+        at += 160;
+      }
+      n += 1;
+      track.writeRtp(new RtpPacket(new RtpHeader({ payloadType: 0, sequenceNumber: n & 0xffff, timestamp: n * 160, ssrc: 77, marker: n === 1 }), payload));
+    }, 20);
   };
 
   const handle = async ({ method, dialog_id: id, body }) => {
@@ -168,21 +189,25 @@ server.on('upgrade', (request, socket) => {
         video: [new RTCRtpCodecParameters({ mimeType: 'video/H264', clockRate: 90000,
           parameters: 'packetization-mode=1;profile-level-id=640029;level-asymmetry-allowed=1' })],
       } });
-      const picture = new MediaStreamTrack({ kind: 'video' });
+      const picture = new MediaStreamTrack({ kind: 'video' }), sound = new MediaStreamTrack({ kind: 'audio' });
       peer.onTrack.subscribe((track) => {
         if (track.kind !== 'audio') return;
-        track.onReceiveRtp.subscribe((rtp) => { if (call.speaker) call.heard = Buffer.concat([call.heard, rtp.payload]); });
+        track.onReceiveRtp.subscribe(({ payload }) => {
+          if (!call.speaker) return;
+          call.heard = Buffer.concat([call.heard, payload]);
+          if (payload.some((byte) => (byte & 0x7f) < 0x50)) call.quietSince = Date.now();
+        });
       });
       await peer.setRemoteDescription({ type: 'offer', sdp: body.sdp });
       for (const each of peer.getTransceivers()) {
-        if (each.kind !== 'video') continue;
-        each.setDirection('sendonly');
-        await each.sender.replaceTrack(picture);
+        each.setDirection(each.kind === 'video' ? 'sendonly' : 'sendrecv');
+        await each.sender.replaceTrack(each.kind === 'video' ? picture : sound);
       }
       peer.connectionStateChange.subscribe((state) => {
         if (state !== 'connected') return;
         say('notification', { text: 'camera_connected' });
         show(picture);
+        listen(sound);
       });
       await peer.setLocalDescription(await peer.createAnswer());
       say('session_created');

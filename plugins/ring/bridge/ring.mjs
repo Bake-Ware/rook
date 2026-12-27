@@ -7,7 +7,7 @@ import { firstValueFrom, filter } from 'rxjs';
 import { PushNotificationAction, RingApi } from 'ring-client-api';
 import { clientApi, RingRestClient } from 'ring-client-api/rest-client';
 import { useLogger } from 'ring-client-api/util';
-import { LEAD, seconds, speechReady, TAIL, withoutSound } from './media.mjs';
+import { BEEP, LEAD, listener, questionReady, seconds, speechReady, TAIL, withoutSound } from './media.mjs';
 import { log, readToken, Refusal, saveToken, settings } from './settings.mjs';
 
 useLogger({ logInfo() {}, logError: (e) => log(`ring: ${e?.message || (typeof e === 'string' ? e : JSON.stringify(e))}`) });
@@ -236,6 +236,34 @@ export async function speak(id, wav) {
       if (said < words) return { spoken: false, stopped_by: 'the call ended early', seconds: said, of: words };
       return { spoken: true, at: new Date().toISOString(), seconds: words };
     } finally {
+      call.stop();
+    }
+  } finally {
+    await rm(ready, { force: true });
+  }
+}
+
+/** Ask through the camera and listen once, in the same call, for the answer: {spoken, answer: a WAV or null}. The one place
+ *  where a camera's sound is heard at all, and never at a doorbell. Whether this camera may is asked before (camera.may_listen). */
+export async function ask(id, wav, patience) {
+  const camera = find(id), ready = `${wav}.ready.wav`;
+  if (camera.isDoorbot) throw new Refusal('never_listens', `${camera.name} is a doorbell, and nobody is listened to at a door.`, 403);
+  await questionReady(wav, ready, patience).catch(() => { throw new Refusal('bad_audio', 'What came is not a sound file.', 400); });
+  try {
+    const words = await seconds(wav), call = await onTheLine(camera), ear = listener(patience);
+    let timer;
+    try {
+      const ended = firstValueFrom(call.onCallEnded).then(() => 'ended');
+      await call.startTranscoding({ video: false, audio: ['-ac', '1', '-ar', '16000', '-c:a', 'pcm_s16le'],
+        output: ['-f', 's16le', 'pipe:1'], stdoutCallback: ear.hear });       // dropped until the ear opens, after the beep
+      await call.transcodeReturnAudio({ input: [ready] });
+      const asked = new Promise((resolve) => { timer = setTimeout(resolve, (LEAD + words + BEEP + 0.3) * 1000); });
+      if (await Promise.race([asked, ended]) === 'ended') return { spoken: false, stopped_by: 'the call ended early', answer: null };
+      ear.open();
+      const answer = await Promise.race([ear.answer, ended]);
+      return { spoken: true, seconds: words, answer: answer === 'ended' ? null : answer };
+    } finally {
+      clearTimeout(timer);
       call.stop();
     }
   } finally {
