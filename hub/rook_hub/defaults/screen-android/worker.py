@@ -16,6 +16,10 @@ phone.unlock types the PIN). screen.keep_on holds it on for `minutes`, or with n
 screen.keep_on off. Opening a screen from the background needs Rook to display over other apps unless
 its accessibility service is on; the first call that needs that asks for it (the app's Bridge).
 
+On a TV box, power.off and power.on are a remote's power button, by the names and with the replies of the
+tv plugin: power.off puts the box to sleep (the accessibility service's lock action) and power.on wakes
+it. A TV on HDMI-CEC follows its box.
+
 Nothing here bounds a call (Bake, 17 November): 0.5's hold_ms default and its 100 to 60000 bounds,
 screen.keep_on's 30-minute default and 1440 maximum, quality's 1 to 100 and every manifest timeout
 are gone (a quality Android's JPEG does not take is refused as Android says). 0.5's passive keep-awake,
@@ -133,6 +137,43 @@ async def capture(args):
     return await asyncio.to_thread(_capture, quality)
 
 
+def _is_on():
+    return bool(json.loads(str(_app("Awake").status()))["screen_on"])
+
+
+def _power_off():
+    if not _is_on():
+        return {"ok": True, "already_off": True}
+    refused = _app("Bridge").hands("power.off")
+    if refused is not None:
+        raise ValueError(str(refused))
+    if not _app("Hands").press("lock"):
+        raise ValueError("Android did not turn the screen off")
+    return {"ok": True}
+
+
+def _power_on():
+    if _is_on():
+        return {"ok": True, "on": True, "already_on": True}
+    _on(False, None)
+    return {"ok": True, "on": True}
+
+
+async def power_off(args):
+    _check(args, "power.off", ())
+    return await asyncio.to_thread(_power_off)
+
+
+async def power_on(args):
+    _check(args, "power.on", ())
+    return await asyncio.to_thread(_power_on)
+
+
+def _tv():
+    """Whether this is a TV (Android's leanback), which has a remote."""
+    return bool(jclass("systems.bake.rook.core.worker.Bridge").context().getPackageManager().hasSystemFeature("android.software.leanback"))
+
+
 CAPS = {} if jclass is None else {
     "screen.on": Cap(
         "Turn the screen on, over the lock screen; dismiss_keyguard also brings up the PIN pad (it never bypasses a "
@@ -156,3 +197,12 @@ CAPS = {} if jclass is None else {
             "quality": {"type": "integer", "description": "JPEG quality, 0 to 100; 85 when not given."}}},
         capture),
 }
+if jclass is not None and _tv():
+    CAPS["power.off"] = Cap(
+        "Turn the TV box off (to sleep), and the TV with it where it follows over HDMI-CEC; already off is not an error.",
+        {"type": "object", "additionalProperties": False, "properties": {}},
+        power_off)
+    CAPS["power.on"] = Cap(
+        "Turn the TV box on, and the TV with it where it follows over HDMI-CEC.",
+        {"type": "object", "additionalProperties": False, "properties": {}},
+        power_on)

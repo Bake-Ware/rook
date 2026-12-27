@@ -47,6 +47,18 @@ class ScreenTest {
         assertFalse(shot.has("more_items"))
     }
 
+    @Test fun itTellsWhatATvsRemoteIsOn() {
+        val shot = Screen.summary(Screen.link(listOf(SNode(children = listOf(
+            SNode(clickable = true, text = "YouTube", bounds = at(0, 0, 100, 100)),
+            SNode(clickable = true, focused = true, text = "Settings", bounds = at(100, 0, 200, 100)))))))
+        assertEquals("Settings", shot.getString("focus"))
+        val items = shot.getJSONArray("items")
+        assertFalse(items.getJSONObject(0).has("focused"))
+        assertTrue(items.getJSONObject(1).getBoolean("focused"))
+        val tab = Screen.summary(Screen.link(listOf(SNode(children = listOf(SNode(focused = true, text = "Home", bounds = at(0, 0, 100, 100)))))))
+        assertEquals("Home", tab.getString("focus"))        // nothing to click, but where the remote is
+    }
+
     @Test fun nothingIsCutUnlessTheCallerAsks() {
         val long = "word ".repeat(400).trim()                       // 1999 characters: 0.5 cut labels at 80, lines at 160
         val rows = (1..500).map { SNode(clickable = true, text = "Row $it", bounds = at(0, it * 10, 100, it * 10 + 10)) }

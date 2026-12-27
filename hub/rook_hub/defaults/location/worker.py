@@ -19,7 +19,7 @@ cap: without it, location.get waits for a fix as long as it takes; with it, a ca
 time gives the freshest fix known, as 0.5 did. 0.5's length caps on places are gone.
 
 Off the app it announces nothing: CAPS is empty wherever Chaquopy's `java` module does not import,
-which is everywhere but the app."""
+which is everywhere but the app. Nor does it on a TV, which has no location."""
 
 import asyncio
 import queue
@@ -179,7 +179,12 @@ async def show(args):
     return await asyncio.to_thread(_open, "location.show", "geo:0,0?q=" + quote(_place(args), safe=""))
 
 
-CAPS = {} if jclass is None else {
+def _tv():
+    """Whether this is a TV (Android's leanback), which has no location."""
+    return bool(jclass("systems.bake.rook.core.worker.Bridge").context().getPackageManager().hasSystemFeature("android.software.leanback"))
+
+
+CAPS = {} if jclass is None or _tv() else {
     "location.get": Cap(
         "Where the phone is: {lat, lon, accuracy_m, age_s, stale, provider, maps_url}; timeout (seconds) gives up "
         "waiting for a new fix, without it it waits as long as it takes.",

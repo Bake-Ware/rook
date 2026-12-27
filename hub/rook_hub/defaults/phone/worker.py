@@ -29,7 +29,7 @@ module, until it stops. None of the caps needs a permission the person is asked 
 VIBRATE, which Android grants at install, and the torch needs none.
 
 Off the app it announces nothing: CAPS is empty wherever Chaquopy's `java` module does not import,
-which is everywhere but the app."""
+which is everywhere but the app. Nor does it on a TV, which has no lock screen, flashlight or vibration."""
 
 import asyncio
 import json
@@ -288,7 +288,12 @@ async def unlock(args):
     return await asyncio.to_thread(_unlock, pin, source, hold_ms, pre_swipe)
 
 
-CAPS = {} if jclass is None else {
+def _tv():
+    """Whether this is a TV (Android's leanback), which has no lock screen, flashlight or vibration."""
+    return bool(jclass("systems.bake.rook.core.worker.Bridge").context().getPackageManager().hasSystemFeature("android.software.leanback"))
+
+
+CAPS = {} if jclass is None or _tv() else {
     "phone.find": Cap(
         "Ring at full alarm volume so the phone can be found, for seconds or until phone.find_stop, then put the volume back.",
         {"type": "object", "additionalProperties": False,

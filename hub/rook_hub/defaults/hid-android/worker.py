@@ -1,4 +1,4 @@
-"""hid-android: taps, swipes, typing and the back, home and recents keys on the phone the Rook Android
+"""hid-android: taps, swipes, typing and keys on the phone the Rook Android
 app runs on (brief AP5), shipped as a plugin installed by default. hid.status, hid.type, hid.click,
 hid.drag and hid.key are 0.5's (origin/castling rook/plugins/hid-android): the same names, arguments
 and replies.
@@ -8,6 +8,11 @@ first call that needs it while it is off takes the person to its page in Android
 (the app's Bridge.hands); refused, the error says where to turn it on, and, on Android 13 and later,
 how to allow it when Android has greyed it out for an app installed from a file. Each call first turns
 the screen on if it is off (Bridge.awake), as 0.5's did; it does not hold it on (screen.keep_on does).
+
+hid.key also presses a remote's keys, by the names the tv plugin uses, so a TV that runs the app is driven
+as an LG is: the arrows and enter from Android 13, menu from Android 16 (what Android's accessibility
+offers), and play, pause and the volume keys through Android's audio service, on any Android, without the
+accessibility service and with the screen left as it is.
 
 Nothing here bounds a call (Bake, 17 November): 0.5 capped text at 10000 characters, x and y at 20000
 and a swipe at 50 ms to 10 s, and gave each manifest timeout; none of that is kept. A swipe's length is
@@ -24,11 +29,15 @@ import re
 from rook_worker import Cap
 
 try:
-    from java import jclass     # Chaquopy's: only in the Rook Android app
+    from java import cast, jclass     # Chaquopy's: only in the Rook Android app
 except ImportError:
     jclass = None
 
-KEYS = ("back", "home", "recents")
+KEYS = {"back": None, "home": None, "recents": None, "up": (33, 13), "down": (33, 13), "left": (33, 13),
+        "right": (33, 13), "enter": (33, 13), "menu": (36, 16)}      # Hands.press, and from which SDK, which Android
+MEDIA = {"play": 126, "pause": 127}                                 # KeyEvent.KEYCODE_MEDIA_*
+VOLUME = {"volumeup": 1, "volumedown": -1, "mute": 101}             # AudioManager.ADJUST_RAISE, _LOWER, _TOGGLE_MUTE
+SAME = {"escape": "back", "esc": "back", "ok": "enter", "select": "enter"}
 UNITS = {"ms": 0.001, "s": 1.0, "m": 60.0, "h": 3600.0}
 
 
@@ -136,12 +145,30 @@ async def drag(args):
     return await asyncio.to_thread(lambda: _done(_hands("hid.drag").swipe(*points, ms), "the swipe"))
 
 
+def _press(name):
+    if name in KEYS:
+        version = jclass("android.os.Build$VERSION")
+        if KEYS[name] and int(version.SDK_INT) < KEYS[name][0]:
+            raise ValueError(f"Android presses {name} for an app only from Android {KEYS[name][1]}; this is Android {version.RELEASE}")
+        return _done(_hands("hid.key").press(name), name)
+    context, STREAM_MUSIC, FLAG_SHOW_UI = _bridge().context(), 3, 1
+    audio = cast(jclass("android.media.AudioManager"), context.getSystemService(jclass("android.content.Context").AUDIO_SERVICE))
+    if name in VOLUME:
+        audio.adjustStreamVolume(STREAM_MUSIC, VOLUME[name], FLAG_SHOW_UI)
+    else:
+        KeyEvent = jclass("android.view.KeyEvent")
+        for press in (KeyEvent.ACTION_DOWN, KeyEvent.ACTION_UP):
+            audio.dispatchMediaKeyEvent(KeyEvent(press, MEDIA[name]))
+    return {}
+
+
 async def key(args):
     _check(args, "hid.key", ("key", "mods"), ("key",))
     name = str(args["key"]).strip().lower()
-    if name not in KEYS or args.get("mods"):
-        raise ValueError(f"this phone presses only {', '.join(KEYS)} (no modifiers)")
-    return await asyncio.to_thread(lambda: _done(_hands("hid.key").press(name), name))
+    name = SAME.get(name, name)
+    if name not in (*KEYS, *MEDIA, *VOLUME) or args.get("mods"):
+        raise ValueError(f"Android presses only {', '.join((*KEYS, *MEDIA, *VOLUME))} (no modifiers)")
+    return await asyncio.to_thread(_press, name)
 
 
 CAPS = {} if jclass is None else {
@@ -170,7 +197,8 @@ CAPS = {} if jclass is None else {
             "button": {"type": "string", "enum": ["left", "right", "middle"], "default": "left"}}},
         drag),
     "hid.key": Cap(
-        "Press back, home or recents (Android's global actions; no modifiers).",
+        "Press a key: back (or escape), home, recents, up, down, left, right, enter (or ok), play, pause, volumeup, volumedown, "
+        "mute, menu (no modifiers); the arrows and enter need Android 13, menu Android 16.",
         {"type": "object", "additionalProperties": False, "required": ["key"], "properties": {
             "key": {"type": "string"},
             "mods": {"type": "array", "items": {"type": "string", "enum": ["ctrl", "shift", "alt", "meta"]}, "default": []}}},

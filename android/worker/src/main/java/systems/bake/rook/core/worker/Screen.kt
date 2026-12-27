@@ -122,9 +122,9 @@ object Screen {
     /**
      * The screen, compactly: [items] are the things to act on (label, kind, short id, centre), [text]
      * the other text top to bottom, [rev] a revision that changes when what is shown changes. A
-     * clickable row with no label of its own takes its inner texts as label and detail. maxItems and
-     * maxText below 0 mean every one (the default); given, what is left over is counted in more_items
-     * and more_text.
+     * clickable row with no label of its own takes its inner texts as label and detail. [focus] is what the
+     * keyboard, or a TV's remote, is on. maxItems and maxText below 0 mean every one (the default); given,
+     * what is left over is counted in more_items and more_text.
      */
     fun summary(roots: List<SNode>, maxItems: Int = -1, maxText: Int = -1, pkg: String? = null): JSONObject {
         val items = JSONArray()
@@ -165,14 +165,15 @@ object Screen {
                                 if (n.password) put("password", true)
                                 n.hint?.takeIf { it.isNotBlank() && it != label }?.let { put("hint", line(it)) }
                             }
-                            if (n.focused && n.editable) put("focused", true)
+                            if (n.focused) put("focused", true)
                             put("x", n.centerX())
                             put("y", n.centerY())
                         })
                     } else moreItems++
                 }
-                if (n.focused && n.editable) focus = label.ifEmpty { id ?: "field" }
+                if (n.focused) focus = label.ifEmpty { id ?: "field" }
             } else if (n.visible && n !in used) {
+                if (n.focused && n.ownLabel().isNotEmpty()) focus = n.ownLabel()       // a tab a remote can reach, which nothing clicks
                 val l = n.ownLabel()
                 // A labelled container and its own text say the same thing once.
                 if (l.isNotEmpty() && l != lastText) {

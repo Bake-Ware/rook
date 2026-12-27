@@ -9,7 +9,7 @@ The first call asks for READ_CONTACTS through the app's bridge (systems.bake.roo
 Android's own prompt; refused, the error says where to allow it.
 
 Off the app it announces nothing: CAPS is empty wherever Chaquopy's `java` module does not import,
-which is everywhere but the app."""
+which is everywhere but the app. Nor does it on a TV, which has no contacts."""
 
 import asyncio
 
@@ -107,7 +107,12 @@ async def search(args):
     return await asyncio.to_thread(_search, query, limit)
 
 
-CAPS = {} if jclass is None else {
+def _tv():
+    """Whether this is a TV (Android's leanback), which has no contacts."""
+    return bool(jclass("systems.bake.rook.core.worker.Bridge").context().getPackageManager().hasSystemFeature("android.software.leanback"))
+
+
+CAPS = {} if jclass is None or _tv() else {
     "contact.search": Cap(
         "The phone's contacts whose name or number contains query (blank: all, by name): {contacts: [{name, number}]}, "
         "one row per number; limit gives only that many.",
