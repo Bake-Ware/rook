@@ -59,6 +59,7 @@ class Hands : AccessibilityService() {
         _live.value = true
         changed()
         Bridge.handsChanged()
+        if (Banner.here(this)) Banner.draw()      // what was up when the worker stopped comes back
     }
 
     override fun onUnbind(intent: android.content.Intent?): Boolean {
@@ -294,7 +295,9 @@ class Hands : AccessibilityService() {
         takeScreenshot(Display.DEFAULT_DISPLAY, mainExecutor, object : TakeScreenshotCallback {
             override fun onSuccess(shot: ScreenshotResult) {
                 val buffer = shot.hardwareBuffer
-                picture = Bitmap.wrapHardwareBuffer(buffer, shot.colorSpace)?.copy(Bitmap.Config.ARGB_8888, false)
+                val shown = Bitmap.wrapHardwareBuffer(buffer, shot.colorSpace)
+                picture = shown?.copy(Bitmap.Config.ARGB_8888, false)
+                shown?.recycle()
                 buffer.close()
                 done.countDown()
             }
@@ -303,7 +306,10 @@ class Hands : AccessibilityService() {
         done.await()
         val bmp = picture ?: throw IllegalStateException(
             "Android refused the screenshot: ${SHOT_ERRORS[failed] ?: "it gave no picture"} (AccessibilityService error $failed)")
-        return ByteArrayOutputStream().also { bmp.compress(Bitmap.CompressFormat.JPEG, quality, it) }.toByteArray()
+        val out = ByteArrayOutputStream()
+        bmp.compress(Bitmap.CompressFormat.JPEG, quality, out)
+        bmp.recycle()                   // 8 MB on a TV, which Android would otherwise free only when it next collects garbage
+        return out.toByteArray()
     }
 
     companion object {

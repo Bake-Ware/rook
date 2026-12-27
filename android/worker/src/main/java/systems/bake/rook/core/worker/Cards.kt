@@ -45,6 +45,8 @@ import java.io.File
  * A card's `expires_at` (epoch seconds; 0 or none: never) is the caller's own request: at that time Android
  * takes the card from the shade (setTimeoutAfter) and the card's state is `expired`. The hub is told nothing
  * of it, as 0.5 told nothing; notification.update on it afterwards answers and shows nothing, as 0.5's did.
+ *
+ * On a TV, whose home screen hardly shows notifications, a card is a banner over the app in front ([Banner]).
  */
 object Cards {
     private const val TAG = "RookCards"
@@ -102,7 +104,7 @@ object Cards {
         val card = synchronized(lock) {
             val cards = read(app, "cards.json", JSONObject())
             val card = cards.optJSONObject(id)
-                ?: return JSONObject().put("error", "no card has the id $id on this phone; notification.post with id makes one").toString()
+                ?: return JSONObject().put("error", "no card has the id $id here; notification.post with id makes one").toString()
             if (!lapse(card)) card.put("state", state).put("message", message)
             write(app, "cards.json", cards)
             card
@@ -180,9 +182,28 @@ object Cards {
 
     private fun nid(id: String) = "card:$id".hashCode()
 
-    private fun cancel(app: Context, id: String) = app.getSystemService(NotificationManager::class.java).cancel(nid(id))
+    private fun cancel(app: Context, id: String) =
+        if (Banner.here(app)) Banner.draw() else app.getSystemService(NotificationManager::class.java).cancel(nid(id))
+
+    /** The cards that are up, in the order they came: what a TV's banner shows. */
+    internal fun up(app: Context): List<JSONObject> = synchronized(lock) {
+        val cards = read(app, "cards.json", JSONObject())
+        cards.keys().asSequence().map { cards.getJSONObject(it) }.filter { !lapsed(it) && it.optString("state") != "gone" }.toList()
+    }
+
+    /** A card's one line, with what came of it. */
+    internal fun line(card: JSONObject): String {
+        val line = card.optString("text")
+        return when (card.optString("state")) {
+            "sent" -> "Sent: ${card.optString("sent")}. $line"
+            "done" -> "Done" + card.optString("message").let { if (it.isBlank()) ". $line" else ": $it" }
+            "failed" -> "Didn't go through: ${card.optString("message").ifBlank { line }}"
+            else -> line
+        }
+    }
 
     private fun show(app: Context, card: JSONObject, ring: Boolean) {
+        if (Banner.here(app)) return Banner.draw()
         channels(app)
         val id = card.getString("id")
         val line = card.optString("text")
@@ -197,12 +218,7 @@ object Cards {
             card.optString("channel") == "digest" && answerable -> WAITING
             else -> CHANNELS[card.optString("channel")] ?: CHANNELS.getValue("approvals")
         }
-        val shown = when (state) {
-            "sent" -> "Sent: ${card.optString("sent")}. $line"
-            "done" -> "Done" + card.optString("message").let { if (it.isBlank()) ". $line" else ": $it" }
-            "failed" -> "Didn't go through: ${card.optString("message").ifBlank { line }}"
-            else -> line
-        }
+        val shown = line(card)
         val detail = buildString {          // under the line when the card is expanded: its body, and More details once asked
             if (state == "pending") {
                 append(body)

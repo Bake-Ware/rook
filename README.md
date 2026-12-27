@@ -23,6 +23,21 @@ The same app, built for a TV box: `./gradlew :app:assembleTvRelease`, which writ
 - `android/tv-setup.sh BOX APK` installs it over adb and turns on its accessibility service, notification access and display over other apps. The box needs network debugging on (developer options), and somebody to accept the prompt on the TV the first time. `adb -s BOX uninstall systems.bake.rook.core` undoes all of it.
 - Its one screen shows the hub, where the worker is, its name on the hub and whether the accessibility service is on. The hub comes from the address stamped into the APK (`stamp_apk`, `hub/rook_hub/site.py`) or is typed there with the remote. Nobody signs in: the worker knocks, and you approve it on the hub's Workers page.
 - `hid.key` presses the remote's keys by the names the `tv` plugin uses (the arrows and enter need Android 13), `ui.screen` says what the focus is on, and `power.off` and `power.on` are the power button. The TV follows its box over HDMI-CEC where both have it on.
+- `notification.post` puts a small banner over whatever app is on. It takes no focus and stays until `notification.update` with state `gone`, or for `seconds`. It comes back after a restart. `ui.screen` leaves it out, so it is never taken for part of an app; `screen.capture` shows it.
+- Working in an app and telling how it goes:
+
+  ```
+  notification.post {"id": "job", "text": "Finding the network settings"}
+  app.launch        {"app": "com.android.tv.settings"}
+  ui.wait           {"text": "Network & Internet"}
+  ui.screen         {}                                    # what it says, and what has the focus
+  hid.key           {"key": "up"}                         # until ui.screen says the focus is on it
+  hid.key           {"key": "enter"}                      # then ui.screen again
+  notification.post {"id": "job", "text": "In the network settings"}
+  notification.update {"id": "job", "state": "gone"}
+  ```
+
+  Some TV apps draw their own screen (YouTube does) and `ui.screen` finds nothing in them: use `screen.capture`. Protected video is black in a capture.
 
 ## Tests
 

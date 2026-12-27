@@ -13,6 +13,8 @@ shipped as a plugin installed by default. The cap names, arguments and replies a
   person answers with its buttons; what they do comes back to the hub as the event
   notification-android.card (Cards.kt says how it travels). A No can carry the person's typed reason
   (`reason`). A card's expires_at, the caller's own request, takes it from the shade at that time.
+- On a TV notification.post draws a banner over the app in front instead (Banner.kt): no buttons, no
+  focus taken, up until notification.update takes it away or its `seconds` have passed.
 - Every other app's notification is told to the hub as it is posted, as the event
   notification-android.received {key, package, title, text, ts} (NotificationListener.kt, brief AP7).
 
@@ -27,6 +29,7 @@ which is everywhere but the app."""
 
 import asyncio
 import json
+import time
 
 from rook_worker import Cap
 
@@ -144,6 +147,25 @@ async def post(args):
     if args.get("id") is not None:
         card(args)                  # refused here, before Android
     return await asyncio.to_thread(_post, args)
+
+
+def _banner(given):
+    refused = _bridge().hands("notification.post")
+    if refused is not None:
+        raise ValueError(str(refused))
+    return _answer(jclass(APP + "Cards").card(json.dumps(given, ensure_ascii=False)))
+
+
+async def banner(args):
+    """notification.post on a TV."""
+    _check(args, "notification.post", ("text", "title", "id", "seconds"), ("text",))
+    seconds = args.get("seconds")
+    if seconds is not None and (not isinstance(seconds, (int, float)) or isinstance(seconds, bool) or seconds <= 0):
+        raise ValueError("seconds must be a number above 0")
+    now = time.time()
+    given = {"id": _text(args, "id", str(int(now * 1000)), blank=False).strip(), "text": _text(args, "text", blank=False).strip(),
+             "source": _text(args, "title").strip(), "expires_at": now + seconds if seconds else 0}
+    return await asyncio.to_thread(_banner, given)
 
 
 async def update(args):
@@ -268,3 +290,18 @@ CAPS = {} if jclass is None else {
             "text": {"type": "string", "default": "", "description": "What a reply action sends."}}},
         act),
 }
+
+if jclass is not None and bool(_bridge().context().getPackageManager().hasSystemFeature("android.software.leanback")):
+    CAPS["notification.post"] = Cap(
+        "Put a small banner (text, title) over whatever the TV shows, without taking the focus. It stays until "
+        "notification.update {id, state: gone}, or for seconds; posting its id again changes its text. ui.screen leaves it "
+        "out, screen.capture shows it. The reply has its id.",
+        {"type": "object", "additionalProperties": False, "required": ["text"], "properties": {
+            "text": {"type": "string", "description": "Short, such as: Building: 3 of 5"},
+            "title": {"type": "string", "default": "", "description": "A small line above the text."},
+            "id": {"type": "string", "description": "Your handle for this banner. Left out, a new one is made."},
+            "seconds": {"type": "number", "exclusiveMinimum": 0, "description": "How long it stays. Left out: until taken away."}}},
+        banner)
+    CAPS["notification.update"] = Cap(
+        "Show what came of a banner: done or failed (each with message; it stays up) or gone (taken away).",
+        CAPS["notification.update"].schema, update)
