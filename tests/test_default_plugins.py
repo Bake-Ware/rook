@@ -158,7 +158,7 @@ def test_a_plugin_a_person_installed_in_a_defaults_place_is_kept(tmp_path):
                                                                      "contact": "0.1.2", "discord": "0.2.0", "file": "0.3.1", "firmware": "0.1.0",
                                                                      "hid-android": "0.2.0", "hid-desktop": "0.1.0", "huddle": "0.1.1",
                                                                      "knowledge": "0.1.0", "location": "0.1.1",
-                                                                     "media-android": "0.1.0", "net": "0.1.0", "notification-android": "0.2.0",
+                                                                     "media-android": "0.1.0", "net": "0.1.0", "notification-android": "0.3.0",
                                                                      "notification-desktop": "0.1.0", "notify": "0.1.0",
                                                                      "phone": "0.2.1", "screen-android": "0.2.0", "screen-desktop": "0.1.0", "shell": "9.0.0", "signin": "0.1.0", "sms": "0.1.3",
                                                                      "sound-android": "0.1.0", "tasks": "0.1.1", "telegram": "0.2.0", "tv": "0.1.1", "tv-roku": "0.1.0",
@@ -600,7 +600,8 @@ RECORDED = {
     "media-android": {"0.1.0": "da73d33004317ee8de21ee0aa3a99cdbd287ea5655376560e299b0c1c33a71b8"},   # the phone's media (AP4)
     "net": {"0.1.0": "34e3b171d08b20d38388157725989321aa6ddd2131356eba1ef9421c4eada8f7"},
     "notification-android": {"0.1.0": "575ded1fb642196c6bcb3798002df77fa3f16d99f679d26f8bf4bfec31dc9c5f",   # AP4
-                             "0.2.0": "640d6d737433e7eb4dd82848ab14580ad0f7cae2ad90c9dbc4c165a4cf97c817"},   # expires_at kept, notification-android.received (AP7)
+                             "0.2.0": "640d6d737433e7eb4dd82848ab14580ad0f7cae2ad90c9dbc4c165a4cf97c817",   # expires_at kept, notification-android.received (AP7)
+                             "0.3.0": "cd104ec0556d9ed6fcbaf3f9e8927b06d4392d93f9a176b660b368b8e7cf7297"},   # a TV's banner
     "notification-desktop": {"0.1.0": "2718364aa7eedcbb3d3135ca23f6d1409274e133272ffb62f1513617ace976fe"},   # a desktop notification (P5)
     "notify": {"0.1.0": "ee7f409b93bbd072320d1f5fffc58b844f89e02e4e35392f2313d873964955ec"},   # notify.send and notify.channels: phone, then the bots (cutover P4)
     "phone": {"0.1.0": "08a6199454b9e2daa784b6233e183bff6bfebda3ece190491b5198c54a009806",   # find, vibrate, torch (AP2)
@@ -793,7 +794,7 @@ async def before_brief_54(tmp_path, monkeypatch):
         "battery": "0.3.1", "browser": "0.4.1", "calendar": "0.1.2", "call": "0.1.2", "clipboard-android": "0.1.0", "clock": "0.1.1", "contact": "0.1.2", "discord": "0.2.0",
         "file": "0.1.0", "firmware": "0.1.0", "hid-android": "0.2.0", "hid-desktop": "0.1.0", "huddle": "0.1.1", "knowledge": "0.1.0", "location": "0.1.1", "media-android": "0.1.0",
         "net": "0.1.0",
-        "notification-android": "0.2.0", "notification-desktop": "0.1.0", "notify": "0.1.0", "phone": "0.2.1", "screen-android": "0.2.0", "screen-desktop": "0.1.0", "shell": "0.2.0", "signin": "0.1.0", "sms": "0.1.3",
+        "notification-android": "0.3.0", "notification-desktop": "0.1.0", "notify": "0.1.0", "phone": "0.2.1", "screen-android": "0.2.0", "screen-desktop": "0.1.0", "shell": "0.2.0", "signin": "0.1.0", "sms": "0.1.3",
         "sound-android": "0.1.0", "tasks": "0.1.1", "telegram": "0.2.0", "tv": "0.1.1", "tv-roku": "0.1.0", "ui-android": "0.1.0", "voice-android": "0.1.0",
         "whiteboard": "0.1.0", "worker": "0.1.0"}
     worker = Worker(tmp_path / "box", f"http://{host}:{port}", name="box", macs=[], knock_every=0.02)
