@@ -1,0 +1,25 @@
+# Beside this file, .env with:
+#   RING_ADDRESS=http://<this machine's address at home>:8952
+#   RING_HUB=<the hub's address>
+#   RING_FOLDER=<this folder, whole path>     the same path in and outside, so camera.clip's paths hold on this machine
+#   RING_USER=<uid>:<gid>                     the user Rook's worker runs as here: it writes door.key and reads the clips
+# and first: mkdir -p state cache && chmod 700 state, as that user.
+services:
+  ring-bridge:
+    build: .
+    container_name: ring-bridge
+    restart: unless-stopped
+    init: true
+    user: "${RING_USER:?set it in .env}"
+    # its own ports on the home network: a live call needs UDP both ways, and the bridge sees who is asking
+    network_mode: host
+    environment:
+      RING_ADDRESS: "${RING_ADDRESS:?set it in .env}"
+      RING_HUB: "${RING_HUB:?set it in .env}"
+      RING_STATE: "${RING_FOLDER:?set it in .env}/state"
+      RING_CACHE: "${RING_FOLDER}/cache"
+    volumes:
+      - "${RING_FOLDER}/state:${RING_FOLDER}/state"
+      - "${RING_FOLDER}/cache:${RING_FOLDER}/cache"
+    logging:
+      options: {max-size: "5m", max-file: "2"}

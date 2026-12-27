@@ -45,6 +45,7 @@ class WorkerService : Service() {
     private var running: Pair<String, String?>? = null      // the hub and join code the worker was started with
     private var wakeLock: PowerManager.WakeLock? = null
     private var wifiLock: WifiManager.WifiLock? = null
+    private var listening = false                           // voice.ask has the microphone
 
     override fun onCreate() {
         super.onCreate()
@@ -147,16 +148,17 @@ class WorkerService : Service() {
      * the person has given Rook location all the time (brief AP3). Android lets an app in the background
      * read where the phone is only now and then; a foreground service of type location reads it as often
      * as an app in front. Without background location it is not added, so a start after boot never asks
-     * Android for what it would refuse.
+     * Android for what it would refuse. The type microphone is there only while voice.ask listens ([microphone]).
      */
     private fun foreground() {
         if (Build.VERSION.SDK_INT < 34) return startForeground(NOTIFICATION, notification(shown))
         val located = checkSelfPermission(Manifest.permission.ACCESS_BACKGROUND_LOCATION) == PackageManager.PERMISSION_GRANTED
         try {
             startForeground(NOTIFICATION, notification(shown), ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE or
-                (if (located) ServiceInfo.FOREGROUND_SERVICE_TYPE_LOCATION else 0))
-        } catch (e: SecurityException) {            // Android would not have location now: specialUse alone
-            Log.w(TAG, "location type refused", e)
+                (if (located) ServiceInfo.FOREGROUND_SERVICE_TYPE_LOCATION else 0) or
+                (if (listening) ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE else 0))
+        } catch (e: SecurityException) {            // Android would not have one of them now: specialUse alone
+            Log.w(TAG, "a foreground service type refused", e)
             startForeground(NOTIFICATION, notification(shown), ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE)
         }
     }
@@ -212,6 +214,12 @@ class WorkerService : Service() {
          *  and watch the inbox if READ_SMS is now given (brief AP7). */
         internal fun permitted() {
             current?.let { service -> Handler(Looper.getMainLooper()).post { service.foreground(); SmsWatch.start(service) } }
+        }
+
+        /** voice.ask listens, or has stopped: Android gives an app in the background the microphone only through a
+         *  foreground service of that type, and only once the app was in front or while its accessibility service is on. On the main looper. */
+        internal fun microphone(on: Boolean) {
+            current?.let { it.listening = on; it.foreground() }
         }
 
         fun start(context: Context) {

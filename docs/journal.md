@@ -22,7 +22,7 @@ A call that was running when the hub stopped is ended when a hub next takes over
 
 ## File contents
 
-Bake, 25 December 2026, asked whether file contents should stay out of the journal: "Yeah, make that change." A plugin lists the caps whose results are file contents (`unkept` in its manifest, `docs/plugins.md`); today they are `file.read` and `file.bytes`, and `plugin.list` shows them. Such a call has its entry as any other has, with who, when, the worker, the cap, the why and how it ended, and with the contents left out:
+Bake, 25 December 2026, asked whether file contents should stay out of the journal: "Yeah, make that change." A plugin lists the caps whose results are file contents (`unkept` in its manifest, `docs/plugins.md`); today they are `file.read` and `file.bytes`, and one that is no file, `cameras.sound`: the sound of an answer to a question asked aloud, since camera sound never reaches the journal (27 December 2026). And `plugin.list` shows them. Such a call has its entry as any other has, with who, when, the worker, the cap, the why and how it ended, and with the contents left out:
 
 `{"type": "result", "id": ..., "result": {"content": "(file contents, not kept: 1,234 long)", "encoding": "utf-8", "size": 1234, "sha256": ...}}`
 
