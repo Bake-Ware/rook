@@ -26,7 +26,7 @@ moniker (`workers` lists it, driver `lucky`).
   `alerts_mail_ok` say whether each way worked the last time. More than 0 for longer than a few minutes, or false: tell
   the owner. Their notify setting `phone` says which phone rings. A new key: `lucky.pair` with `which: alert`.
 - When somebody asks him, he can work one TV, the worker in this plugin's setting `tv` (`setting.set`; blank: none): on,
-  off, louder, quieter, pause, play, home, back, open an app that TV lists, and look for a title on YouTube. Each is in
+  off, louder, quieter, pause, play, home, back, open an app that TV lists, and look for a title on YouTube or Disney+. Each is in
   the journal with a why that begins "Asked of Lucky". `lucky.status` has `tv_on` (the part is on at his side) and
   `tv_ok` (whether the TV answered the last time). His key for it: `lucky.pair` with `which: tv`.
 - What the family says to him can't be read here, and he can't be unmuted from here: a tap does that.

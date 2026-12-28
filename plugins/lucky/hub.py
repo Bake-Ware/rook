@@ -61,9 +61,9 @@ DO = {   # what he may ask of the TV: the call, and the words for the journal
     "back": ("hid.key", {"key": "back"}, "go back on {tv}"),
 }
 # The link that shows an app's results for a title, by the app's package. An app without one is only opened.
-# Disney+ would be "com.disney.disneyplus": "https://www.disneyplus.com/search?q={}", not yet seen to lead there.
 SEARCH = {
     "com.google.android.youtube.tv": "https://www.youtube.com/results?search_query={}",
+    "com.disney.disneyplus": "https://www.disneyplus.com/search?q={}",
 }
 TITLE = re.compile(r"(?=.*[^\W_])(?:[^\W_]|[ '&.,!?:-]){1,60}")
 TV_STALE = 60                                   # seconds a request is good for
