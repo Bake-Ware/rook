@@ -237,11 +237,11 @@ def test_a_read_that_fails_or_that_the_hub_does_not_outlive(tmp_path):
 
 def test_which_caps_are_listed_is_said_and_is_only_these(tmp_path):
     """Bake's yes is for file contents (25 Dec 2026), and a cap listed anywhere in this repository is one of these. The one
-    that is no file is the sound of an answer to a question asked aloud: camera sound never reaches the journal (27 Dec 2026)."""
+    that is no file, cameras.sound, is checked where the cameras plugin is (Bake-Ware/rook-plugins)."""
     listed = {}
-    for manifest in [*DEFAULTS.glob("*/plugin.json"), *(DEFAULTS.parents[2] / "plugins").glob("*/plugin.json")]:
+    for manifest in DEFAULTS.glob("*/plugin.json"):
         listed.update(json.loads(manifest.read_text("utf-8")).get("unkept", {}))
-    assert listed == {"file.read": "content", "file.bytes": "data", "cameras.sound": "audio"}
+    assert listed == {"file.read": "content", "file.bytes": "data"}
 
     hub = Hub(tmp_path / "hub", vault_key=b"k" * 32)
     alice = hub.auth.create_user("Alice", "a password")["guid"]

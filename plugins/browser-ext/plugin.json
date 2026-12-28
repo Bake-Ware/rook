@@ -1,6 +1,0 @@
-{
-  "name": "browser-ext",
-  "version": "0.2.0",
-  "hub": {"module": "hub.py"},
-  "worker": {"python": {"module": "worker.py"}}
-}
