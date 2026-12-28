@@ -23,6 +23,7 @@ A JSON object (JSON, because the standard library reads it).
 |---|---|---|---|
 | `name` | string | yes | Lowercase letters and digits, with hyphens between them (`notes`, `lg-tv`). It names the plugin on this hub. Installing a plugin with a name that is already installed replaces it. `core` is taken: it owns the `blob` and `config` record types. |
 | `version` | string | yes | The plugin's version, free text (`1.0.0`). Shown by `plugin.list`. |
+| `description` | string | no | What the plugin does, in a line or two: what `plugin.search` shows and looks in. |
 | `hub` | object | no | What runs at the hub. See below. |
 | `worker` | object | no | What runs on workers, by worker form. See below. |
 | `site` | object | no | What it adds to the site: pages, settings sections, Vue components. See below. |
@@ -156,7 +157,7 @@ These were added to the plugin library so an agent such as Rookie's house agent 
 | `call.person(who=None)`, `call.workers()`, `call.as_caller(user, token=None)` | A user (the caller, or one named by GUID, moniker or name); every worker with whether it is online and the caps it announces; the same plugin's Call as someone else. |
 | `call.skills()`, `await call.carried()` | Every skill a loaded plugin declares; the skills carried on this caller's turn now, as (name, lead-in, file). |
 
-**Settings at the door.** `setting.list` lists the hub's own settings (`name`, `worker`, `house_rules`), then each loaded plugin's: section and plugin, key, where, value (a where="person" one is the caller's own), `chosen`, and description. `{plugin}` narrows it to one plugin. `setting.set {plugin, key, value}` sets a plugin's setting; a `null` value forgets it. Without `plugin`, both caps work as before.
+**Settings at the door.** `setting.list` lists the hub's own settings (`name`, `worker`, `house_rules`, `plugin_repos`), then each loaded plugin's: section and plugin, key, where, value (a where="person" one is the caller's own), `chosen`, and description. `{plugin}` narrows it to one plugin. `setting.set {plugin, key, value}` sets a plugin's setting; a `null` value forgets it. Without `plugin`, both caps work as before.
 
 ### Drivers: devices at the hub (built)
 
@@ -198,7 +199,11 @@ Agents install through MCP with the hub caps (PL4):
 
 - `plugin.install {path}` takes a plugin's folder on the hub's disk. The hub checks the manifest, copies the folder to `<state dir>/plugins/` and loads it at once, with no restart. A plugin of the same name is replaced at once, and its records stay.
 - `plugin.install {url}` takes the http or https URL of a zip or tar archive (plain, gzip, bzip2 or xz) of a plugin's folder: `plugin.json` at the archive's top, or in its one top-level folder, as a GitHub release asset or branch archive (`…/archive/refs/heads/main.zip`) has it (PL4; brief 61). The hub downloads it off its loop, with no time or size limit, unpacks it into a temporary folder (refusing anything outside it, and links), installs from there as from a folder, and removes the temporary folder. The Settings page takes a URL in the same field as a folder.
+- `plugin.install {url, folder}` takes one plugin out of an archive or repository that holds many: `folder` is the plugin's folder in it (`plugins/inventory`). Nothing else in the archive is unpacked. `url` may be the address of a GitHub repository, or of a branch of one (`…/tree/<branch>`); the hub downloads its archive.
+- `plugin.search {text}` finds plugins to add (Bake, 28 Dec 2026). It looks in every repository on the hub's list and gives each plugin whose name or description holds every word of `text` (every plugin, without `text`): `name`, `version`, `description`, `installed` (the version this hub has, or null) and `install`, the args to give `plugin.install`. A repository out of reach is named in `failed` and hides none of the others.
 - `plugin.list` shows each plugin: name, GUID, moniker, version, the caps and record types it added, whether it has a worker section, a site section and a skill, and the workers that loaded its worker part (`loaded_on`) or failed to (`failed_on`, with the error), and its `guidance` when it has any (see "Guidance").
+
+**Plugin repositories.** The list is the hub setting `plugin_repos` (`setting.set {key: plugin_repos, value: [...]}` gives the whole list, null goes back to the default; also on Settings > Plugins). It starts as Rook's own plugins, https://github.com/Bake-Ware/rook-plugins. An entry is the address of a GitHub repository, or the URL of a zip or tar archive of a repository kept anywhere else. A repository holds one plugin, with `plugin.json` at its top, or many, each in a folder of its own at the top or under `plugins/`; a `plugin.json` anywhere else (a test's, an example's) is not offered. There is no index file to keep: a search reads the manifests in the repository as it is now (`hub/rook_hub/plugin_repos.py`). The hub downloads with no sign-in, so a private repository is out of its reach.
 
 When the hub starts it loads every installed plugin. One that fails to load is logged (logger `rook_hub.plugins`) and skipped, and the hub carries on. A skipped plugin's worker part is not pushed to workers either.
 

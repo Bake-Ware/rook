@@ -6,16 +6,18 @@
    Each plugin's guidance (brief F1): every text its plugin.json gives, editable here through
    setting.set. A preface or debrief waits, marked pending, until it is saved: saving it as it is
    approves it (one click), editing it approves the edit. A text chosen before the plugin changed its
-   default says so, with the new default a click away. */
+   default says so, with the new default a click away.
+   And the repositories plugin.search looks in (the hub setting plugin_repos), one a line. */
 import { api, call, toast } from '/site/shell.js';
 import { ago } from '/site/pages/parts.js';
 
 const REFRESH_MS = 5000;
 
 export default {
-  data() { return { plugins: null, error: '', path: '', pending: null, outcome: null, busy: false, timer: null, drafts: {} }; },
+  data() { return { plugins: null, error: '', path: '', pending: null, outcome: null, busy: false, timer: null, drafts: {},
+    repos: '', reposSaved: '' }; },
   computed: { guided() { return (this.plugins || []).filter(p => p.guidance && p.guidance.length); } },
-  mounted() { this.load(); this.timer = setInterval(this.load, REFRESH_MS); },
+  mounted() { this.load(); this.loadRepos(); this.timer = setInterval(this.load, REFRESH_MS); },
   unmounted() { clearInterval(this.timer); },
   methods: {
     async load() {
@@ -23,6 +25,23 @@ export default {
       for (const p of this.plugins || [])        // each guidance text's box: kept while the person types
         for (const g of p.guidance || []) if (!(this.id(p, g) in this.drafts)) this.drafts[this.id(p, g)] = g.chosen ? g.text : g.default;
     },
+    async loadRepos() {
+      try {
+        const found = (await call('hub', 'setting.list', {}, 'Read the plugin repositories on the Settings page.')).settings
+          .find(s => s.section === 'hub' && s.key === 'plugin_repos');
+        this.reposSaved = this.repos = found.value.join('\n');
+      } catch (e) { this.error = e.message; }
+    },
+    async saveRepos(value) {
+      this.busy = true;
+      try {
+        this.reposSaved = this.repos = (await call('hub', 'setting.set', { key: 'plugin_repos', value },
+          'Changed the plugin repositories on the Settings page.')).value.join('\n');
+        toast('Plugin repositories saved');
+      } catch (e) { toast(e.message); }
+      this.busy = false;
+    },
+    lines(text) { return text.split('\n').map(line => line.trim()).filter(Boolean); },
     refusal(e) { return e.data && e.data.code ? e.data : { message: e.message }; },
     /* First say what installing from this folder would do; the person then confirms. */
     async check() {
@@ -93,6 +112,17 @@ export default {
         <div v-if="outcome && outcome.installed" class="callout" role="status">
           <b>{{ outcome.replaced ? 'Replaced' : 'Installed' }} {{ outcome.installed.name }} {{ outcome.installed.version }}</b> · {{ outcome.installed.moniker }}.
           It adds {{ adds(outcome.installed).join(', ') || 'nothing yet' }}.</div>
+      </form>
+    </section>
+
+    <section class="panel">
+      <div class="panel-head"><h2>Plugin repositories</h2><span class="sub">where an agent looks for plugins to add (plugin.search) · add your own</span></div>
+      <form class="panel-body form-stack" @submit.prevent="saveRepos(lines(repos))">
+        <label class="field">One a line: a GitHub repository, or the URL of a zip or tar archive of one kept elsewhere<textarea class="mono" name="plugin-repos" v-model="repos" rows="3" placeholder="None" spellcheck="false"></textarea></label>
+        <div style="display:flex;gap:8px">
+          <button class="btn accent" type="submit" :disabled="busy || lines(repos).join('\\n') === reposSaved">Save</button>
+          <button class="btn ghost" type="button" :disabled="busy" @click="saveRepos(null)">Use Rook’s own</button>
+        </div>
       </form>
     </section>
 

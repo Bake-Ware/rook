@@ -175,7 +175,7 @@ Decided with Bake, 12 November 2026. LOCKED 12 November 2026. Amended 12 Novembe
 - **PL1.** Plugins add, never replace: caps, pages, settings sections, events, record types, Vue components.
 - **PL2.** No plugin hooks into routing, auth or the journal. If a higher layer ever needs one, it is a core change made on purpose.
 - **PL3.** One plugin format: a folder with a manifest declaring what runs at the hub (Python), what runs on workers (per core language), and what it adds to the site. The hub installs it and pushes worker parts to the right worker forms. Hot-loaded.
-- **PL4.** Install from a folder or a URL, by a user in Settings or by an agent through MCP. Registry is LATER; device drivers are expected to be the first canned plugins.
+- **PL4.** Install from a folder or a URL, by a user in Settings or by an agent through MCP. `plugin.search` finds plugins to install in a list of repositories, Rook's own until a person adds to it (Bake, 28 Dec 2026). Device drivers are expected to be the first canned plugins.
 - **PL5.** A plugin may ship a skill that teaches an agent how to set it up and use it.
 - **PL6.** Agents write plugins, guided by the skill. A shared helper library per language holds what every plugin repeats.
 - **PL7.** Core's own caps (shell, files, delegate primitives, health) ship as plugins installed by default.
@@ -202,7 +202,7 @@ Decided with Bake, 12 November 2026. LOCKED 12 November 2026. Amended 12 Novembe
 - Telesthete v2 extras (signatures, multi-band workers, negotiated extensions)
 - macOS
 - Multi-hub per worker; hub failover; whole-hub federation
-- Plugin registry
+- Plugin registry (a list of repositories to search is in: PL4)
 - Presence detection
 - Stream timeouts, blob garbage collection, any automatic deletion
 
