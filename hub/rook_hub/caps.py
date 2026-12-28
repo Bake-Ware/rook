@@ -12,7 +12,7 @@ config.py), and roll up the heartbeat history (H5; history.py). Installed plugin
 
 import datetime
 
-from . import backup, config, devices, guidance, history, jobs, plugins, scrub, updates, vault
+from . import backup, config, devices, guidance, history, jobs, plugin_repos, plugins, scrub, updates, vault
 from .errors import HubError
 
 HUB = "hub"  # the worker name that addresses the hub's own caps
@@ -145,7 +145,9 @@ SETTINGS = {"name": "The hub's name, shown on the site.",
                       "worker this hub ships with. Another version it kept, by name. {version, url, sha256}: one from "
                       "elsewhere. \"\": none, every worker keeps what it runs.",
             "house_rules": "The hub owner's house rules: given to every agent at the door and at the head of every "
-                           "agent the hub starts (brief F1). Blank: none."}
+                           "agent the hub starts (brief F1). Blank: none.",
+            "plugin_repos": "The repositories plugin.search looks in: a list of GitHub repository addresses, or URLs of a "
+                            "zip or tar archive of one kept elsewhere. Setting it gives the whole list; null: Rook's own."}
 
 
 def setting_list(hub, args, actor):
@@ -154,7 +156,8 @@ def setting_list(hub, args, actor):
     from .library import Call
     with hub._lock:
         user, token = hub.auth.actor(**actor)
-    values = {"name": hub.name(), "worker": updates.wanted(hub), "house_rules": guidance.house_rules(hub)}
+    values = {"name": hub.name(), "worker": updates.wanted(hub), "house_rules": guidance.house_rules(hub),
+              "plugin_repos": plugin_repos.repos(hub)}
     wanted = args.get("plugin")
     found = [] if wanted else [{"section": "hub", "key": key, "value": values[key], "description": description}
                                for key, description in SETTINGS.items()]
@@ -204,6 +207,8 @@ def setting_set(hub, args, actor):
         return {"section": "hub", "key": key, "value": updates.want(hub, args.get("value"), actor)}
     if key == "house_rules":
         return {"section": "hub", "key": key, "value": guidance.set_house_rules(hub, args.get("value"), actor)}
+    if key == "plugin_repos":
+        return {"section": "hub", "key": key, "value": plugin_repos.set_repos(hub, args.get("value"), actor)}
     return {"section": "hub", "key": key, "value": hub.set_name(args.get("value"), **actor)}
 
 
@@ -284,6 +289,7 @@ CAPS.update(jobs.CAPS)  # create, list, change, pause, un-pause, run, stop and d
 CAPS.update(vault.caps())  # create, replace, delete and list secrets, never their values (X3)
 CAPS.update(scrub.caps())  # take a value out of the journal (L5)
 CAPS.update(plugins.CAPS)  # install and list plugins (PL4)
+CAPS.update(plugin_repos.CAPS)  # find plugins to install (PL4, Bake 28 Dec 2026)
 CAPS.update(devices.CAPS)  # add a device (D1)
 CAPS.update(config.CAPS)  # read and set a worker's config (CF1, CF2, CF3)
 CAPS.update(backup.CAPS)  # back up the hub, list and verify backups (F3, X4; 0.5's backup.*)

@@ -134,7 +134,7 @@ async def scenario(tmp_path):
                 "token.create", "token.list", "token.revoke", "users.list", "worker.interval", "setting.list", "setting.set",
                 "job.create", "job.update", "job.run", "job.cancel", "job.list", "job.pause", "job.unpause", "job.delete",
                 "event.emit", "secret.create", "secret.set", "secret.delete", "secret.list", "journal.redact",
-                "plugin.install", "plugin.list", "worker.plugins", "device.add", "config.get", "config.set",
+                "plugin.install", "plugin.list", "worker.plugins", "plugin.search", "device.add", "config.get", "config.set",
                 "backup.run", "backup.list", "backup.verify", "heartbeat.roll-up",
                 "agent.follow", "agent.report", "agent.runs", "agent.send",                        # agent runs (brief F1): follow,
                 "agent.skill", "agent.start", "agent.stop",                                        # report, runs, send, skill,

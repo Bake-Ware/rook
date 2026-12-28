@@ -3,7 +3,8 @@
 A plugin is a folder with a manifest, `plugin.json`. The hub installs it from a
 folder on its own disk, or from a URL (`plugin.install`, PL4): a URL names a zip or tar
 archive (gzip, bzip2 or xz, or none) holding the folder, either at the archive's top or as
-its one top-level folder, as a GitHub release or branch archive has it. The hub downloads it
+its one top-level folder, as a GitHub release or branch archive has it, or an archive (or a GitHub
+repository) of many plugins with the `folder` of one (plugin_repos.py finds them). The hub downloads it
 off its loop, as long as that takes, and unpacks it into a new temporary folder, which goes
 once the install ends. Then, as for a folder, it checks the manifest, copies the
 folder into `<state dir>/plugins/`, imports the plugin's hub module and calls
@@ -630,16 +631,19 @@ def older(installed, shipped):
 # ------------------------------------------------------------ hub caps (PL4)
 
 def install(hub, args, actor):
-    path, url = args.get("path"), args.get("url")
+    path, url, folder = args.get("path"), args.get("url"), args.get("folder")
     if (path is None) == (url is None) or not isinstance(path or url, str) or not (path or url):
         raise HubError("bad_message", "Give args.path or args.url, one of them, as a string.",
                        "Give the path of the plugin's folder on the hub's disk, or the URL of an archive of it.")
+    if folder is not None and (url is None or not isinstance(folder, str)):
+        raise HubError("bad_message", "args.folder is a string and goes with args.url.",
+                       "Give the folder of the plugin inside the archive or repository at url, as plugin.search does.")
     if url is not None:
-        return _install_from(hub, url, actor)
+        return _install_from(hub, url, folder, actor)
     return {"installed": hub.plugins.install(path, actor)}
 
 
-async def _install_from(hub, url, actor):
+async def _install_from(hub, url, inside, actor):
     if not url.startswith(("http://", "https://")):
         raise HubError("bad_message", f"{url} is not an http or https URL.",
                        "Give the URL of a zip or tar archive of the plugin's folder.")
@@ -647,15 +651,35 @@ async def _install_from(hub, url, actor):
         hub.auth.actor(**actor)
     work = pathlib.Path(tempfile.mkdtemp(prefix="rook-plugin-"))
     try:
-        folder = await asyncio.to_thread(fetch, url, work)
+        folder = await asyncio.to_thread(fetch, url, work, inside)
         return {"installed": hub.plugins.install(folder, actor), "from": url}
     finally:
         shutil.rmtree(work, ignore_errors=True)
 
 
-def fetch(url, work):
+def fetch(url, work, folder=None):
     """Download the archive at `url` into the folder `work`, unpack it there and return the plugin's
-    folder in it. No timeout and no size limit: it takes as long as it takes (brief 61)."""
+    folder in it: its top (or its one top folder), or `folder` in it when it holds many. `url` may be a
+    GitHub repository's address (plugin_repos.archive_url). No timeout and no size limit: it takes as
+    long as it takes (brief 61)."""
+    from . import plugin_repos      # it imports this module
+    unpacked = work / "unpacked"
+    unpacked.mkdir()
+    with Archive(url, download(plugin_repos.archive_url(url), work)) as archive:
+        inside = "/".join(part for part in (folder or "").split("/") if part not in ("", "."))
+        prefix = f"{inside}/" if inside else ""
+        if prefix + MANIFEST not in archive.names:
+            many = sorted(n[:-len(MANIFEST) - 1] for n in archive.names if n.endswith("/" + MANIFEST))
+            raise HubError("plugin_archive_bad", f"The archive at {url} has no {MANIFEST} " + (
+                               f"in the folder {folder}." if inside else "at its top or in its one top folder."),
+                           f"Give folder as well, one of: {', '.join(many)}." if many else
+                           f"Give an archive of the plugin's folder, the one that holds {MANIFEST}.")
+        archive.unpack(prefix, unpacked)
+    return unpacked
+
+
+def download(url, work):
+    """What `url` gives, as a file in the folder `work`."""
     archive = work / "download"
     request = urllib.request.Request(url, headers={"User-Agent": "rook-hub"})
     try:
@@ -667,41 +691,59 @@ def fetch(url, work):
     except (OSError, ValueError) as e:
         raise HubError("plugin_download_failed", f"{url} could not be downloaded: {getattr(e, 'reason', e)}.",
                        "Check the URL and that the hub's machine can reach it, then install again.") from None
-    unpacked = work / "unpacked"
-    unpacked.mkdir()
-    if zipfile.is_zipfile(archive):
-        with zipfile.ZipFile(archive) as z:
-            for name in z.namelist():
-                _check_member(url, name)
-            z.extractall(unpacked)
-    elif tarfile.is_tarfile(archive):
-        with tarfile.open(archive) as tar:
-            for member in tar.getmembers():
-                _check_member(url, member.name)
-                if not (member.isfile() or member.isdir()):
-                    raise HubError("plugin_archive_bad", f"The archive at {url} holds {member.name}, a link or "
-                                   "device, which a plugin folder never holds.", "Give an archive of plain files.")
-            if hasattr(tarfile, "data_filter"):     # Python 3.11.4 and later
-                tar.extractall(unpacked, filter="data")
-            else:
-                tar.extractall(unpacked)            # its members were checked above: plain files and folders inside it
-    else:
-        raise HubError("plugin_archive_bad", f"What {url} gives is not a zip or tar archive.",
-                       "Give the URL of a .zip or .tar.gz of the plugin's folder (a release asset, or a branch archive).")
-    if (unpacked / MANIFEST).is_file():
-        return unpacked
-    inside = [p for p in unpacked.iterdir() if not p.name.startswith(".")]
-    if len(inside) == 1 and (inside[0] / MANIFEST).is_file():
-        return inside[0]
-    raise HubError("plugin_archive_bad", f"The archive at {url} has no {MANIFEST} at its top or in its one top folder.",
-                   f"Give an archive of the plugin's folder, the one that holds {MANIFEST}.")
+    return archive
 
 
-def _check_member(url, name):
-    path = pathlib.PurePosixPath(name)
-    if path.is_absolute() or ".." in path.parts:
-        raise HubError("plugin_archive_bad", f"The archive at {url} holds {name}, outside its own folder.",
-                       "Give an archive of the plugin's folder only.")
+class Archive:
+    """A zip or tar archive of a plugin's folder, or of a repository of them. `names`: its files, by their
+    path below its one top folder when it has one, as a GitHub archive does."""
+
+    def __init__(self, url, file):
+        self.url = url
+        if zipfile.is_zipfile(file):
+            self._open = zipfile.ZipFile(file)
+            entries = {info.filename: info for info in self._open.infolist() if not info.is_dir()}
+        elif tarfile.is_tarfile(file):
+            self._open = tarfile.open(file)
+            entries = {m.name.removeprefix("./"): m for m in self._open.getmembers() if not m.isdir()}
+        else:
+            raise HubError("plugin_archive_bad", f"What {url} gives is not a zip or tar archive.",
+                           "Give the URL of a .zip or .tar.gz of the plugin's folder (a release asset, or a branch archive).")
+        shown = [name for name in entries if not name.startswith(".")]
+        top = {name.split("/", 1)[0] for name in shown}
+        if len(top) == 1 and all("/" in name for name in shown):
+            under = top.pop() + "/"
+            entries = {name[len(under):]: entry for name, entry in entries.items() if name.startswith(under)}
+        self.names = entries
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *_):
+        self._open.close()
+
+    def read(self, name):
+        if isinstance(self._open, zipfile.ZipFile):
+            return self._open.read(self.names[name])
+        file = self._open.extractfile(self.names[name])
+        return file.read() if file is not None else b""
+
+    def unpack(self, prefix, folder):
+        """Write the files whose path starts with `prefix` into `folder`, without that prefix. Only those
+        are looked at: a link elsewhere in a repository is no concern of this plugin's."""
+        for name, entry in self.names.items():
+            if not name.startswith(prefix):
+                continue
+            path = pathlib.PurePosixPath(name)
+            if path.is_absolute() or ".." in path.parts or "\\" in name:
+                raise HubError("plugin_archive_bad", f"The archive at {self.url} holds {name}, outside its own folder.",
+                               "Give an archive of the plugin's folder only.")
+            if isinstance(entry, tarfile.TarInfo) and not entry.isfile():
+                raise HubError("plugin_archive_bad", f"The archive at {self.url} holds {name}, a link or "
+                               "device, which a plugin folder never holds.", "Give an archive of plain files.")
+            target = folder / name[len(prefix):]
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_bytes(self.read(name))
 
 
 def list_plugins(hub, args, actor):
@@ -720,11 +762,13 @@ def receives(hub, args, actor):
 CAPS = {
     "plugin.install": (install, {
         "description": "Install a plugin from a folder on the hub's disk or from a URL, or replace it if one by "
-                       "that name is installed; it loads at once. Give path or url.",
+                       "that name is installed; it loads at once. Give path or url. plugin.search finds plugins to add.",
         "schema": {"type": "object", "additionalProperties": False, "properties": {
             "path": {"type": "string", "description": "The plugin's folder on the hub's disk, holding plugin.json."},
             "url": {"type": "string", "description": "An http or https URL of a zip or tar archive of the plugin's "
-                                                     "folder (plugin.json at its top or in its one top folder)."}}},
+                                                     "folder (plugin.json at its top or in its one top folder), or the "
+                                                     "address of a GitHub repository."},
+            "folder": {"type": "string", "description": "With url: the plugin's folder inside it, when it holds many."}}},
     }),
     "plugin.list": (list_plugins, {
         "description": "List the installed plugins: version, the caps and record types each added, whether "
