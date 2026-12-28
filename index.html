@@ -369,33 +369,29 @@ footer a{color:var(--dim)}
         <h2>A hub, a worker and a first call, <em>on one machine.</em></h2>
       </div>
       <div class="steps">
-        <div class="step"><b>1</b><div><h3>Install</h3><p>The relay is a small Rust program; Rook itself is Python 3.11+.</p></div></div>
-        <div class="step"><b>2</b><div><h3>Start the hub</h3><p>First run generates a band key, a dashboard password and an MCP token into <code>rook-data/</code>.</p></div></div>
-        <div class="step"><b>3</b><div><h3>Enroll a worker</h3><p>It appears on the dashboard within 30 seconds.</p></div></div>
+        <div class="step"><b>1</b><div><h3>Install</h3><p>One command on a Linux machine with systemd sets up a hub, and a worker for that machine.</p></div></div>
+        <div class="step"><b>2</b><div><h3>Open the hub</h3><p>Its site opens in your browser. Choose your name and password there, and the hub is yours.</p></div></div>
+        <div class="step"><b>3</b><div><h3>Add another machine</h3><p>Run the worker installer there with a join token from the hub.</p></div></div>
         <div class="step"><b>4</b><div><h3>Hand it to an agent</h3><p>Then ask it to list your workers and run <code>uptime</code>.</p></div></div>
       </div>
     </div>
     <div>
       <div class="term code"><div class="bar"><i></i><i></i><i></i><span>~/rook</span></div>
         <button class="copybtn" type="button" id="copy-qs">Copy</button>
-<pre id="qs"><span class="c"># 1. install</span>
-cargo install --locked --git https://github.com/Bake-Ware/telesthete telesthitium
-git clone https://github.com/Bake-Ware/rook &amp;&amp; cd rook
-python3 -m venv .venv &amp;&amp; . .venv/bin/activate &amp;&amp; pip install -e .
+<pre id="qs"><span class="c"># 1. install a hub, and a worker for this machine</span>
+curl -fsSL https://raw.githubusercontent.com/Bake-Ware/rook/main/deploy/install/install.sh | bash
 
-<span class="c"># 2. start the hub (dashboard on :7005, MCP on :8765)</span>
-scripts/local-hub.sh
+<span class="c"># 2. the hub's site opens at http://127.0.0.1:8740</span>
 
-<span class="c"># 3. in a second terminal: enroll this machine</span>
-rook worker --hub 127.0.0.1:7474 --name my-worker \
-  --psk "$(grep ^ROOK_BAND_PSK= rook-data/quickstart.env | cut -d= -f2-)"
+<span class="c"># 3. on another machine, with your hub's address and a join token</span>
+curl -fsSL https://raw.githubusercontent.com/Bake-Ware/rook/main/deploy/install/install-worker.sh \
+  | bash -s -- http://HUB:8740 --code JOIN_TOKEN
 
-<span class="c"># 4. connect Claude Code</span>
-. rook-data/quickstart.env
-claude mcp add --transport http rook http://127.0.0.1:8765/mcp \
-  --header "Authorization: Bearer $ROOK_MCP_STATIC_TOKEN"</pre>
+<span class="c"># 4. connect Claude Code, with a token from the hub's Auth page</span>
+claude mcp add --transport http rook http://127.0.0.1:8740/mcp \
+  --header "Authorization: Bearer YOUR_TOKEN"</pre>
       </div>
-      <p class="note">Prefer containers? <code>docker compose up -d --build</code> runs the relay, dashboard and MCP server. The <a href="https://github.com/Bake-Ware/rook#quickstart">README</a> has both paths in full.</p>
+      <p class="note">The <a href="https://github.com/Bake-Ware/rook#quickstart">README</a> has every option, and how to run Rook from a clone.</p>
     </div>
   </div>
 </section>
@@ -407,7 +403,7 @@ claude mcp add --transport http rook http://127.0.0.1:8765/mcp \
       <div>
         <h3>Early, single-maintainer software</h3>
         <p style="margin-top:6px">Rook runs a real fleet every day, but interfaces still change and parts are still being hardened.</p>
-        <p>Anyone who holds a band's key can run commands on every worker in it. Treat that key like a root password. The <a href="https://github.com/Bake-Ware/rook#security-model">security model</a> lists what is and isn't protected today.</p>
+        <p>Whoever can sign in to a hub can run commands on its workers. Guard its password and its tokens like a root password.</p>
       </div>
     </div>
   </div>
