@@ -28,8 +28,8 @@ set -euo pipefail
 # (under curl | bash its stdin is the script itself).
 main() {
 
-# REF: what a download installs, the house-agent branch until there is a tag. UV: the uv release it fetches.
-REF="house-agent" UV_VERSION=0.12.24
+# REF: what a download installs, the main branch until there is a tag. UV: the uv release it fetches.
+REF="main" UV_VERSION=0.12.24
 HUB="" CODE="" ROOT="" NAME=rook-core-worker UNINSTALL=0
 while [ $# -gt 0 ]; do
     case $1 in

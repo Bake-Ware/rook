@@ -32,8 +32,8 @@ param(
     [switch]$Help
 )
 
-# REF: what a download installs, the house-agent branch until there is a tag. UV: the uv release it fetches.
-$DefaultRef = "house-agent"
+# REF: what a download installs, the main branch until there is a tag. UV: the uv release it fetches.
+$DefaultRef = "main"
 $UvVersion = "0.12.24"
 $ErrorActionPreference = "Stop"
 $ProgressPreference = "SilentlyContinue"

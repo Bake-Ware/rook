@@ -10,7 +10,7 @@ Two connections are used below: **old** is the old band's MCP (its `shell.exec` 
 commit for every machine:
 
 ```
-git ls-remote https://github.com/Bake-Ware/rook refs/heads/house-agent     # first column = REF
+git ls-remote https://github.com/Bake-Ware/rook refs/heads/main     # first column = REF
 ```
 
 ## What it does

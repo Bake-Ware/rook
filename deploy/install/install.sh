@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Rook: install a hub on this computer and open it in your browser.
 #
-#   curl -fsSL https://raw.githubusercontent.com/Bake-Ware/rook/house-agent/deploy/install/install.sh | bash
+#   curl -fsSL https://raw.githubusercontent.com/Bake-Ware/rook/main/deploy/install/install.sh | bash
 #   deploy/install/install.sh                 # from Rook's source: installs that tree (a checkout: its commit)
 #
 # It asks what you use for AI now and sets that up and tests it (Claude Code on
@@ -26,10 +26,10 @@ set -euo pipefail
 # (under curl | bash its stdin is the script itself).
 main() {
 
-# REF: what a curl install fetches. It is the house-agent branch until there is a tag
+# REF: what a curl install fetches. It is the main branch until there is a tag
 # to point it at; this line is the one place to change it.
 ROOT="$HOME/.rook" NAME=rook HTTP_PORT=8740
-AI="" REF="house-agent" BOOT=1 BROWSER_OPEN=1 ONLY_OPEN=0 UNINSTALL=0
+AI="" REF="main" BOOT=1 BROWSER_OPEN=1 ONLY_OPEN=0 UNINSTALL=0
 while [ $# -gt 0 ]; do
     case $1 in
         --dir) ROOT=$2; shift 2 ;;

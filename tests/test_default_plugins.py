@@ -539,7 +539,7 @@ async def older_core(tmp_path, monkeypatch):
 # oldest first (brief 55; made stricter after the dock's merge, when agents 0.1.0 was merged with new
 # files and a hub that had the old 0.1.0 kept it). A line here is never changed once merged: a
 # built-in whose files change gets a newer version and a new line, which the guard prints. The
-# versions before house-agent's tip were read from its history, each with the files it last had.
+# versions before this record began were read from its history, each with the files it last had.
 RECORDED = {
     "access-android": {"0.1.0": "7017dbe7a519eb32e50a1a184462cfd528bef63c1a0f557e866e33d6f8a06ebd"},   # what Rook may do on the phone (AP9)
     "agent-runs": {"0.1.0": "b4b7ec860ab88e3bf16bb24451bdc0831fdbedbf59d06e95acb01b2f4a406f6e",   # agent runs (F1 part B)
@@ -638,7 +638,7 @@ RECORDED = {
     "worker": {"0.1.0": "451d156a0e1d8df3db76493f3626f89bba69e4cff287ccab8ad84abac1444dc0"},
 }
 SHIPPED = {name: next(reversed(versions.items())) for name, versions in RECORDED.items()}   # each one's newest
-MERGED = "origin/house-agent"   # the branch whose merged built-ins the record must keep
+MERGED = "origin/main"   # the branch whose merged built-ins the record must keep
 
 
 def files_hash(folder):
@@ -703,9 +703,9 @@ def test_a_built_in_plugin_whose_files_changed_has_a_new_version():
 
 
 def test_the_record_keeps_what_was_merged(tmp_path):
-    """The built-ins on house-agent, as merged, are in the record with their files unchanged, so a
+    """The built-ins on main, as merged, are in the record with their files unchanged, so a
     pull request cannot change a merged version's files by changing its line. Needs a git checkout
-    that has origin/house-agent; a git archive export has none, and skips it."""
+    that has origin/main; a git archive export has none, and skips it."""
     root = DEFAULTS.parents[2]
     git = ["git", "-C", str(root)]
     if subprocess.run([*git, "rev-parse", "--verify", "--quiet", MERGED + "^{commit}"], capture_output=True).returncode:
@@ -756,7 +756,7 @@ def test_the_version_guard_catches_what_it_should(tmp_path):
     assert any(p.startswith("battery is in RECORDED but not under") for p in problems)
     assert any(p.startswith("extra 0.1.0 is a new built-in") for p in problems)
 
-    # The fault this was made stricter for: house-agent merged agents 0.1.0 (HA2), then a merge
+    # The fault this was made stricter for: agents 0.1.0 was merged (HA2), then a merge
     # changed its files and wrote the new hash over 0.1.0's line, and a hub with the first 0.1.0
     # kept it. The record no longer keeps what was merged, so the check of the merged branch fails.
     # (agents has left core; agent-runs stands in for it here.)
