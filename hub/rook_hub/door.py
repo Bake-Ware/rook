@@ -13,6 +13,7 @@ Five tools, generic on purpose (C2): workers, caps, call, journal, stream. Caps 
 discovered through them, never registered as tools.
 """
 
+import asyncio
 import json
 
 from aiohttp import web
@@ -206,7 +207,8 @@ async def call(hub, token, args):
 
 async def read_journal(hub, token, args):
     filters = {name: args.get(name) for name in ("worker", "cap", "user", "kind", "since", "until", "text", "job", "run")}
-    return _dumps({"entries": journal.read(hub, **filters, limit=args.get("limit") or 50)})
+    found = await asyncio.to_thread(journal.read, hub, **filters, limit=args.get("limit") or 50)
+    return _dumps({"entries": found})
 
 
 async def stream(hub, token, args):
