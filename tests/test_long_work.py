@@ -4,6 +4,7 @@ worker's link, and a link it leaves unanswered for 15 seconds is dropped by both
 import asyncio
 import json
 import threading
+import time
 import types
 
 from rook_hub import Hub, door, history, journal
@@ -41,8 +42,8 @@ def test_a_roll_up_lets_go_of_the_hub_between_pieces(tmp_path, monkeypatch):
     clock = Clock(START)
     hub = Hub(tmp_path / "hub", clock=clock)
     between = []
-    monkeypatch.setattr(history, "time", types.SimpleNamespace(
-        sleep=lambda _: between.append((threading.current_thread() is threading.main_thread(), hub._lock.locked()))))
+    monkeypatch.setattr(history, "time", types.SimpleNamespace(monotonic=time.monotonic, sleep=lambda _: between.append(
+        (threading.current_thread() is threading.main_thread(), hub._lock.locked()))))
     try:
         owner = hub.auth.create_user("Alice", "pw")["guid"]
         box = Box(hub, owner, "laptop")

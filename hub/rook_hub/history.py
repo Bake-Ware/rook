@@ -124,6 +124,7 @@ def roll_up(hub):
     for worker in workers:
         while True:
             with hub._lock, hub._db:
+                began = time.monotonic()
                 since = hub._db.execute("SELECT min(at) FROM heartbeats WHERE worker = ? AND at < ?",
                                         (worker, before)).fetchone()[0]
                 if since is None:
@@ -132,7 +133,8 @@ def roll_up(hub):
                 hub._db.execute(ROLL, piece)
                 rolled += hub._db.execute("DELETE FROM heartbeats WHERE worker = :worker AND at >= :since "
                                           "AND at < :until", piece).rowcount
-            time.sleep(0.001)       # a lock let go and taken again at once would starve the loop
+            # Rest as long as the piece took, so on a machine short of CPU half is left for the links.
+            time.sleep(max(0.001, time.monotonic() - began))
     minutes = rows(hub, "SELECT count(*) FROM heartbeat_minutes", ())[0][0]
     return {"rolled_up": rolled, "before": iso(before), "minutes": minutes}
 
