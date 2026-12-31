@@ -553,7 +553,7 @@ def add_routes(app, hub):
     @logged_in
     async def read_journal(request, token, user):
         filters = {name: request.query[name] for name in JOURNAL_FILTERS if request.query.get(name)}
-        return {"entries": journal.read(hub, **filters, limit=_limit(request.query))}
+        return {"entries": await asyncio.to_thread(journal.read, hub, **filters, limit=_limit(request.query))}
 
     @logged_in
     async def choices(request, token, user):
@@ -800,7 +800,7 @@ def jobs_secrets_auth_routes(app, hub, logged_in):
 
     @logged_in
     async def get_runs(request, token, user):
-        return {"runs": runs(hub, request.query.get("job") or None)}
+        return {"runs": await asyncio.to_thread(runs, hub, request.query.get("job") or None)}
 
     @logged_in
     async def get_targets(request, token, user):

@@ -12,9 +12,9 @@ metrics needed for the health charts."
 Raw rows live 12 hours. `roll_up` turns every raw heartbeat older than that into
 one-minute buckets per worker (`heartbeat_minutes`): for each health field the lowest
 and the highest value in that minute, and how many heartbeats the minute held; then
-it deletes those raw rows, in the same transaction. Bake: "Let's keep the resolution
-around one minute and then take min-max on that one minute sample." "Deleting those
-is not a big deal because it's ephemeral." It is the hub cap `heartbeat.roll-up`.
+it deletes those raw rows, in the same transaction, an hour of one worker at a time.
+Bake: "Let's keep the resolution around one minute and then take min-max on that one
+minute sample." "Deleting those is not a big deal because it's ephemeral." It is the hub cap `heartbeat.roll-up`.
 Heartbeats are the only thing the hub deletes, and only this way; minute buckets are
 kept. A hub that kept heartbeats in the old shape (every field of every heartbeat, and
 an hourly roll-up beside them) is brought to this shape once, as it starts (`convert`).
@@ -39,12 +39,13 @@ the bucket its heartbeats fell in whenever the buckets start on a minute. So the
 
 import asyncio
 import json
-import sqlite3
+import time
 
 from .errors import HubError
-from .journal import iso
+from .journal import iso, rows
 
 BUCKETS = 120     # buckets in a span when the step is not given
+PIECE = 3600      # seconds of one worker's heartbeats rolled up at a time, between which the hub serves
 MINUTE = 60       # a roll-up bucket: "keep the resolution around one minute" (Bake)
 RAW_KEPT = 12 * 3600   # raw heartbeats older than this are rolled up into minutes (Bake: "12 hours")
 
@@ -97,14 +98,15 @@ SCHEMA = ("CREATE TABLE IF NOT EXISTS heartbeat_minutes (\n"
           + "    PRIMARY KEY (worker, minute)\n);\n"
           "CREATE INDEX IF NOT EXISTS heartbeat_minutes_minute ON heartbeat_minutes (minute);\n")
 
-# The raw heartbeats from before :before, added into the minutes they fall in. A minute
-# that was partly rolled up before (the 12 hours ended inside it) takes the rest in.
+# One worker's raw heartbeats from :since to before :until, added into the minutes they fall in. A
+# minute that was partly rolled up before (a piece ended inside it) takes the rest in.
 ROLL = ("INSERT INTO heartbeat_minutes (worker, minute, count, "
         + ", ".join(f"{f}_min, {f}_max" for f in FIELDS) + ", " + ", ".join(f"{s}_total" for s in SIZES) + ") "
         f"SELECT worker, CAST(at / {MINUTE} AS INTEGER), count(*), "
         + ", ".join(f"min({v}), max({v})" for v in map(_value, FIELDS)) + ", "
         + ", ".join(f"max({_number(s + '.total')})" for s in SIZES)
-        + f" FROM heartbeats WHERE at < :before GROUP BY worker, CAST(at / {MINUTE} AS INTEGER) "
+        + f" FROM heartbeats WHERE worker = :worker AND at >= :since AND at < :until "
+        f"GROUP BY worker, CAST(at / {MINUTE} AS INTEGER) "
         "ON CONFLICT (worker, minute) DO UPDATE SET count = count + excluded.count, "
         + ", ".join(f"{f}_min = coalesce(min({f}_min, excluded.{f}_min), {f}_min, excluded.{f}_min), "
                     f"{f}_max = coalesce(max({f}_max, excluded.{f}_max), {f}_max, excluded.{f}_max)" for f in FIELDS) + ", "
@@ -113,12 +115,27 @@ ROLL = ("INSERT INTO heartbeat_minutes (worker, minute, count, "
 
 
 def roll_up(hub):
-    """Roll every raw heartbeat older than 12 hours into its minute, and delete it: one transaction."""
-    with hub._lock, hub._db:
-        before = hub.clock() - RAW_KEPT
-        hub._db.execute(ROLL, {"before": before})
-        rolled = hub._db.execute("DELETE FROM heartbeats WHERE at < ?", (before,)).rowcount
-        minutes = hub._db.execute("SELECT count(*) FROM heartbeat_minutes").fetchone()[0]
+    """Roll every raw heartbeat older than 12 hours into its minute, and delete it: one worker's hour at
+    a time, each in a transaction of its own. The hub's lock is let go between them, so on a thread
+    this never holds up the event loop for longer than one piece."""
+    before, rolled = hub.clock() - RAW_KEPT, 0
+    with hub._lock:
+        workers = [row["guid"] for row in hub._db.execute("SELECT guid FROM workers")]
+    for worker in workers:
+        while True:
+            with hub._lock, hub._db:
+                began = time.monotonic()
+                since = hub._db.execute("SELECT min(at) FROM heartbeats WHERE worker = ? AND at < ?",
+                                        (worker, before)).fetchone()[0]
+                if since is None:
+                    break
+                piece = {"worker": worker, "since": since, "until": min(since + PIECE, before)}
+                hub._db.execute(ROLL, piece)
+                rolled += hub._db.execute("DELETE FROM heartbeats WHERE worker = :worker AND at >= :since "
+                                          "AND at < :until", piece).rowcount
+            # Rest as long as the piece took, so on a machine short of CPU half is left for the links.
+            time.sleep(max(0.001, time.monotonic() - began))
+    minutes = rows(hub, "SELECT count(*) FROM heartbeat_minutes", ())[0][0]
     return {"rolled_up": rolled, "before": iso(before), "minutes": minutes}
 
 
@@ -140,7 +157,7 @@ def convert(hub):
 
 
 CAPS = {
-    "heartbeat.roll-up": (lambda hub, args, actor: roll_up(hub), {
+    "heartbeat.roll-up": (lambda hub, args, actor: asyncio.to_thread(roll_up, hub), {
         "description": "Roll every raw heartbeat older than 12 hours into one-minute buckets (each health "
                        "field's lowest and highest, and how many heartbeats) and delete those raw rows.",
         "schema": {"type": "object", "additionalProperties": False, "properties": {}},
@@ -174,28 +191,16 @@ COUNTS = (f"SELECT worker, {_BUCKET} AS bucket, sum(count) AS count FROM ({_samp
           "GROUP BY worker, bucket ORDER BY worker, bucket DESC")
 
 
-def _read(hub, sql, params):
-    """Run one read on a read-only connection of its own, in a thread. The hub's database is in WAL
-    mode, so this reads beside the hub's writes without its lock, and a long read never holds up
-    the event loop that serves workers and agents."""
-    db = sqlite3.connect(hub.state_dir.resolve().as_uri() + "/hub.db?mode=ro", uri=True)
-    db.row_factory = sqlite3.Row
-    try:
-        return db.execute(sql, params).fetchall()
-    finally:
-        db.close()
-
-
 async def series(hub, worker, span, step=None):
     """One worker's health over the last `span` seconds, in buckets of `step` seconds."""
     span, step = _span(span, step)
     with hub._lock:
         row = hub._resolve(worker)
     now = hub.clock()
-    rows = await asyncio.to_thread(_read, hub, SERIES, {"worker": row["guid"], "since": now - span, "step": step,
+    found = await asyncio.to_thread(rows, hub, SERIES, {"worker": row["guid"], "since": now - span, "step": step,
                                                         "now": now})
     buckets, fields, totals = [], set(), {}
-    for r in rows:
+    for r in found:
         bucket = {"at": iso(now - (r["bucket"] + 1) * step), "count": r["count"]}
         for field in FIELDS:
             if r[field] is not None:
@@ -216,9 +221,9 @@ async def counts(hub, span, step=None):
         workers = hub._db.execute("SELECT guid, moniker, name, interval, last_heartbeat FROM workers "
                                   "ORDER BY approved_at").fetchall()
     now = hub.clock()
-    rows = await asyncio.to_thread(_read, hub, COUNTS, {"since": now - span, "step": step, "now": now})
+    found = await asyncio.to_thread(rows, hub, COUNTS, {"since": now - span, "step": step, "now": now})
     per = {}
-    for r in rows:
+    for r in found:
         per.setdefault(r["worker"], []).append({"at": iso(now - (r["bucket"] + 1) * step), "count": r["count"]})
     return {"now": iso(now), "since": iso(now - span), "step": step,
             "workers": [{"moniker": w["moniker"], "name": w["name"], "interval": w["interval"],
