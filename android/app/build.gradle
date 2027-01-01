@@ -17,8 +17,8 @@ android {
         applicationId "systems.bake.rook.core"
         minSdk 24
         targetSdk 35
-        versionCode 3
-        versionName "0.3.0"
+        versionCode 4
+        versionName "0.3.1"
     }
 
     // One app, two builds: the phone's, and the TV's (src/tv: one native screen for a remote, no web view, no QR scanner).
