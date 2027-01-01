@@ -106,6 +106,7 @@ The body of `POST <hub URL>/link`. It makes the key this connection's link runs 
 | `key` | string | yes | The worker's identity key, as approved, 64 lowercase hex characters. |
 | `ephemeral` | string | yes | A new X25519 public key, made for this exchange only, 64 lowercase hex characters. |
 | `signature` | string | yes | Ed25519 signature by the identity key, 128 lowercase hex characters. |
+| `peer_timeout` | integer | no | The seconds of silence after which the worker would give this link up, if the hub agrees (below). Positive. Not covered by `signature`. |
 
 The bytes `signature` signs are the ASCII text `rook-link-open-v1:` followed by, raw, the hub key (32 bytes, as the worker stored it at approval), `key` (32) and `ephemeral` (32). A request signed for one hub is worthless at another.
 
@@ -120,6 +121,7 @@ The hub checks, in order: the message is valid (else `bad_message`); `key` is ap
 | `hub_link_key` | string | yes | The hub's X25519 public key, 64 lowercase hex characters. |
 | `signature` | string | yes | Ed25519 signature by the hub key, 128 lowercase hex characters. |
 | `hub_start` | integer | no | The hub's start number: positive, and new at every start of the hub (brief 57). Not covered by `signature`. |
+| `peer_timeout` | integer | no | The seconds of silence after which both sides give this link up. Only in the answer to a `link_open` that has the field. Not covered by `signature`. |
 
 The bytes `signature` signs are the ASCII text `rook-link-accept-v1:` followed by, raw, the worker's `key` (32 bytes), the worker's `ephemeral` (32), this `ephemeral` (32) and `hub_link_key` (32). It covers the worker's own ephemeral, so an old `link_accept` never answers a new request.
 
@@ -141,6 +143,10 @@ psk = lowercase hexadecimal of okm                                 64 ASCII char
 X25519 is RFC 7748, Ed25519 RFC 8032, HKDF-SHA256 RFC 5869. Telesthete takes `psk` as an ordinary PSK: its `band_id` is `SHA256(psk)[:16]`. The vectors give every step for fixed keys.
 
 **Neither side stores a session key or an ephemeral secret.** Both ephemeral secrets are erased as soon as the PSK is computed, and a worker that loses its link makes a new `link_open`.
+
+**How long a silent link is kept.** Each side gives up a peer that says nothing, and the shorter wait ends the link, so both must wait equally long. Telesthete's own wait is 15 s, and about 5 s for a message nobody acknowledges. A hub on a small machine can stand still for longer than that and then carry on; giving up then only adds work, as every worker makes a new link at once. So a worker may ask, in `link_open`, for a longer wait, `peer_timeout`. The hub answers with the seconds that hold for this link (what was asked, but at least 15 and at most 90), and from then on both sides use them (Telesthete's `peer_timeout`, SPEC §4.5). A worker that does not ask is answered without the field, and a worker that asks and gets no answer talks to an older hub: in both cases both sides keep Telesthete's own times. Added in v1 as optional fields (U8). A worker that waits longer also replaces its WebSocket connection when that has brought nothing for 20 s, and the link carries on over the new one, so a change of network costs it no more than before.
+
+The wait says nothing about when the hub shows a worker offline: that stays three missed heartbeats (H3).
 
 ### `hub_start`: hub to worker, the HTTPS response to `GET <hub URL>/link` (brief 57)
 

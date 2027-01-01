@@ -10,11 +10,13 @@ import logging
 import time
 
 import aiohttp
+import pytest
 from aiohttp import WSMsgType, web
 
 import rook_link
 from rook_hub import Hub
-from rook_protocol import MAX_MESSAGE, ProtocolError, encode
+from rook_hub import link as hub_link
+from rook_protocol import MAX_MESSAGE, ProtocolError, decode, encode
 from rook_worker import Cap, Refused, Worker
 from test_link_carrier import udp_sockets
 
@@ -324,8 +326,8 @@ def test_sizes_and_order_over_the_real_carrier(tmp_path):
 
 def test_a_hub_that_never_answers_hello_is_a_failed_attempt(tmp_path, monkeypatch):
     """The exchange worked, but the Band's HELLO is never answered (here: every frame is lost). After
-    PEER_TIMEOUT the link has ended, the attempt counts as failed, and the worker waits before the next."""
-    monkeypatch.setattr(rook_link, "PEER_TIMEOUT", 0.5)
+    the link's wait it has ended, the attempt counts as failed, and the worker waits before the next."""
+    monkeypatch.setattr(hub_link, "PATIENCE", (1, 1))
 
     async def go():
         async with Rig(tmp_path) as rig:
@@ -502,12 +504,62 @@ def test_the_hub_restarts_and_the_worker_is_back_within_20_s(tmp_path):
     asyncio.run(go())
 
 
-def test_a_stall_of_20_s_makes_a_new_session(tmp_path):
+def test_a_stall_of_25_s_keeps_the_session_and_the_call_in_flight(tmp_path):
+    """A hub on a small machine can stand still for longer than Telesthete's 15 s. Worker and hub agreed in the
+    link exchange to wait longer, so the link, and a call running on it, outlive that. Meanwhile the worker
+    tried a new connection (QUIET), as it would have to after a change of network."""
+    async def go():
+        async with Rig(tmp_path) as rig:
+            worker = rig.worker()
+            await rig.approved(worker)
+            psk = rig.hub.sessions.live(worker.key)
+            assert rig.links[-1].band.peer_timeout == rig.hub.carrier._bands[psk].peer_timeout == rook_link.PATIENCE
+            gate.clear()
+            gate["release"] = asyncio.Event()
+            call = asyncio.create_task(rig.call("demo.wait"))
+            await until(lambda: gate.get("waiting"))
+            rig.proxy.stalled = True
+            gate["release"].set()                       # the answer leaves while nothing gets through
+            await asyncio.sleep(25)
+            rig.proxy.stalled = False
+            assert (await asyncio.wait_for(call, 15))["result"] == "released"
+            assert rig.reads == [(rig.hub.carrier.started, rig.hub.carrier.started)]       # one new connection
+            assert len(worker.opens) == 1 and rig.hub.sessions.live(worker.key) == psk
+            assert (await rig.call("demo.echo", {"after": "25 s"}))["result"] == {"after": "25 s"}
+    asyncio.run(go())
+
+
+def older_worker(monkeypatch):
+    """A worker from before peer_timeout: its link_open does not ask."""
+    post = Worker._post
+
+    def unasked(self, body, path="/knock"):
+        message = decode(body)
+        message.pop("peer_timeout", None)
+        return post(self, encode(message), path)
+    monkeypatch.setattr(Worker, "_post", unasked)
+
+
+def older_hub(monkeypatch):
+    """A hub from before peer_timeout: it does not know the field, and answers none."""
+    open_session = hub_link.open_session
+    monkeypatch.setattr(hub_link, "open_session", lambda hub, message: open_session(
+        hub, {name: value for name, value in message.items() if name != "peer_timeout"}))
+
+
+@pytest.mark.parametrize("older", [older_worker, older_hub])
+def test_a_stall_of_20_s_with_an_older_side_makes_a_new_session(tmp_path, monkeypatch, older):
+    """U8: a hub and a worker of which one does not know peer_timeout both wait Telesthete's own time, so the
+    link behaves as it did between two older ones."""
+    older(monkeypatch)
+
     async def go():
         async with Rig(tmp_path) as rig:
             worker = rig.worker()
             await rig.approved(worker)
             first = rig.hub.sessions.live(worker.key)
+            assert rig.links[-1].band.peer_timeout is None and rig.hub.carrier._bands[first].peer_timeout is None
+            assert rig.links[-1].transport.receive_timeout is None
             # The hub takes a heartbeat on a link of a new session: the thing this test waits for, as
             # long as it takes. (It waited 15 s by the clock; under load that guess could lose.) Measured
             # here: back 3 s after the stall ends, as Telesthete's own timers have it: the worker gives the

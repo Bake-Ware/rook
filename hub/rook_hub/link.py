@@ -19,7 +19,7 @@ The first session used becomes the worker's live session and clears the rest; th
 session stays until a newer one is used, or the key is revoked.
 
 Where the keys go: `Sessions` hands every PSK it holds to `keys`, an object with
-`add_key(psk)` and `remove_key(psk)`. The hub points it at its `Carrier`, which holds them
+`add_key(psk, peer_timeout)` and `remove_key(psk)`. The hub points it at its `Carrier`, which holds them
 in its Telesthete Endpoint and calls `Sessions.used(psk)` when a session's Channel 0 opens.
 
 The carrier (section 5; build plan L4). One Telesthete `Endpoint` in path mode holds every
@@ -55,6 +55,7 @@ from .errors import HubError, error
 CHANNEL = 0             # every Rook message rides Channel 0, opened by the worker (section 4.1)
 PENDING_WAIT = 60       # seconds a pending session may wait for its Channel 0 (reviewer, told to Bake 13 Nov)
 SILENT = 60             # /band: a connection that sends nothing for this long is closed (Telesthete SPEC 9.3)
+PATIENCE = (15, 90)     # seconds of silence a link may have, least and most, when its worker asks (peer_timeout)
 FLUSH = 0.25            # at stop: seconds, at most, for /band connections to take the frames queued for them
 
 
@@ -63,13 +64,13 @@ class Sessions:
     ephemeral, and at most one live one (link design 2.5, D10). In memory only."""
 
     def __init__(self, keys):
-        self.keys = keys        # the hub's Carrier: add_key(psk) and remove_key(psk)
+        self.keys = keys        # the hub's Carrier: add_key(psk, peer_timeout) and remove_key(psk)
         self._lock = threading.Lock()
         self._pending = {}      # identity key -> {worker ephemeral: psk}
         self._live = {}         # identity key -> psk
         self._owner = {}        # psk -> identity key, for every session held
 
-    def add(self, key, ephemeral, psk):
+    def add(self, key, ephemeral, psk, peer_timeout=None):
         """A new pending session of `key`. One already pending for this ephemeral is replaced;
         no other session changes."""
         with self._lock:
@@ -79,7 +80,7 @@ class Sessions:
                 self._drop(old)
             pending[ephemeral] = psk
             self._owner[psk] = key
-            self.keys.add_key(psk)
+            self.keys.add_key(psk, peer_timeout)
 
     def used(self, psk):
         """A session's link was used (its Channel 0 opened). A pending session becomes its
@@ -192,10 +193,16 @@ def open_session(hub, message):
     except ProtocolError as e:
         return error("bad_message", str(e), "Make a new ephemeral key and send link_open again.")
     del ephemeral       # the ephemeral secret is not kept (link design 2.2)
-    hub.sessions.add(key, message["ephemeral"], psk)
-    return {"type": "link_accept", "protocol": PROTOCOL, "ephemeral": hub_ephemeral,
-            "hub_link_key": hub.link_key, "hub_start": hub.carrier.started,
-            "signature": sign_link_accept(hub._signing_key, key, message["ephemeral"], hub_ephemeral, hub.link_key)}
+    reply = {"type": "link_accept", "protocol": PROTOCOL, "ephemeral": hub_ephemeral,
+             "hub_link_key": hub.link_key, "hub_start": hub.carrier.started,
+             "signature": sign_link_accept(hub._signing_key, key, message["ephemeral"], hub_ephemeral, hub.link_key)}
+    # Both sides wait equally long on a silent link, or the shorter wait ends it. So the hub waits longer
+    # only for a worker that asked and is told; any other keeps Telesthete's own time at both ends.
+    if "peer_timeout" in message:
+        least, most = PATIENCE
+        reply["peer_timeout"] = max(least, min(message["peer_timeout"], most))
+    hub.sessions.add(key, message["ephemeral"], psk, reply.get("peer_timeout"))
+    return reply
 
 
 class Carrier:
@@ -250,9 +257,10 @@ class Carrier:
 
     # ------------------------------------------------- where Sessions puts keys
 
-    def add_key(self, psk):
-        """Hold a new pending session's key; remove it if it is not used within PENDING_WAIT."""
-        band = self._bands[psk] = self.endpoint.add_key(psk)
+    def add_key(self, psk, peer_timeout=None):
+        """Hold a new pending session's key; remove it if it is not used within PENDING_WAIT.
+        `peer_timeout`: seconds this worker may be silent, as link_accept told it; None: Telesthete's own."""
+        band = self._bands[psk] = self.endpoint.add_key(psk, peer_timeout=peer_timeout)
         band.on_channel(lambda channel: self._opened(psk, channel))      # the accept hook (section 3.1 step 4)
         self._timers[psk] = asyncio.get_running_loop().call_later(PENDING_WAIT, self.hub.sessions.expire, psk)
 
