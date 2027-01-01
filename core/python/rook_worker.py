@@ -242,6 +242,9 @@ class Session:
     the PSK the link runs under (never printed), and where the hub serves links: the hub URL
     with scheme ws or wss and path /band (2.3). One session per connection; never reused.
 
+    `peer_timeout` is how many seconds both sides wait on a silent link before they give it up, as
+    the hub answered in link_accept; None (an older hub): Telesthete's own time.
+
     `hub_start` is the start number the hub gave in link_accept, and `read_hub_start` reads the
     hub's start number now (GET /link; None if it cannot be read). When the carrier's connection to
     /band drops and comes back, it reads the number again: a different one means the hub that held
@@ -252,6 +255,7 @@ class Session:
     band_url: str
     hub_start: int | None = None
     read_hub_start: Callable[[], Awaitable[int | None]] | None = field(default=None, repr=False)
+    peer_timeout: int | None = None
 
 
 class Refused(Exception):
@@ -489,6 +493,7 @@ class Worker:
         ephemeral = PrivateKey.generate()
         public = ephemeral.public_key.encode().hex()
         body = encode({"type": "link_open", "protocol": PROTOCOL, "key": self.key, "ephemeral": public,
+                       "peer_timeout": rook_link.PATIENCE,
                        "signature": sign_link_open(self.signing_key, hub_key, public)})
         try:
             reply = await asyncio.to_thread(self._post, body, "/link")
@@ -509,7 +514,7 @@ class Worker:
             return self._cannot_link("the hub's link_accept did not pass the checks of link design 2.5")
         scheme, rest = self.hub_url.split("://", 1)
         return Session(self.key, psk, f"{'wss' if scheme == 'https' else 'ws'}://{rest}/band",
-                       reply.get("hub_start"), self._read_hub_start)
+                       reply.get("hub_start"), self._read_hub_start, reply.get("peer_timeout"))
 
     async def _read_hub_start(self):
         """The hub's start number now, from `GET /link` (brief 57), or None if it cannot be read: the

@@ -6,7 +6,7 @@ File and line references are to Telesthete at the pinned commit.
 
 ## Pin
 
-Rook's code now depends on Telesthete at **`92bcae050b5c1754ca262b0599726b7dc3bfaf08`**, pinned in `requirements.txt` (link design section 8: the commit with the Python link lifecycle, `WebSocketTransport` and `Endpoint`). This survey was made at the earlier pin below, and its references are to that commit.
+Rook's code now depends on Telesthete at **`ba722ac113405416effa128f7b1571fad04d58de`** (`92bcae05` with the optional `peer_timeout`), pinned in `requirements.txt` (link design section 8: the commit with the Python link lifecycle, `WebSocketTransport` and `Endpoint`). This survey was made at the earlier pin below, and its references are to that commit.
 
 **`8538e7c4d0ff201851723b556f3880e3cbb7a8fa`** (`main` as of 9 November 2026, "Stream messages carry their datagram's receive time (#16)").
 

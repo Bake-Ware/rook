@@ -236,6 +236,7 @@ MESSAGES = {
         "key": (_key, REQ),
         "ephemeral": (_link_key, REQ),
         "signature": (_signature, REQ),
+        "peer_timeout": (_positive, OPT),  # seconds of silence it can wait before it gives the link up
     },
     # Hub -> worker, the HTTPS response to link_open.
     "link_accept": {
@@ -244,6 +245,7 @@ MESSAGES = {
         "hub_link_key": (_link_key, REQ),
         "signature": (_signature, REQ),
         "hub_start": (_positive, OPT),     # the hub's start number: new at every start of the hub (brief 57)
+        "peer_timeout": (_positive, OPT),  # seconds of silence both sides wait on this link; only if asked
     },
     # Hub -> worker, the response to GET /link: the hub's start number now (brief 57).
     "hub_start": {

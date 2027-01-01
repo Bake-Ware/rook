@@ -31,7 +31,7 @@ class Keys:
     def __init__(self):
         self.added, self.removed = [], []
 
-    def add_key(self, psk):
+    def add_key(self, psk, peer_timeout=None):
         self.added.append(psk)
 
     def remove_key(self, psk):
@@ -339,6 +339,33 @@ def test_max_message_limits_calls_and_input(tmp_path):
         finally:
             worker.close()
             await eventually(lambda: not hub._links)
+            hub.close()
+    asyncio.run(go())
+
+
+def test_the_hub_agrees_on_a_longer_wait_only_when_the_worker_asks(tmp_path):
+    """link_open's peer_timeout: the hub answers the seconds both sides will wait, within its own bounds, and
+    holds that session's key with them. A worker that does not ask is told nothing, and waits as before (U8)."""
+    async def go():
+        hub = Hub(tmp_path / "hub")
+        host, port = await hub.serve("127.0.0.1", 0)
+        base = f"http://{host}:{port}"
+        try:
+            async with aiohttp.ClientSession() as client:
+                box = Box()
+                await post(client, f"{base}/knock", box.knock())
+                hub.approve(box.key, user=hub.auth.create_user("Alice", "a password")["guid"])
+                box.hub_key = (await post(client, f"{base}/knock", box.knock()))[1]["hub_key"]
+                for asked, told in ((None, None), (60, 60), (100000, 90), (1, 15)):
+                    _, opening = box.link_open()
+                    if asked is not None:
+                        opening["peer_timeout"] = asked
+                    status, accept = await post(client, f"{base}/link", opening)
+                    assert status == 200 and accept.get("peer_timeout") == told
+                    assert verify_link_accept(box.hub_key, box.key, opening["ephemeral"], accept)
+                    assert list(hub.carrier._bands.values())[-1].peer_timeout == told
+        finally:
+            await hub.stop_serving()
             hub.close()
     asyncio.run(go())
 

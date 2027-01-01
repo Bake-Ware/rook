@@ -17,11 +17,16 @@ Band's HELLO, opens Channel 0 (the worker always opens it, section 4.1) and retu
 
 The link ends, and the worker's loop makes a new session (section 3.2), when Channel 0 resets for
 any reason (`on_reset`: the hub restarted, left, reset it, or stopped acknowledging), and when the
-hub is lost: no authenticated word from it for PEER_TIMEOUT seconds. Telesthete does not say when
+hub is lost: no authenticated word from it for as long as both sides agreed to wait. The worker asks
+for PATIENCE seconds in `link_open`, and the hub's answer (`session.peer_timeout`) holds at both ends:
+a hub on a small machine can stand still for longer than Telesthete's own 15 s and then carry on. A
+hub that gives no answer (an older one) waits PEER_TIMEOUT, and so does the worker. Telesthete does not say when
 its Band declares a peer lost; this link reads it from the public `Peer.is_alive()` of the Band's
 peers, every WATCH seconds. A WebSocket connection that drops and comes back under the same key,
 while the hub still holds it, does not end the link: the Telesthete client reconnects and the
-session and Channel 0 carry on (section 3.3).
+session and Channel 0 carry on (section 3.3). On a link that waits longer the client also replaces a
+connection that brought nothing for QUIET seconds, so a machine that changed networks is back as soon
+as before.
 
 The link also ends at once when its WebSocket connection comes back to a hub that has started
 since (brief 57). A hub gives its start number in `link_accept` (`session.hub_start`), new at every
@@ -47,6 +52,8 @@ from rook_protocol import MAX_MESSAGE, ProtocolError
 
 CHANNEL = 0             # every Rook message rides Channel 0, opened by the worker (section 4.1)
 PEER_TIMEOUT = 15.0     # seconds without an authenticated word from the hub: it is lost (Telesthete SPEC 4.5)
+PATIENCE = 90           # the seconds asked of the hub instead, for both sides (link_open's peer_timeout)
+QUIET = 20.0            # then: seconds a connection may bring nothing before it is replaced; the link carries on
 WATCH = 1.0             # seconds between looks at whether the hub is still alive
 
 
@@ -72,7 +79,7 @@ async def within(awaitable, seconds):
 
 async def connect(session):
     """One session's link to the hub over Telesthete (section 3.1 steps 2 to 4). If the hub does
-    not answer the Band's HELLO within PEER_TIMEOUT, the link returned has already ended."""
+    not answer the Band's HELLO within the time the link waits, the link returned has already ended."""
     link = TelestheteLink(session)
     try:
         await link._open()
@@ -94,9 +101,12 @@ class TelestheteLink:
         # outright: the websockets library refuses ssl=None, Telesthete's default, with a wss:// address
         # ("ssl=None is incompatible with a wss:// URI"), so a worker never linked to a hub reached by
         # https (found 22 Nov 2026 joining a worker to a hub behind a Cloudflare tunnel).
+        patient = session.peer_timeout is not None
+        self._wait = session.peer_timeout if patient else PEER_TIMEOUT
         self.transport = WebSocketTransport(session.band_url,
-                                            ssl=True if session.band_url.startswith("wss://") else None)
-        self.band = Band(session.psk, transport=self.transport, reconnect=True)
+                                            ssl=True if session.band_url.startswith("wss://") else None,
+                                            receive_timeout=QUIET if patient else None)
+        self.band = Band(session.psk, transport=self.transport, reconnect=True, peer_timeout=session.peer_timeout)
         self._channel = None
         self._hub_start, self._read_hub_start = session.hub_start, session.read_hub_start
         self._connections = 0
@@ -114,7 +124,7 @@ class TelestheteLink:
 
     async def _open(self):
         await self.band.start()                 # connects, and sends HELLO on every (re)connect
-        if not await within(self._answered(), PEER_TIMEOUT):
+        if not await within(self._answered(), self._wait):
             self.close()                        # never answered: a failed attempt (section 3.2)
             return
         if self.closed:                         # ended meanwhile: a reconnect found the hub had restarted (brief 57)
@@ -144,7 +154,7 @@ class TelestheteLink:
             self.close()                        # that hub is gone, and this session with it (brief 57)
 
     async def _watch(self):
-        """The hub is lost once no peer of the Band is alive: PEER_TIMEOUT without a word."""
+        """The hub is lost once no peer of the Band is alive: the link's whole wait without a word."""
         while not self.closed:
             await asyncio.sleep(WATCH)
             if not any(peer.is_alive() for peer in self.band.get_peers()):
